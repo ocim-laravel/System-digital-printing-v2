@@ -1,0 +1,101 @@
+import React from 'react';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { Loader2 } from 'lucide-react';
+import { useAuth } from './context/AuthContext';
+import AppShell from './components/AppShell';
+import LoginPage from './pages/LoginPage';
+import DashboardPage from './pages/DashboardPage';
+import OrdersPage from './pages/OrdersPage';
+import CreateOrderPage from './pages/CreateOrderPage';
+import OrderDetailPage from './pages/OrderDetailPage';
+import NotaPage from './pages/NotaPage';
+import CustomersPage from './pages/CustomersPage';
+import BillingPage from './pages/BillingPage';
+import DesignPage from './pages/DesignPage';
+import OperatorPage from './pages/OperatorPage';
+import OperatorOrderPage from './pages/OperatorOrderPage';
+import FinishingPage from './pages/FinishingPage';
+import ProductionPage from './pages/ProductionPage';
+import AttendancePage from './pages/AttendancePage';
+import PayrollPage from './pages/PayrollPage';
+import StockPage from './pages/StockPage';
+import WhatsAppPage from './pages/WhatsAppPage';
+import ReportsPage from './pages/ReportsPage';
+import ApprovalsPage from './pages/ApprovalsPage';
+import SettingsPage from './pages/SettingsPage';
+import CustomerPortalPage from './pages/public/CustomerPortalPage';
+import PublicApprovePage from './pages/public/PublicApprovePage';
+import PublicVerifyPage from './pages/public/PublicVerifyPage';
+
+function FullScreenLoader() {
+  return (
+    <div className="boot-loader">
+      <div className="boot-mark">R</div>
+      <Loader2 size={22} className="spin" />
+      <span>Menyiapkan Reffo Production…</span>
+    </div>
+  );
+}
+
+function Protected({ children }: { children: React.ReactNode }) {
+  const { user, loading } = useAuth();
+  const location = useLocation();
+  if (loading) return <FullScreenLoader />;
+  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  return <>{children}</>;
+}
+
+function RoleRoute({ roles, children }: { roles: string[]; children: React.ReactNode }) {
+  const { user, loading } = useAuth();
+  if (loading) return <FullScreenLoader />;
+  if (!user) return <Navigate to="/login" replace />;
+  if (!roles.includes(user.role)) return <Navigate to="/" replace />;
+  return <>{children}</>;
+}
+
+function NotFound() {
+  return (
+    <div className="not-found">
+      <span>404</span>
+      <h1>Halaman tidak ditemukan</h1>
+      <p>Menu yang Anda tuju tidak tersedia atau sudah dipindahkan.</p>
+      <a className="btn btn-primary btn-md" href="/">Kembali ke dashboard</a>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <Routes>
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/self/c/:token" element={<CustomerPortalPage />} />
+      <Route path="/acc/:token" element={<PublicApprovePage />} />
+      <Route path="/verify/:no_nota" element={<PublicVerifyPage />} />
+
+      <Route path="/" element={<Protected><AppShell /></Protected>}>
+        <Route index element={<DashboardPage />} />
+        <Route path="orders" element={<OrdersPage />} />
+        <Route path="orders/new" element={<RoleRoute roles={['super_admin', 'admin']}><CreateOrderPage /></RoleRoute>} />
+        <Route path="orders/:id" element={<OrderDetailPage />} />
+        <Route path="nota/:id" element={<NotaPage />} />
+        <Route path="customers" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><CustomersPage /></RoleRoute>} />
+        <Route path="billing" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><BillingPage /></RoleRoute>} />
+        <Route path="design" element={<RoleRoute roles={['super_admin', 'owner', 'desainer']}><DesignPage /></RoleRoute>} />
+        <Route path="operator" element={<RoleRoute roles={['super_admin', 'owner', 'operator_cetak']}><OperatorPage /></RoleRoute>} />
+        <Route path="operator/orders/:id" element={<RoleRoute roles={['super_admin', 'owner', 'operator_cetak']}><OperatorOrderPage /></RoleRoute>} />
+        <Route path="finishing" element={<RoleRoute roles={['super_admin', 'owner', 'finishing']}><FinishingPage /></RoleRoute>} />
+        <Route path="production" element={<ProductionPage />} />
+        <Route path="attendance" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><AttendancePage /></RoleRoute>} />
+        <Route path="payroll" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><PayrollPage /></RoleRoute>} />
+        <Route path="stock" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'operator_cetak']}><StockPage /></RoleRoute>} />
+        <Route path="whatsapp" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><WhatsAppPage /></RoleRoute>} />
+        <Route path="reports" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><ReportsPage /></RoleRoute>} />
+        <Route path="approvals" element={<RoleRoute roles={['owner', 'super_admin']}><ApprovalsPage /></RoleRoute>} />
+        <Route path="settings" element={<RoleRoute roles={['super_admin']}><SettingsPage /></RoleRoute>} />
+        <Route path="*" element={<NotFound />} />
+      </Route>
+
+      <Route path="*" element={<NotFound />} />
+    </Routes>
+  );
+}

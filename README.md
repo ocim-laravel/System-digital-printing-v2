@@ -1,11 +1,159 @@
-<div align="center">
+# Reffo Digital Printing — Sistem Manajemen Order & Divisi
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Aplikasi produksi percetakan digital: order, desain, cetak, finishing, pengambilan,
+nota/QR, portal pelanggan, WhatsApp, absensi, payroll, stok, laporan, dan approval owner.
+Dibangun dengan **React + Vite + Express + MySQL (MariaDB)** dan realtime **SSE** (ringan, tanpa socket.io).
 
-  <h1>Built with AI Studio</h2>
+## Menjalankan
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+```bash
+npm install
+npm run dev
+```
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+- Frontend dev: http://localhost:5173
+- API: http://localhost:3000
+- Database dibuat otomatis: `DB-reffo_digital_printing` (MySQL lokal)
 
-</div>
+Build produksi:
+
+```bash
+npm run build
+npm start
+```
+
+Lalu buka http://localhost:3000 (server menyajikan frontend hasil build).
+
+Reset database + data demo:
+
+```bash
+npm run db:reset
+```
+
+> Pastikan MySQL/MariaDB aktif (XAMPP) dan kredensial di `.env` sesuai.
+> Default proyek ini: host `127.0.0.1`, user `root`, password kosong.
+
+## Akun Demo
+
+| Divisi | Email | Password |
+|---|---|---|
+| Super Admin | superadmin@reffo.id | admin123 |
+| Owner | owner@reffo.id | owner123 |
+| Admin | admin@reffo.id | admin123 |
+| Desainer | designer@reffo.id | designer123 |
+| Operator Cetak | operator@reffo.id | operator123 |
+| Finishing | finishing@reffo.id | finishing123 |
+
+## Link Demo Pelanggan
+
+Portal self-service (ACC desain, tagihan, nota PDF):
+
+- `http://localhost:3000/self/c/demo-cust-maju`
+- `http://localhost:3000/self/c/demo-cust-kreatif`
+- `http://localhost:3000/self/c/demo-cust-berkah`
+- `http://localhost:3000/self/c/demo-cust-nusantara`
+- `http://localhost:3000/self/c/demo-cust-selera`
+- `http://localhost:3000/self/c/demo-cust-lari`
+
+Halaman ACC: `http://localhost:3000/acc/acc-demo-maju-001` (token lain ada di detail order).
+Verifikasi nota: `http://localhost:3000/verify/INV-260201-001`.
+
+## Alur Produksi
+
+1. **Admin** membuat order + item (ukuran netto, finishing, qty) → nota & link pelanggan otomatis.
+2. **Desainer** menerima order, unggah preview → link ACC dikirim WhatsApp ke pelanggan.
+3. **Pelanggan** membuka halaman self-service: lihat detail, setujui desain / minta revisi.
+4. **Desainer** unggah file TIF + tandai siap cetak (setelah ACC).
+5. **Operator** 3 fase: terima order & unduh TIF → pilih item/qty & buat grup → Proses Print → Selesai Print
+   (input bahan roll/sisa, panjang & lebar, efisiensi, update stok otomatis).
+   Gagal cetak tetap mengurangi stok dan dicatat sebagai **waste**, lalu cetak ulang.
+6. **Finishing** cek item/qty, packing + foto bukti.
+7. **Admin** serah terima: nama pengambil + foto + catatan. Nota PDF A4 bisa diunduh setelah lunas.
+
+## Fitur Utama
+
+- Dashboard per divisi + notifikasi popup realtime (SSE).
+- Manajemen order, pelanggan, tagihan/pembayaran, nota digital + QR (verifikasi & self-service).
+- Portal pelanggan: ACC desain, revisi, rincian item, preview desain, tagihan, download nota PDF (lunas + selesai).
+- WhatsApp: template pesan, outbox, klik `wa.me`; gateway opsional otomatis via `.env` / setting.
+- Operator: ukuran netto & ukuran kotor (netto + ekstra finishing), 3 fase, grup, efisiensi bahan, stok roll/offcut, waste gagal cetak.
+- Finishing: checklist qty, packing + foto bukti.
+- Absensi, payroll (approval owner), stok bahan, laporan owner, monitoring produksi.
+- Role-based dashboard: Super Admin, Owner, Admin, Desainer, Operator Cetak, Finishing.
+
+## Konfigurasi WhatsApp
+
+Tanpa gateway, tombol WA membuka `wa.me` dengan pesan siap kirim (gratis).
+Untuk pengiriman otomatis, isi `WA_GATEWAY_URL` + `WA_GATEWAY_TOKEN` di `.env`,
+atau melalui **Pengaturan** (Super Admin). Gateway menerima JSON:
+`{ "target": "628...", "message": "..." }`.
+
+## Revisi Alur & Hak Akses
+
+- **Super Admin** tetap memiliki akses penuh ke semua menu dan aksi.
+- **Admin** membuat order dengan unggahan file desain/draft pelanggan, mencatat DP langsung sebagai pembayaran, dan melihat ringkasan per item. Admin tidak lagi mengelola workspace desain/operator/finishing; monitoring produksi bersifat baca saja.
+- **Desainer**: satu preview untuk seluruh order (riwayat versi tersimpan, versi aktif ditampilkan), unggah TIF manual atau massal dengan pencocokan nama file + koreksi manual, serta sorotan revisi baru (badge menu, kartu, dan notifikasi). Desainer tidak melihat harga/nota/QR.
+- **Operator Cetak**: menerima order lalu membuka halaman detail untuk mengunduh TIF per item atau sekaligus dalam ZIP. Fase 2 hanya menggabungkan item dengan bahan yang sama (filter tab bahan, tanpa input roll utama). Hanya satu grup yang boleh berstatus `proses`. Stok roll/offcut dapat dikoreksi manual dengan catatan pergerakan.
+- **Finishing**: detail order menampilkan item, ukuran, qty, jenis finishing, catatan, dan preview ACC sebagai panduan. Mode cek memakai checkbox + qty per item; baris berubah hijau dan popup “Jumlah dan item sudah sesuai” muncul hanya jika seluruh item dan qty cocok. Order Express tampil paling atas.
+
+### Endpoint baru yang dipakai revisi
+
+- `POST /api/orders` menerima `attachments[]`, `customer_file_note`, `dp_amount`, `dp_method`.
+- `GET /api/operator/orders`, `GET /api/operator/orders/:id`, `POST /api/operator/orders/:id/download-zip`.
+- `GET /api/finishing/orders/:id`, `POST /api/finishing/check`; `POST /api/finishing/complete` menolak bila cek item/qty belum cocok.
+- `GET/POST/PUT/DELETE /api/offcuts` untuk bahan sisa; operator dapat mengoreksi sisa roll via `PUT /api/materials/:id`.
+
+
+
+---
+
+## Gambaran Sistem
+
+**Reffo Digital Printing** adalah aplikasi manajemen order dan produksi percetakan digital. Alur utama dimulai dari order pelanggan, lanjut desain & ACC, cetak, finishing, hingga pengambilan. Setiap divisi memiliki workspace sendiri dan akses dibatasi sesuai peran. Super Admin memiliki akses penuh ke semua menu.
+
+Teknologi: React + Vite + Express + MySQL (MariaDB), realtime SSE, tanpa socket.io.
+
+## User Flow per Role
+
+### Admin
+1. Membuat order: pilih pelanggan, tambah item (nama item, produk, panjang x lebar, qty, finishing, catatan).
+2. Unggah file desain/draft pelanggan + catatan file.
+3. Meninjau ringkasan per item, subtotal, diskon, pajak, DP, dan total.
+4. Mencatat DP langsung sebagai pembayaran (mengurangi sisa tagihan).
+5. Memantau produksi (read-only) dan nota pelanggan.
+
+### Desainer
+1. Menerima order dari antrean desain.
+2. Mengerjakan desain, lalu mengunggah preview (JPG/PNG/TIF) dengan pratinjau sebelum simpan.
+3. Preview terbaru ditampilkan ke pelanggan untuk ACC; riwayat versi tersimpan.
+4. Menerima permintaan revisi dari pelanggan/admin, menangani, dan menandai selesai.
+5. Mengunggah file TIF manual atau massal (auto-match nama file + koreksi manual) untuk operator.
+6. Tidak melihat harga, nota, atau QR.
+
+### Operator Cetak
+1. Menerima order (Fase 1) dan membuka halaman detail.
+2. Mengunduh TIF per item atau sekaligus dalam ZIP.
+3. Membuat grup cetak (Fase 2) hanya dari item berbahan sama (tanpa input roll utama).
+4. Memproses cetak (Fase 3) satu grup pada satu waktu.
+5. Melakukan koreksi stok roll/offcut secara manual dengan catatan pergerakan.
+6. Tidak melihat informasi keuangan.
+
+### Finishing
+1. Menerima order dari antrean finishing (order Express tampil paling atas).
+2. Melihat item, ukuran, qty, finishing, catatan, dan preview ACC sebagai panduan.
+3. Melakukan cek per item + qty (checkbox); baris hijau saat terverifikasi.
+4. Menyelesaikan finishing hanya jika semua item dan qty cocok (popup konfirmasi).
+5. Tidak melihat harga, nota, atau QR.
+
+### Pelanggan (Portal)
+1. Melihat detail order dan status produksi.
+2. Menyetujui atau meminta revisi desain melalui halaman ACC.
+3. Melihat tagihan, DP, dan nota (PDF).
+
+## Peran & Akses
+- Super Admin: akses penuh.
+- Owner: monitoring, laporan, approval.
+- Admin: order, pelanggan, pembayaran, monitoring read-only.
+- Desainer: desain, preview, TIF.
+- Operator Cetak: cetak, grup, stok.
+- Finishing: finishing & packing.

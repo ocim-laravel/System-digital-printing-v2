@@ -1,0 +1,641 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import {
+  ArrowLeft, BadgeCheck, Banknote, CalendarDays, Camera, CheckCircle2, Clock, Copy, Download,
+  ExternalLink, FileCheck2, FileImage, Info, Layers, MessageCircle, PackageCheck, Palette, PencilRuler,
+  Printer, QrCode, ReceiptText, Ruler, Scissors, Send, ShieldCheck, ShoppingBag, Truck, Upload, User, XCircle,
+} from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+import { api, apiDownload } from '../lib/api';
+import type { Order, OrderItem } from '../lib/types';
+import {
+  finishExtra, fmtDate, fmtDateTime, grossSize, itemSize, rp,
+} from '../lib/format';
+import { useRealtime } from '../lib/realtime';
+import {
+  Avatar, Badge, Button, CopyButton, DesignStatusBadge, Field, ItemStatusBadge, Modal,
+  OrderStatusBadge, PageLoader, PaymentBadge, Stepper, Thumb,
+} from '../components/ui';
+
+type UploadMode = 'preview' | 'ready' | null;
+
+export default function OrderDetailPage() {
+  const { id } = useParams();
+  const { user } = useAuth();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const [order, setOrder] = useState<Order | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [upload, setUpload] = useState<{ mode: UploadMode; item: OrderItem | null }>({ mode: null, item: null });
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadNote, setUploadNote] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const [paymentOpen, setPaymentOpen] = useState(false);
+  const [payment, setPayment] = useState({ amount: '', method: 'Transfer', date: new Date().toISOString().slice(0, 10), note: '' });
+  const [proof, setProof] = useState<File | null>(null);
+  const [paying, setPaying] = useState(false);
+  const [pickupOpen, setPickupOpen] = useState(false);
+  const [pickup, setPickup] = useState({ pickup_name: '', pickup_phone: '', note: '' });
+  const [pickupPhoto, setPickupPhoto] = useState<File | null>(null);
+  const [savingPickup, setSavingPickup] = useState(false);
+  const [waOpen, setWaOpen] = useState(false);
+  const [waTemplate, setWaTemplate] = useState('nota');
+  const [waMessage, setWaMessage] = useState<{ id: number; wa_url: string; message: string } | null>(null);
+  const [waLoading, setWaLoading] = useState(false);
+  const [approveOpen, setApproveOpen] = useState(false);
+  const [approveName, setApproveName] = useState('');
+  const [reviseOpen, setReviseOpen] = useState(false);
+  const [reviseNote, setReviseNote] = useState('');
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [busy, setBusy] = useState('');
+
+  const load = useCallback(async () => {
+    try {
+      const data = await api<{ order: Order }>(`/api/orders/${id}`);
+      setOrder(data.order);
+      setApproveName((prev) => prev || data.order.customer_name || '');
+    } catch (error) {
+      toast.error('Gagal memuat order', (error as Error).message);
+    } finally { setLoading(false); }
+  }, [id, toast]);
+
+  useEffect(() => { load(); }, [load]);
+  useRealtime((event) => { if (!event.orderId || Number(event.orderId) === Number(id)) load(); }, [load, id]);
+
+  if (loading || !order) return <PageLoader label="Memuat detail order..." />;
+
+  const role = user?.role || '';
+  const canAdmin = ['admin', 'super_admin'].includes(role);
+  const canFinance = ['admin', 'owner', 'super_admin'].includes(role);
+  const canDesign = ['desainer', 'admin', 'super_admin'].includes(role);
+  const canApprove = ['admin', 'super_admin', 'owner'].includes(role);
+  const canWa = ['admin', 'super_admin', 'owner'].includes(role);
+  const canSeeDesignPanel = canDesign || canApprove;
+  const canSeePreview = canSeeDesignPanel || role === 'finishing';
+  const locked = ['antrean_cetak', 'proses_cetak', 'antrean_finishing', 'proses_finishing', 'siap_diambil', 'selesai'].includes(order.status);
+  const preProduction = ['baru', 'desain', 'menunggu_acc', 'revisi', 'siap_cetak'].includes(order.status);
+  const designWaiting = ['menunggu_acc', 'revisi'].includes(order.design_status);
+
+  const action = async (key: string, fn: () => Promise<unknown>, success: string) => {
+    setBusy(key);
+    try {
+      await fn();
+      toast.success(success);
+      await load();
+    } catch (error) {
+      toast.error('Aksi gagal', (error as Error).message);
+    } finally { setBusy(''); }
+  };
+
+  const submitUpload = async () => {
+    if (!upload.item || !uploadFile) return toast.warning('File belum dipilih');
+    setUploading(true);
+    try {
+      const form = new FormData();
+      form.append('file', uploadFile);
+      form.append('item_id', String(upload.item.id));
+      if (upload.mode === 'preview' && uploadNote) form.append('note', uploadNote);
+      const endpoint = upload.mode === 'preview'
+        ? `/api/orders/${order.id}/design/preview`
+        : `/api/orders/${order.id}/design/ready`;
+      const data = await api<{ order: Order }>(endpoint, { method: 'POST', body: form });
+      setOrder(data.order);
+      setUpload({ mode: null, item: null }); setUploadFile(null); setUploadNote('');
+      toast.success(upload.mode === 'preview' ? 'Preview diunggah' : 'File cetak siap', upload.mode === 'preview' ? 'Link ACC pelanggan siap dikirim.' : 'Order masuk antrean operator.');
+    } catch (error) {
+      toast.error('Gagal mengunggah', (error as Error).message);
+    } finally { setUploading(false); }
+  };
+
+  const submitPayment = async () => {
+    if (!Number(payment.amount)) return toast.warning('Nominal belum diisi');
+    setPaying(true);
+    try {
+      const form = new FormData();
+      form.append('amount', payment.amount);
+      form.append('method', payment.method);
+      form.append('date', payment.date);
+      if (payment.note) form.append('note', payment.note);
+      if (proof) form.append('proof', proof);
+      const data = await api<{ order: Order }>(`/api/orders/${order.id}/payments`, { method: 'POST', body: form });
+      setOrder(data.order);
+      setPaymentOpen(false);
+      setPayment({ amount: '', method: 'Transfer', date: new Date().toISOString().slice(0, 10), note: '' });
+      setProof(null);
+      toast.success('Pembayaran dicatat', 'Status tagihan diperbarui.');
+    } catch (error) {
+      toast.error('Gagal mencatat pembayaran', (error as Error).message);
+    } finally { setPaying(false); }
+  };
+
+  const submitPickup = async () => {
+    if (!pickup.pickup_name.trim()) return toast.warning('Nama pengambil wajib diisi');
+    if (!pickupPhoto) return toast.warning('Foto bukti wajib diunggah');
+    setSavingPickup(true);
+    try {
+      const form = new FormData();
+      form.append('pickup_name', pickup.pickup_name);
+      form.append('pickup_phone', pickup.pickup_phone);
+      form.append('note', pickup.note);
+      form.append('photo', pickupPhoto);
+      const data = await api<{ order: Order }>(`/api/orders/${order.id}/pickup`, { method: 'POST', body: form });
+      setOrder(data.order);
+      setPickupOpen(false);
+      toast.success('Serah terima selesai', 'Order selesai, notifikasi WhatsApp dibuat.');
+    } catch (error) {
+      toast.error('Gagal menyimpan serah terima', (error as Error).message);
+    } finally { setSavingPickup(false); }
+  };
+
+  const generateWa = async () => {
+    setWaLoading(true);
+    try {
+      const data = await api<{ message: { id: number; wa_url: string; message: string } }>(`/api/orders/${order.id}/send-wa`, {
+        method: 'POST', body: JSON.stringify({ template: waTemplate }),
+      });
+      setWaMessage(data.message);
+    } catch (error) {
+      toast.error('Gagal membuat pesan', (error as Error).message);
+    } finally { setWaLoading(false); }
+  };
+
+  const openWa = () => {
+    setWaOpen(true);
+    setWaMessage(null);
+    setWaTemplate(order.design_status === 'menunggu_acc' ? 'preview_acc' : order.payment_status !== 'lunas' ? 'tagihan' : 'nota');
+  };
+
+  const approveDesign = () => action('approve', () => api(`/api/orders/${order.id}/design/approve`, { method: 'POST', body: JSON.stringify({ name: approveName }) }), 'Desain disetujui');
+  const reviseDesign = () => action('revise', () => api(`/api/orders/${order.id}/design/revise`, { method: 'POST', body: JSON.stringify({ note: reviseNote }) }), 'Revisi dikirim ke desainer');
+  const cancelOrder = () => action('cancel', () => api(`/api/orders/${order.id}/cancel`, { method: 'POST', body: JSON.stringify({ reason: cancelReason }) }), 'Order dibatalkan');
+
+  const latestStage = order.timeline[order.timeline.length - 1];
+
+  return (
+    <div className="stack-lg">
+      <div className="detail-head">
+        <button className="back-btn" onClick={() => navigate(-1)}><ArrowLeft size={17} /> Kembali</button>
+        <div className="detail-title">
+          <div className="detail-title-main">
+            <h1>{order.no_nota}</h1>
+            {order.priority === 'express' && <Badge tone="orange">Express</Badge>}
+            <OrderStatusBadge status={order.status} />
+            <PaymentBadge status={order.payment_status} />
+          </div>
+          <p>{order.customer_name} {order.customer_company ? `• ${order.customer_company}` : ''} • dibuat {fmtDateTime(order.created_at)} oleh {order.creator_name || 'Admin'}</p>
+        </div>
+        <div className="detail-actions">
+          {canFinance && <Button variant="secondary" size="sm" icon={<ReceiptText size={15} />} onClick={() => navigate(`/nota/${order.id}`)}>Nota</Button>}
+          {canWa && <Button variant="secondary" size="sm" icon={<MessageCircle size={15} />} onClick={openWa}>WhatsApp</Button>}
+          {canFinance && <Button variant="secondary" size="sm" icon={<Download size={15} />} onClick={() => apiDownload(`/api/orders/${order.id}/nota.pdf`, `${order.no_nota}.pdf`).catch((e) => toast.error('Gagal unduh PDF', e.message))}>PDF</Button>}
+          {canAdmin && order.status === 'siap_diambil' && <Button variant="primary" size="sm" icon={<Truck size={15} />} onClick={() => { setPickup({ pickup_name: order.customer_name, pickup_phone: order.customer_phone, note: '' }); setPickupOpen(true); }}>Serah Terima</Button>}
+        </div>
+      </div>
+
+      <section className="card stepper-card"><Stepper status={order.status} /></section>
+
+      {designWaiting && canApprove && (
+        <div className="alert alert-amber">
+          <Palette size={19} />
+          <div>
+            <strong>Desain menunggu ACC pelanggan</strong>
+            <p>Kirim link ACC melalui WhatsApp, atau bantu pelanggan menyetujui/merevisi langsung dari sini.</p>
+          </div>
+          <div className="alert-actions">
+            <Button size="sm" icon={<Send size={14} />} onClick={() => { setWaTemplate('preview_acc'); openWa(); }}>Kirim Link</Button>
+            <Button size="sm" variant="dark" icon={<BadgeCheck size={14} />} onClick={() => setApproveOpen(true)}>ACC Manual</Button>
+            <Button size="sm" variant="secondary" icon={<PencilRuler size={14} />} onClick={() => setReviseOpen(true)}>Revisi</Button>
+          </div>
+        </div>
+      )}
+
+      <div className="detail-grid">
+        <div className="stack">
+          <section className="card">
+            <div className="card-head">
+              <div><h3><ShoppingBag size={17} /> Detail Item</h3><p>{order.items.length} item • ukuran netto & kotor (ekstra finishing).</p></div>
+              <span className="badge badge-gray">{order.items.reduce((sum, i) => sum + Number(i.qty), 0)} qty</span>
+            </div>
+            <div className="item-list">
+              {order.items.map((item) => {
+                const isFinishingRole = role === 'finishing';
+                const finishingLabel = item.finishing_name || 'Tanpa Finishing';
+                const hasFinishing = Boolean(item.finishing_name && item.finishing_name.toLowerCase() !== 'tanpa finishing');
+                const extra = finishExtra(item);
+                const gross = grossSize(item);
+                return (
+                  <div className="item-row" key={item.id}>
+                    <Thumb src={item.preview_url} size={66} alt={item.name} />
+                    <div className="item-row-main">
+                      <div className="item-row-title">
+                        <strong>{item.name}</strong>
+                        <ItemStatusBadge status={item.status} />
+                        {Number(item.revision_count) > 0 && <Badge tone="orange">Revisi {item.revision_count}×</Badge>}
+                      </div>
+                      {isFinishingRole ? (
+                        <div className="finishing-specs">
+                          <div className="finishing-spec is-size">
+                            <span className="finishing-spec-label"><Ruler size={12} /> Ukuran</span>
+                            <strong className="finishing-spec-val">{itemSize(item)}</strong>
+                            {(extra || gross !== '—') && (
+                              <span className="finishing-spec-sub">{extra ? `Ekstra ${extra}` : `Kotor ${gross}`}</span>
+                            )}
+                          </div>
+                          <div className={`finishing-spec is-finishing ${hasFinishing ? 'has-finishing' : ''}`}>
+                            <span className="finishing-spec-label"><Scissors size={12} /> Jenis Finishing</span>
+                            <strong className="finishing-spec-val">{finishingLabel}</strong>
+                          </div>
+                          <div className="finishing-spec is-qty">
+                            <span className="finishing-spec-label"><Layers size={12} /> Qty</span>
+                            <strong className="finishing-spec-val">{item.qty} pcs</strong>
+                            <span className={`finishing-spec-sub ${Number(item.printed_qty) >= Number(item.qty) ? 'text-green' : 'text-amber'}`}>
+                              Cetak {item.printed_qty || 0}/{item.qty}
+                            </span>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="item-meta">
+                          <span><Ruler size={13} /> Netto {itemSize(item)}</span>
+                          <span>Kotor {gross}</span>
+                          <span>Finishing: {item.finishing_name || '—'}</span>
+                          {extra && <span className="text-teal">Ekstra {extra}</span>}
+                        </div>
+                      )}
+                      {item.notes && <p className="item-note">{item.notes}</p>}
+                      <div className="item-file-actions">
+                        {item.preview_url && <a className="text-link" href={item.preview_url} target="_blank" rel="noreferrer"><FileImage size={13} /> Preview</a>}
+                        {item.file_print && <a className="text-link" href={item.file_print} target="_blank" rel="noreferrer"><Download size={13} /> File cetak</a>}
+                        {canDesign && !locked && (
+                          <>
+                            <button className="text-link" onClick={() => { setUpload({ mode: 'preview', item }); setUploadFile(null); setUploadNote(''); }}>
+                              <Upload size={13} /> {item.preview_url ? 'Ganti preview' : 'Upload preview'}
+                            </button>
+                            {(['disetujui', 'siap_cetak'].includes(item.status) || order.design_status === 'disetujui') && (
+                              <button className="text-link" onClick={() => { setUpload({ mode: 'ready', item }); setUploadFile(null); }}>
+                                <FileCheck2 size={13} /> {item.file_print ? 'Ganti TIF' : 'Upload TIF & siap'}
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    {!isFinishingRole && (
+                      <div className="item-row-price">
+                        {canFinance ? (
+                          <>
+                            <span>{item.qty} × {rp(item.unit_price)}</span>
+                            {Number(item.finishing_cost) > 0 && <small>+ finishing {rp(item.finishing_cost)}</small>}
+                            <strong>{rp(item.subtotal)}</strong>
+                          </>
+                        ) : (
+                          <span className="badge badge-gray">{item.qty} qty</span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {canSeeDesignPanel && (
+          <section className="card">
+            <div className="card-head"><div><h3><Palette size={17} /> Desain & ACC</h3><p>Preview desain, revisi, dan persetujuan pelanggan.</p></div><DesignStatusBadge status={order.design_status} /></div>
+            <div className="design-panel">
+              <div className="design-info">
+                <div><span>Desainer</span><strong>{order.designer_name || 'Belum ditugaskan'}</strong></div>
+                <div><span>Disetujui oleh</span><strong>{order.approved_name || 'Belum'}</strong></div>
+                <div><span>Waktu ACC</span><strong>{order.approved_at ? fmtDateTime(order.approved_at) : '—'}</strong></div>
+                <div><span>Brief desain</span><strong className="wrap">{order.design_brief || order.notes || '—'}</strong></div>
+              </div>
+              <div className="link-box">
+                <div><span>Link self-service pelanggan</span><code>{order.links?.self}</code></div>
+                <div className="link-actions">
+                  <CopyButton value={order.links?.self} label="Copy link pelanggan" />
+                  <CopyButton value={order.links?.approval} label="Copy link ACC" />
+                  {canWa && <Button size="sm" variant="soft" icon={<Send size={14} />} onClick={() => { setWaTemplate('preview_acc'); openWa(); }}>Kirim via WA</Button>}
+                </div>
+              </div>
+              {order.revision_note && <div className="revision-note"><Info size={15} /><p><strong>Catatan revisi terakhir:</strong> {order.revision_note}</p></div>}
+              {order.revisions.length > 0 && (
+                <div className="revision-list">
+                  <h4>Riwayat revisi</h4>
+                  {order.revisions.map((rev) => (
+                    <div className="revision-item" key={rev.id}>
+                      <span className={`badge badge-${rev.status === 'selesai' ? 'green' : 'orange'}`}>{rev.status}</span>
+                      <div><p>{rev.note}</p><span>{rev.requested_by || 'Admin'} • {fmtDateTime(rev.created_at)}</span></div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="design-actions">
+                {canDesign && order.design_status === 'belum' && (
+                  <Button variant="soft" size="sm" loading={busy === 'accept'} onClick={() => action('accept', () => api(`/api/orders/${order.id}/design/accept`, { method: 'POST' }), 'Desain diterima')}>Terima Order Desain</Button>
+                )}
+                {canApprove && !locked && (
+                  <>
+                    <Button variant="dark" size="sm" icon={<BadgeCheck size={14} />} onClick={() => setApproveOpen(true)}>Setujui Desain</Button>
+                    <Button variant="secondary" size="sm" icon={<PencilRuler size={14} />} onClick={() => setReviseOpen(true)}>Minta Revisi</Button>
+                  </>
+                )}
+              </div>
+            </div>
+          </section>
+          )}
+
+          {canSeePreview && (
+            <section className="card">
+              <div className="card-head"><div><h3><FileImage size={17} /> Preview Order</h3><p>Satu preview mewakili seluruh order.</p></div>{order.preview_active && <span className="badge badge-teal">v{order.preview_active.version}</span>}</div>
+              {order.preview_active ? (
+                <div className="order-preview">
+                  <a href={order.preview_active.file_url} target="_blank" rel="noreferrer"><img src={order.preview_active.file_url} alt="Preview order" /></a>
+                  <div>
+                    <strong>Preview aktif v{order.preview_active.version}</strong>
+                    <span className="muted small">{fmtDateTime(order.preview_active.created_at)}</span>
+                    {order.preview_active.note && <p>{order.preview_active.note}</p>}
+                    {(order.previews || []).length > 1 && (
+                      <div className="preview-history">
+                        {(order.previews || []).map((rev) => (
+                          <a key={rev.id} href={rev.file_url} target="_blank" rel="noreferrer" className={`preview-history-item ${Number(rev.is_active) === 1 ? 'active' : ''}`} title={`Versi ${rev.version}`}>
+                            <img src={rev.file_url} alt={`Preview v${rev.version}`} />
+                            <span>v{rev.version}</span>
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <p className="muted">Belum ada preview order.</p>
+              )}
+            </section>
+          )}
+
+          {(order.attachments || []).length > 0 && (
+            <section className="card">
+              <div className="card-head"><div><h3><FileImage size={17} /> File dari Pelanggan</h3><p>Desain/draft yang diunggah saat order dibuat.</p></div></div>
+              <div className="attachment-list">
+                {(order.attachments || []).map((file) => (
+                  <div className="attachment-item" key={file.id}>
+                    <FileImage size={15} />
+                    <a href={file.file_url} target="_blank" rel="noreferrer">{file.file_name || file.file_url}</a>
+                    <span className="muted small">{file.size ? `${(Number(file.size) / 1024).toFixed(0)} KB` : ''}</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {order.print_groups && order.print_groups.length > 0 && (
+            <section className="card">
+              <div className="card-head"><div><h3><Printer size={17} /> Grup & Pemakaian Bahan</h3><p>Grup cetak, efisiensi, dan waste.</p></div></div>
+              <div className="group-list">
+                {order.print_groups.map((group) => (
+                  <div className="group-card" key={group.id}>
+                    <div className="group-head">
+                      <div><strong>{group.code} — {group.name}</strong><span>{group.material_name || 'Material belum dipilih'} • {group.operator_name || 'Operator'}</span></div>
+                      <span className={`badge badge-${group.status === 'selesai' ? 'green' : group.status === 'proses' ? 'blue' : 'gray'}`}>{group.status}</span>
+                    </div>
+                    <div className="group-items">
+                      {group.items?.map((gi) => <span key={gi.id}>{gi.item_name} <b>{gi.qty}×</b></span>)}
+                    </div>
+                    {group.runs && group.runs.length > 0 && (
+                      <div className="run-list">
+                        {group.runs.map((run) => (
+                          <div key={run.id} className={`run-row ${run.status === 'gagal' ? 'failed' : ''}`}>
+                            <span>{run.status === 'gagal' ? <XCircle size={14} /> : <CheckCircle2 size={14} />} {run.source === 'roll' ? 'Roll' : 'Sisa bahan'}</span>
+                            <span>{Number(run.used_length_m)}m × {Number(run.used_width_m)}m = {Number(run.used_m2)} m²</span>
+                            <span>Efisiensi <b>{Number(run.efficiency)}%</b></span>
+                            {run.status === 'gagal' && <span className="text-danger">Waste: {run.reason}</span>}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <section className="card">
+            <div className="card-head"><div><h3><Clock size={17} /> Timeline Produksi</h3><p>Jejak setiap tahap dari order hingga selesai.</p></div><span className="badge badge-teal">{order.timeline.length} aktivitas</span></div>
+            <div className="timeline">
+              {[...order.timeline].reverse().map((event, index) => (
+                <div className="timeline-item" key={event.id}>
+                  <span className={`timeline-dot stage-${event.stage}`} />
+                  <div>
+                    <div className="timeline-title"><strong>{event.title}</strong><span>{fmtDateTime(event.created_at)}</span></div>
+                    {event.description && <p>{event.description}</p>}
+                    <small>{event.actor_name || 'Sistem'}</small>
+                  </div>
+                </div>
+              ))}
+              {order.timeline.length === 0 && <p className="muted">Belum ada aktivitas.</p>}
+            </div>
+          </section>
+
+          {(order.packing?.length || order.picked_up_at) && (
+            <section className="card">
+              <div className="card-head"><div><h3><PackageCheck size={17} /> Packing & Pengambilan</h3><p>Bukti finishing dan serah terima.</p></div></div>
+              <div className="packing-grid">
+                {order.packing?.map((pack) => (
+                  <div className="packing-card" key={pack.id}>
+                    <a href={pack.photo_url} target="_blank" rel="noreferrer"><img src={pack.photo_url} alt="Bukti packing" /></a>
+                    <div><strong>{pack.note || 'Packing selesai'}</strong><span>{pack.packed_by_name} • {fmtDateTime(pack.created_at)}</span></div>
+                  </div>
+                ))}
+                {order.picked_up_at && (
+                  <div className="pickup-proof">
+                    {order.pickup_photo && <a href={order.pickup_photo} target="_blank" rel="noreferrer"><img src={order.pickup_photo} alt="Bukti pengambilan" /></a>}
+                    <div>
+                      <strong>Diambil oleh {order.pickup_name}</strong>
+                      <span>{order.pickup_phone || '—'} • {fmtDateTime(order.picked_up_at)}</span>
+                      {order.pickup_note && <p>{order.pickup_note}</p>}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+        </div>
+
+        <aside className="stack">
+          <section className="card">
+            <div className="card-head"><div><h3><User size={17} /> Pelanggan</h3><p>Informasi kontak & portal.</p></div></div>
+            <div className="customer-profile">
+              <Avatar name={order.customer_name} size={44} />
+              <div><strong>{order.customer_name}</strong><span>{order.customer_company || 'Pelanggan umum'}</span><span>{order.customer_phone}</span></div>
+              <span className={`badge badge-${order.customer_category === 'prioritas' ? 'amber' : order.customer_category === 'reseller' ? 'indigo' : 'gray'}`}>{order.customer_category || 'umum'}</span>
+            </div>
+            {order.customer_address && <p className="address">{order.customer_address}</p>}
+            <div className="card-actions">
+              <a className="btn btn-secondary btn-sm" href={`https://wa.me/${String(order.customer_phone).replace(/^0/, '62').replace(/\D/g, '')}`} target="_blank" rel="noreferrer"><MessageCircle size={14} /> Chat WA</a>
+              <a className="btn btn-ghost btn-sm" href={order.links?.self} target="_blank" rel="noreferrer"><ExternalLink size={14} /> Buka portal</a>
+            </div>
+
+            {(preProduction || order.status === 'siap_diambil') && (
+              <div className="order-action-block">
+                <div className="card-head"><div><h3><ShieldCheck size={17} /> Aksi Order</h3><p>Kontrol khusus admin.</p></div></div>
+                <div className="stack-sm">
+                  {canAdmin && order.status === 'siap_diambil' && <Button icon={<Truck size={15} />} onClick={() => { setPickup({ pickup_name: order.customer_name, pickup_phone: order.customer_phone, note: '' }); setPickupOpen(true); }}>Serah Terima & Selesai</Button>}
+                  {canAdmin && preProduction && <Button variant="danger" icon={<XCircle size={15} />} onClick={() => setCancelOpen(true)}>Batalkan Order</Button>}
+                  {!canAdmin && <p className="muted small">Aksi administrasi hanya tersedia untuk admin.</p>}
+                </div>
+                <div className="order-meta-list">
+                  <div><span>Prioritas</span><b className={order.priority === 'express' ? 'text-danger' : ''}>{order.priority}</b></div>
+                  <div><span>Deadline produksi</span><b>{order.deadline ? fmtDate(order.deadline) : '—'}</b></div>
+                  <div><span>Jatuh tempo</span><b>{order.due_date ? fmtDate(order.due_date) : '—'}</b></div>
+                  {latestStage && <div><span>Aktivitas terakhir</span><b>{latestStage.title}</b></div>}
+                </div>
+              </div>
+            )}
+          </section>
+
+          {canFinance && (
+          <>
+          <section className="card payment-card">
+            <div className="card-head"><div><h3><Banknote size={17} /> Tagihan</h3><p>{order.payments.length} pembayaran tercatat.</p></div><PaymentBadge status={order.payment_status} /></div>
+            <div className="totals">
+              <div><span>Subtotal</span><b>{rp(order.subtotal)}</b></div>
+              {Number(order.discount) > 0 && <div><span>Diskon</span><b>- {rp(order.discount)}</b></div>}
+              {Number(order.tax_amount) > 0 && <div><span>Pajak</span><b>{rp(order.tax_amount)}</b></div>}
+              <div className="total-row"><span>Total</span><b>{rp(order.total)}</b></div>
+              <div><span>Dibayar</span><b className="text-green">{rp(order.paid)}</b></div>
+              <div className="remaining-row"><span>Sisa</span><b>{rp(order.remaining)}</b></div>
+            </div>
+            {order.payments.length > 0 && (
+              <div className="payment-list">
+                {order.payments.map((pay) => (
+                  <div className="payment-item" key={pay.id}>
+                    <span className="payment-icon"><Banknote size={15} /></span>
+                    <div><strong>{rp(pay.amount)}</strong><span>{pay.method} • {fmtDate(pay.date)}</span></div>
+                    <small>{pay.note || pay.user_name}</small>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="card-actions">
+              {canAdmin && <Button size="sm" variant="primary" icon={<Banknote size={14} />} onClick={() => { setPayment({ amount: String(order.remaining || ''), method: 'Transfer', date: new Date().toISOString().slice(0, 10), note: '' }); setPaymentOpen(true); }}>Catat Pembayaran</Button>}
+              <Button size="sm" variant="secondary" icon={<Download size={14} />} onClick={() => apiDownload(`/api/orders/${order.id}/nota.pdf`, `${order.no_nota}.pdf`).catch((e) => toast.error('Gagal unduh', e.message))}>Nota PDF</Button>
+            </div>
+          </section>
+
+          <section className="card qr-card">
+            <div className="card-head"><div><h3><QrCode size={17} /> Nota & QR</h3><p>Scan untuk verifikasi dan halaman pelanggan.</p></div></div>
+            <div className="qr-grid">
+              {order.qrcodes?.nota && <div className="qr-item"><img src={order.qrcodes.nota} alt="QR verifikasi nota" /><strong>Verifikasi Nota</strong><span>Scan untuk cek keaslian nota</span></div>}
+              {order.qrcodes?.self && <div className="qr-item"><img src={order.qrcodes.self} alt="QR self service" /><strong>Self-Service</strong><span>ACC desain & tagihan pelanggan</span></div>}
+            </div>
+            <div className="qr-links">
+              <CopyButton value={order.links?.verify} label="Link verifikasi" />
+              <CopyButton value={order.links?.self} label="Link pelanggan" />
+            </div>
+          </section>
+          </>
+          )}
+        </aside>
+      </div>
+
+      <Modal
+        open={upload.mode !== null}
+        onClose={() => { setUpload({ mode: null, item: null }); setUploadFile(null); }}
+        title={upload.mode === 'preview' ? 'Upload Preview Desain' : 'Upload File Cetak TIF'}
+        subtitle={upload.item?.name}
+        footer={<><Button variant="secondary" onClick={() => setUpload({ mode: null, item: null })}>Batal</Button><Button loading={uploading} onClick={submitUpload} icon={<Upload size={15} />}>{upload.mode === 'preview' ? 'Unggah Preview' : 'Simpan & Siap Cetak'}</Button></>}
+      >
+        <div className="stack">
+          <div className="upload-drop">
+            <Upload size={26} />
+            <strong>{uploadFile ? uploadFile.name : 'Pilih file desain'}</strong>
+            <span>{upload.mode === 'preview' ? 'JPG/PNG/PDF, maks 50 MB' : 'TIF/TIFF/PDF, maks 50 MB'}</span>
+            <input type="file" accept={upload.mode === 'preview' ? 'image/*,.pdf' : '.tif,.tiff,.pdf,.psd,.ai,.cdr,.zip'} onChange={(e) => setUploadFile(e.target.files?.[0] || null)} />
+          </div>
+          {upload.mode === 'preview' && (
+            <Field label="Catatan desain (opsional)"><textarea className="input textarea" rows={2} value={uploadNote} onChange={(e) => setUploadNote(e.target.value)} placeholder="Versi warna, penyesuaian, dll." /></Field>
+          )}
+          {upload.mode === 'ready' && <div className="alert alert-teal"><Info size={17} /><p>Pastikan desain sudah disetujui pelanggan. Setelah file TIF diunggah, item masuk antrean operator.</p></div>}
+        </div>
+      </Modal>
+
+      <Modal open={paymentOpen} onClose={() => setPaymentOpen(false)} title="Catat Pembayaran" subtitle={`Sisa tagihan ${rp(order.remaining)}`} size="sm"
+        footer={<><Button variant="secondary" onClick={() => setPaymentOpen(false)}>Batal</Button><Button loading={paying} onClick={submitPayment}>Simpan Pembayaran</Button></>}>
+        <div className="stack">
+          <div className="form-grid g-2">
+            <Field label="Nominal" required><input className="input" type="number" min="1" value={payment.amount} onChange={(e) => setPayment({ ...payment, amount: e.target.value })} /></Field>
+            <Field label="Metode"><select className="input" value={payment.method} onChange={(e) => setPayment({ ...payment, method: e.target.value })}><option>Tunai</option><option>Transfer</option><option>QRIS</option></select></Field>
+            <Field label="Tanggal"><input className="input" type="date" value={payment.date} onChange={(e) => setPayment({ ...payment, date: e.target.value })} /></Field>
+            <Field label="Bukti bayar (opsional)"><input className="input" type="file" accept="image/*" onChange={(e) => setProof(e.target.files?.[0] || null)} /></Field>
+          </div>
+          <Field label="Catatan"><input className="input" value={payment.note} onChange={(e) => setPayment({ ...payment, note: e.target.value })} placeholder="DP, pelunasan, dll." /></Field>
+        </div>
+      </Modal>
+
+      <Modal open={pickupOpen} onClose={() => setPickupOpen(false)} title="Serah Terima Pesanan" subtitle="Wajib catat nama pengambil dan bukti foto." size="md"
+        footer={<><Button variant="secondary" onClick={() => setPickupOpen(false)}>Batal</Button><Button loading={savingPickup} onClick={submitPickup} icon={<Camera size={15} />}>Selesaikan Order</Button></>}>
+        <div className="stack">
+          <div className="form-grid g-2">
+            <Field label="Nama pengambil" required><input className="input" value={pickup.pickup_name} onChange={(e) => setPickup({ ...pickup, pickup_name: e.target.value })} /></Field>
+            <Field label="No. WhatsApp pengambil"><input className="input" value={pickup.pickup_phone} onChange={(e) => setPickup({ ...pickup, pickup_phone: e.target.value })} /></Field>
+          </div>
+          <Field label="Catatan (opsional)"><textarea className="input textarea" rows={2} value={pickup.note} onChange={(e) => setPickup({ ...pickup, note: e.target.value })} placeholder="Diambil oleh kurir, atas nama..., dll." /></Field>
+          <div className="upload-drop">
+            <Camera size={26} />
+            <strong>{pickupPhoto ? pickupPhoto.name : 'Foto bukti pengambilan'}</strong>
+            <span>Wajib • JPG/PNG</span>
+            <input type="file" accept="image/*" capture="environment" onChange={(e) => setPickupPhoto(e.target.files?.[0] || null)} />
+          </div>
+        </div>
+      </Modal>
+
+      <Modal open={waOpen} onClose={() => setWaOpen(false)} title="Kirim WhatsApp" subtitle={`Ke ${order.customer_name} • ${order.customer_phone}`} size="md"
+        footer={waMessage ? (
+          <><Button variant="secondary" onClick={() => setWaOpen(false)}>Tutup</Button><a className="btn btn-primary btn-md" href={waMessage.wa_url} target="_blank" rel="noreferrer" onClick={() => api(`/api/wa-messages/${waMessage.id}/sent`, { method: 'POST' }).catch(() => {})}><Send size={15} /><span>Buka WhatsApp</span></a></>
+        ) : (
+          <><Button variant="secondary" onClick={() => setWaOpen(false)}>Batal</Button><Button loading={waLoading} onClick={generateWa} icon={<Send size={15} />}>Buat Pesan</Button></>
+        )}>
+        <div className="stack">
+          <Field label="Template pesan">
+            <select className="input" value={waTemplate} onChange={(e) => { setWaTemplate(e.target.value); setWaMessage(null); }}>
+              <option value="nota">Nota baru</option>
+              <option value="tagihan">Rincian tagihan</option>
+              <option value="reminder">Pengingat pembayaran</option>
+              <option value="preview_acc">Preview desain — minta ACC</option>
+              <option value="ready">Pesanan siap diambil</option>
+              <option value="completed">Pesanan selesai + link nota PDF</option>
+              <option value="approved">Konfirmasi desain disetujui</option>
+              <option value="revision">Revisi sedang diproses</option>
+            </select>
+          </Field>
+          {waMessage ? (
+            <>
+              <Field label="Isi pesan (otomatis)"><textarea className="input textarea" rows={9} readOnly value={waMessage.message} /></Field>
+              <div className="alert alert-teal"><MessageCircle size={17} /><p>Pesan siap dikirim. Tekan <b>Buka WhatsApp</b> untuk mengirim dari perangkat Anda.</p></div>
+            </>
+          ) : (
+            <div className="alert alert-gray"><Info size={17} /><p>Pesan dibuat otomatis sesuai data order, tagihan, dan link pelanggan.</p></div>
+          )}
+        </div>
+      </Modal>
+
+      <Modal open={approveOpen} onClose={() => setApproveOpen(false)} title="Setujui Desain" subtitle="ACC atas nama pelanggan (via konfirmasi WhatsApp)." size="sm"
+        footer={<><Button variant="secondary" onClick={() => setApproveOpen(false)}>Batal</Button><Button loading={busy === 'approve'} onClick={async () => { await approveDesign(); setApproveOpen(false); }}>Setujui Desain</Button></>}>
+        <div className="stack">
+          <Field label="Nama penyetuju" required><input className="input" value={approveName} onChange={(e) => setApproveName(e.target.value)} /></Field>
+          <p className="muted small">Pastikan pelanggan sudah mengonfirmasi via WhatsApp. Tindakan ini tercatat di timeline.</p>
+        </div>
+      </Modal>
+
+      <Modal open={reviseOpen} onClose={() => setReviseOpen(false)} title="Minta Revisi Desain" size="sm"
+        footer={<><Button variant="secondary" onClick={() => setReviseOpen(false)}>Batal</Button><Button loading={busy === 'revise'} onClick={async () => { await reviseDesign(); setReviseOpen(false); }}>Kirim Revisi</Button></>}>
+        <Field label="Detail revisi" required><textarea className="input textarea" rows={4} value={reviseNote} onChange={(e) => setReviseNote(e.target.value)} placeholder="Contoh: Tanggal kurang besar, warna logo diganti..." /></Field>
+      </Modal>
+
+      <Modal open={cancelOpen} onClose={() => setCancelOpen(false)} title="Batalkan Order" subtitle={order.no_nota} size="sm"
+        footer={<><Button variant="secondary" onClick={() => setCancelOpen(false)}>Batal</Button><Button variant="danger" loading={busy === 'cancel'} onClick={async () => { await cancelOrder(); setCancelOpen(false); }}>Batalkan Order</Button></>}>
+        <Field label="Alasan pembatalan" required><textarea className="input textarea" rows={3} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} /></Field>
+      </Modal>
+    </div>
+  );
+}

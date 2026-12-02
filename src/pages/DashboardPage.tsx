@@ -1,0 +1,251 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  Activity, ArrowRight, ArrowUpRight, BadgeCheck, Boxes, CalendarDays, CheckCircle2, Clock,
+  Palette, PackageCheck, Plus, Printer, ReceiptText, ShoppingBag, Sparkles, TrendingUp, Users, Wallet,
+} from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+import { api } from '../lib/api';
+import type { Order } from '../lib/types';
+import { fmtDate, greeting, orderProgress, ORDER_STATUS, relativeTime, ROLE_LABEL, rp } from '../lib/format';
+import { useRealtime } from '../lib/realtime';
+import {
+  BarChart, Button, Empty, OrderStatusBadge, PageLoader, ProgressBar,
+} from '../components/ui';
+
+interface DashboardData {
+  stats: {
+    orders_today: number; active_orders: number; revenue_month: number; outstanding: number;
+    design_queue: number; print_queue: number; finishing_queue: number; ready_pickup: number;
+    low_stock: number; pending_payroll: number; wa_pending: number;
+  };
+  recent_orders: Order[];
+  chart: Array<{ date: string; total: number }>;
+  pipeline: Array<{ status: string; total: number }>;
+  top_products: Array<{ name: string; qty: number; omzet: number }>;
+}
+
+const compact = (value: number) => new Intl.NumberFormat('id-ID', { notation: 'compact', maximumFractionDigits: 1 }).format(value);
+
+export default function DashboardPage() {
+  const { user } = useAuth();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const [data, setData] = useState<DashboardData | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async () => {
+    try {
+      setData(await api<DashboardData>('/api/dashboard'));
+    } catch (error) {
+      toast.error('Gagal memuat dashboard', (error as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }, [toast]);
+
+  useEffect(() => { load(); }, [load]);
+  useRealtime(() => load(), [load]);
+
+  if (loading || !data) return <PageLoader label="Menyiapkan dashboard..." />;
+  const role = user?.role || 'admin';
+  const s = data.stats;
+  const chartData = data.chart.map((item) => ({
+    label: new Date(item.date).toLocaleDateString('id-ID', { day: '2-digit', month: 'short' }),
+    value: Number(item.total),
+  }));
+
+  const kpis = role === 'owner'
+    ? [
+      { label: 'Pendapatan bulan ini', value: rp(s.revenue_month), sub: `${s.orders_today} order hari ini`, icon: <TrendingUp size={20} />, tone: 'teal' },
+      { label: 'Order aktif', value: s.active_orders, sub: 'Sedang diproses', icon: <Activity size={20} />, tone: 'indigo' },
+      { label: 'Piutang berjalan', value: rp(s.outstanding), sub: 'Belum lunas', icon: <Wallet size={20} />, tone: 'amber' },
+      { label: 'Siap diambil', value: s.ready_pickup, sub: 'Menunggu pelanggan', icon: <PackageCheck size={20} />, tone: 'green' },
+    ]
+    : role === 'desainer'
+      ? [
+        { label: 'Antrean desain', value: s.design_queue, sub: 'Termasuk ACC & revisi', icon: <Palette size={20} />, tone: 'purple' },
+        { label: 'Order aktif', value: s.active_orders, sub: 'Di seluruh divisi', icon: <Activity size={20} />, tone: 'indigo' },
+        { label: 'Siap cetak', value: s.print_queue, sub: 'Item siap produksi', icon: <Printer size={20} />, tone: 'blue' },
+        { label: 'Siap diambil', value: s.ready_pickup, sub: 'Order selesai', icon: <CheckCircle2 size={20} />, tone: 'green' },
+      ]
+      : role === 'operator_cetak'
+        ? [
+          { label: 'Antrean cetak', value: s.print_queue, sub: 'Item menunggu dicetak', icon: <Printer size={20} />, tone: 'blue' },
+          { label: 'Antrean finishing', value: s.finishing_queue, sub: 'Item selesai cetak', icon: <PackageCheck size={20} />, tone: 'indigo' },
+          { label: 'Stok menipis', value: s.low_stock, sub: 'Bahan di bawah batas', icon: <Boxes size={20} />, tone: s.low_stock ? 'red' : 'teal' },
+          { label: 'Siap diambil', value: s.ready_pickup, sub: 'Order selesai', icon: <CheckCircle2 size={20} />, tone: 'green' },
+        ]
+        : role === 'finishing'
+          ? [
+            { label: 'Antrean finishing', value: s.finishing_queue, sub: 'Item menunggu finishing', icon: <PackageCheck size={20} />, tone: 'indigo' },
+            { label: 'Siap diambil', value: s.ready_pickup, sub: 'Sudah dipacking', icon: <CheckCircle2 size={20} />, tone: 'green' },
+            { label: 'Order aktif', value: s.active_orders, sub: 'Sedang berjalan', icon: <Activity size={20} />, tone: 'teal' },
+            { label: 'Antrean cetak', value: s.print_queue, sub: 'Menunggu dari operator', icon: <Printer size={20} />, tone: 'blue' },
+          ]
+          : [
+            { label: 'Order hari ini', value: s.orders_today, sub: `${s.active_orders} order aktif`, icon: <ShoppingBag size={20} />, tone: 'teal' },
+            { label: 'Pendapatan bulan ini', value: rp(s.revenue_month), sub: 'Pembayaran masuk', icon: <TrendingUp size={20} />, tone: 'indigo' },
+            { label: 'Piutang berjalan', value: rp(s.outstanding), sub: 'Perlu ditagih', icon: <Wallet size={20} />, tone: 'amber' },
+            { label: 'Antrean cetak', value: s.print_queue, sub: 'Item di produksi', icon: <Printer size={20} />, tone: 'blue' },
+          ];
+
+  const tasks = [
+    { show: ['super_admin', 'desainer', 'owner'].includes(role), label: 'Order desain', count: s.design_queue, desc: 'Baru, proses, ACC, revisi', icon: <Palette size={19} />, tone: 'purple', to: '/design' },
+    { show: ['super_admin', 'operator_cetak', 'owner'].includes(role), label: 'Antrean cetak', count: s.print_queue, desc: 'Item siap / proses cetak', icon: <Printer size={19} />, tone: 'blue', to: '/operator' },
+    { show: ['super_admin', 'finishing', 'owner'].includes(role), label: 'Finishing', count: s.finishing_queue, desc: 'Cek, finishing & packing', icon: <PackageCheck size={19} />, tone: 'indigo', to: '/finishing' },
+    { show: ['super_admin', 'admin', 'owner'].includes(role), label: 'Siap diambil', count: s.ready_pickup, desc: 'Serah terima pelanggan', icon: <CheckCircle2 size={19} />, tone: 'green', to: '/orders?status=siap_diambil' },
+    { show: ['super_admin', 'owner'].includes(role), label: 'Approval payroll', count: s.pending_payroll, desc: 'Menunggu persetujuan owner', icon: <BadgeCheck size={19} />, tone: 'amber', to: '/approvals' },
+    { show: ['super_admin', 'admin', 'owner'].includes(role), label: 'WhatsApp pending', count: s.wa_pending, desc: 'Pesan siap dikirim', icon: <ReceiptText size={19} />, tone: 'teal', to: '/whatsapp' },
+  ].filter((task) => task.show && task.count > 0);
+
+  return (
+    <div className="stack-lg">
+      <section className="welcome">
+        <div className="welcome-copy">
+          <span className="welcome-eyebrow"><Sparkles size={14} /> {new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span>
+          <h1>{greeting()}, {user?.name?.split(' ')[0]} 👋</h1>
+          <p>{role === 'owner'
+            ? 'Pantau performa produksi, pendapatan, dan persetujuan dalam satu tampilan.'
+            : role === 'desainer'
+              ? 'Fokus ke antrean desain. Preview yang siap akan otomatis dikirim ke pelanggan.'
+              : role === 'operator_cetak'
+                ? 'Terima order, tata item ke grup bahan, lalu catat pemakaian roll dengan efisiensi.'
+                : role === 'finishing'
+                  ? 'Cek kualitas, jumlah, lalu packing pesanan dengan bukti foto.'
+                  : 'Kelola order, pelanggan, tagihan, dan produksi hari ini dengan cepat.'}</p>
+          <div className="welcome-actions">
+            {['admin', 'super_admin'].includes(role) && <Button variant="dark" icon={<Plus size={16} />} onClick={() => navigate('/orders/new')}>Buat Order Baru</Button>}
+            <Button variant="ghost" icon={<ScrollIcon />} onClick={() => navigate('/orders')}>Lihat Semua Order</Button>
+          </div>
+        </div>
+        <div className="welcome-poster">
+          <div className="poster-tag">PIPELINE</div>
+          <div className="poster-stages">
+            {data.pipeline.filter((p) => !['selesai', 'dibatalkan'].includes(p.status)).slice(0, 5).map((p) => (
+              <div className="poster-row" key={p.status}>
+                <span>{ORDER_STATUS[p.status]?.label || p.status}</span>
+                <b>{p.total}</b>
+              </div>
+            ))}
+            {data.pipeline.length === 0 && <span className="poster-empty">Belum ada produksi aktif</span>}
+          </div>
+          <div className="poster-foot"><Activity size={14} /> Update realtime</div>
+        </div>
+      </section>
+
+      <div className="stat-grid">
+        {kpis.map((kpi) => (
+          <div className={`stat-card stat-${kpi.tone}`} key={kpi.label}>
+            <div className="stat-icon">{kpi.icon}</div>
+            <div className="stat-body">
+              <span className="stat-label">{kpi.label}</span>
+              <strong className="stat-value">{kpi.value}</strong>
+              <span className="stat-sub">{kpi.sub}</span>
+            </div>
+            <ArrowUpRight size={16} className="stat-arrow" />
+          </div>
+        ))}
+      </div>
+
+      {tasks.length > 0 && (
+        <div className="task-grid">
+          {tasks.map((task) => (
+            <button key={task.label} className={`task-card tone-${task.tone}`} onClick={() => navigate(task.to)}>
+              <span className="task-icon">{task.icon}</span>
+              <span className="task-info">
+                <strong>{task.count}</strong>
+                <span>{task.label}</span>
+                <small>{task.desc}</small>
+              </span>
+              <ArrowRight size={16} className="task-arrow" />
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="dashboard-grid">
+        <section className="card">
+          <div className="card-head">
+            <div><h3>Order terbaru</h3><p>8 order terakhir masuk ke sistem.</p></div>
+            <Button variant="ghost" size="sm" onClick={() => navigate('/orders')}>Semua order <ArrowRight size={14} /></Button>
+          </div>
+          <div className="table-wrap">
+            <table className="table table-compact">
+              <thead>
+                <tr><th>Nota</th><th>Pelanggan</th><th>Status</th><th>Total</th><th>Masuk</th></tr>
+              </thead>
+              <tbody>
+                {data.recent_orders.map((order) => (
+                  <tr key={order.id} className="clickable" onClick={() => navigate(`/orders/${order.id}`)}>
+                    <td>
+                      <div className="nota-cell">
+                        <strong>{order.no_nota}</strong>
+                        <span>{order.item_count} item</span>
+                      </div>
+                    </td>
+                    <td>
+                      <div className="customer-cell"><strong>{order.customer_name}</strong><span>{order.customer_company || '—'}</span></div>
+                    </td>
+                    <td><OrderStatusBadge status={order.status} /></td>
+                    <td className="money">{rp(order.total)}</td>
+                    <td className="muted-cell">{relativeTime(order.created_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {data.recent_orders.length === 0 && <Empty title="Belum ada order" message="Buat order pertama Anda." />}
+          </div>
+        </section>
+
+        <div className="stack">
+          <section className="card">
+            <div className="card-head">
+              <div><h3>Arus kas 14 hari</h3><p>Pembayaran yang diterima.</p></div>
+              <span className="badge badge-teal">{rp(data.chart.reduce((sum, item) => sum + Number(item.total), 0))}</span>
+            </div>
+            {chartData.length ? <BarChart data={chartData} height={150} format={compact} /> : <Empty title="Belum ada pembayaran" icon={<TrendingUp size={24} />} />}
+          </section>
+          <section className="card">
+            <div className="card-head"><div><h3>Produk terlaris</h3><p>30 hari terakhir.</p></div></div>
+            <div className="rank-list">
+              {data.top_products.map((product, index) => (
+                <div className="rank-item" key={product.name}>
+                  <span className={`rank-no rank-${index + 1}`}>{index + 1}</span>
+                  <div><strong>{product.name}</strong><span>{Number(product.qty)} qty</span></div>
+                  <b>{rp(product.omzet)}</b>
+                </div>
+              ))}
+              {data.top_products.length === 0 && <Empty title="Belum ada data produk" />}
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <section className="card">
+        <div className="card-head">
+          <div><h3>Progress produksi aktif</h3><p>Ringkasan order yang sedang berjalan.</p></div>
+          <Button variant="ghost" size="sm" onClick={() => navigate('/production')}>Monitoring <ArrowRight size={14} /></Button>
+        </div>
+        <div className="order-mini-grid">
+          {data.recent_orders.filter((order) => !['selesai', 'dibatalkan'].includes(order.status)).slice(0, 4).map((order) => (
+            <button key={order.id} className="order-mini" onClick={() => navigate(`/orders/${order.id}`)}>
+              <div className="order-mini-top">
+                <strong>{order.no_nota}</strong>
+                <OrderStatusBadge status={order.status} />
+              </div>
+              <span>{order.customer_name} • {order.customer_company}</span>
+              <ProgressBar value={orderProgress(order)} />
+              <div className="order-mini-foot"><span><Clock size={13} /> {order.deadline ? fmtDate(order.deadline) : 'Tanpa deadline'}</span><b>{rp(order.total)}</b></div>
+            </button>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function ScrollIcon() {
+  return <ReceiptText size={15} />;
+}
