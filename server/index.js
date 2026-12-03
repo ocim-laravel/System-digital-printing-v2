@@ -7,10 +7,14 @@ import { initDatabase } from './db.js';
 import ordersRouter from './routes-orders.js';
 import designRouter from './routes-design.js';
 import productionRouter from './routes-production.js';
+import waRouter from './routes-wa.js';
+import { onWaIncomingMessage, restoreWaSessionIfExists } from './wa-client.js';
+import { handleIncomingWaMessage, startWaScheduler } from './wa-crm.js';
 
 app.use('/api', ordersRouter);
 app.use('/api', designRouter);
 app.use('/api', productionRouter);
+app.use('/api', waRouter);
 
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Endpoint API tidak ditemukan.' }));
 
@@ -42,6 +46,9 @@ app.use((error, _req, res, _next) => {
 try {
   const info = await initDatabase();
   console.log(`Database siap: ${info.database}`);
+  onWaIncomingMessage(handleIncomingWaMessage);
+  restoreWaSessionIfExists();
+  startWaScheduler();
   await startServer();
   if (fs.existsSync(path.join(distDir, 'index.html'))) {
     console.log(`  Frontend & API   : http://0.0.0.0:${process.env.PORT || 3000}`);

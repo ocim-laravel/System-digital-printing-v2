@@ -1,14 +1,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
-  ArrowLeft, Building2, Download, Mail, MapPin, Phone, Printer, QrCode, ReceiptText, ShieldCheck,
+  ArrowLeft, Bell, Download, ExternalLink, Mail, MapPin, MessageCircle, Phone, Printer,
+  QrCode, ReceiptText, Send, ShieldCheck,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { api, apiDownload } from '../lib/api';
-import type { Order } from '../lib/types';
+import type { Order, WaMessage } from '../lib/types';
 import { fmtDate, fmtDateTime, rp } from '../lib/format';
 import {
-  Button, CopyButton, OrderStatusBadge, PageLoader, PaymentBadge,
+  Button, CopyButton, Field, Modal, OrderStatusBadge, PageLoader, PaymentBadge,
 } from '../components/ui';
 
 const STATUS_TEXT: Record<string, string> = {
@@ -19,13 +21,32 @@ const STATUS_TEXT: Record<string, string> = {
   dibatalkan: 'Dibatalkan',
 };
 
+const NOTIFY_TEMPLATES = [
+  { value: 'nota', label: 'Nota Digital + PDF' },
+  { value: 'tagihan', label: 'Rincian Tagihan & Sisa Pembayaran' },
+  { value: 'reminder', label: 'Pengingat Jatuh Tempo' },
+  { value: 'preview_acc', label: 'Preview Desain — Minta ACC' },
+  { value: 'ready', label: 'Pesanan Siap Diambil' },
+  { value: 'completed', label: 'Pesanan Selesai + Link Nota' },
+  { value: 'manual', label: 'Pemberitahuan Kustom' },
+];
+
 export default function NotaPage() {
   const { id } = useParams();
+  const { user } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
   const [order, setOrder] = useState<Order | null>(null);
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
+  const [sendingNota, setSendingNota] = useState(false);
+
+  const [notifyOpen, setNotifyOpen] = useState(false);
+  const [notifyTemplate, setNotifyTemplate] = useState('tagihan');
+  const [notifyCustom, setNotifyCustom] = useState('');
+  const [attachPdf, setAttachPdf] = useState(true);
+  const [notifySending, setNotifySending] = useState(false);
+  const [fallbackMsg, setFallbackMsg] = useState<WaMessage | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -44,6 +65,8 @@ export default function NotaPage() {
 
   if (loading || !order) return <PageLoader label="Menyiapkan nota..." />;
 
+  const canWa = ['super_admin', 'admin', 'owner'].includes(user?.role || '');
+
   const company = {
     name: settings.company_name || 'Reffo Digital Printing',
     tagline: settings.company_tagline || 'Digital Printing & Advertising',
@@ -55,14 +78,101 @@ export default function NotaPage() {
   const download = () => apiDownload(`/api/orders/${order.id}/nota.pdf`, `${order.no_nota}.pdf`)
     .catch((e) => toast.error('Gagal mengunduh PDF', e.message));
 
+  const sendNotaAuto = async () => {
+    setSendingNota(true);
+    setFallbackMsg(null);
+    try {
+      const res = await api<{ sent: boolean; message: WaMessage; error?: string }>(`/api/orders/${order.id}/send-wa`, {
+        method: 'POST',
+        body: JSON.stringify({
+          template: 'nota',
+          source: 'nota',
+          deliver: true,
+          send_pdf: true,
+        }),
+      });
+      if (res.sent) {
+        toast.success('Nota terkirim otomatis via WA', `${order.no_nota} + PDF dikirim ke ${order.customer_phone}`);
+      } else {
+        setNotifyTemplate('nota');
+        setFallbackMsg(res.message);
+        setNotifyOpen(true);
+        toast.warning('WhatsApp belum terhubung', res.error || 'Scan QR di WhatsApp Center atau kirim manual lewat wa.me.');
+      }
+    } catch (error) {
+      toast.error('Gagal mengirim nota WA', (error as Error).message);
+    } finally {
+      setSendingNota(false);
+    }
+  };
+
+  const openNotifyModal = () => {
+    setFallbackMsg(null);
+    setNotifyTemplate(order.payment_status !== 'lunas' ? 'tagihan' : order.status === 'siap_diambil' ? 'ready' : 'nota');
+    setNotifyCustom('');
+    setAttachPdf(true);
+    setNotifyOpen(true);
+  };
+
+  const sendNotification = async () => {
+    if (notifyTemplate === 'manual' && !notifyCustom.trim()) {
+      return toast.warning('Tulis isi pemberitahuan terlebih dahulu');
+    }
+    setNotifySending(true);
+    try {
+      const res = await api<{ sent: boolean; message: WaMessage; error?: string }>(`/api/orders/${order.id}/send-wa`, {
+        method: 'POST',
+        body: JSON.stringify({
+          template: notifyTemplate,
+          source: 'nota',
+          deliver: true,
+          send_pdf: attachPdf,
+          message: notifyTemplate === 'manual' ? notifyCustom.trim() : undefined,
+        }),
+      });
+      if (res.sent) {
+        toast.success('Pemberitahuan terkirim via WA', `Dikirim ke ${order.customer_name} (${order.customer_phone})`);
+        setNotifyOpen(false);
+        setFallbackMsg(null);
+      } else {
+        setFallbackMsg(res.message);
+        toast.warning('WhatsApp belum terhubung', res.error || 'Kirim manual lewat wa.me atau scan QR di WhatsApp Center.');
+      }
+    } catch (error) {
+      toast.error('Gagal mengirim pemberitahuan', (error as Error).message);
+    } finally {
+      setNotifySending(false);
+    }
+  };
+
   return (
     <div className="nota-page">
       <div className="nota-toolbar no-print">
         <button className="back-btn" onClick={() => navigate(-1)}><ArrowLeft size={17} /> Kembali</button>
         <div className="nota-toolbar-actions">
           <CopyButton value={order.links?.self} label="Link pelanggan" />
+          {canWa && (
+            <>
+              <Button
+                size="sm"
+                loading={sendingNota}
+                icon={<Send size={15} />}
+                onClick={sendNotaAuto}
+              >
+                Kirim Nota WA
+              </Button>
+              <Button
+                variant="soft"
+                size="sm"
+                icon={<Bell size={15} />}
+                onClick={openNotifyModal}
+              >
+                Pemberitahuan WA
+              </Button>
+            </>
+          )}
           <Button variant="secondary" size="sm" icon={<Printer size={15} />} onClick={() => window.print()}>Cetak</Button>
-          <Button size="sm" icon={<Download size={15} />} onClick={download}>Unduh PDF A4</Button>
+          <Button variant="secondary" size="sm" icon={<Download size={15} />} onClick={download}>Unduh PDF A4</Button>
         </div>
       </div>
 
@@ -186,6 +296,77 @@ export default function NotaPage() {
           </div>
         </div>
       </div>
+
+      <Modal
+        open={notifyOpen}
+        onClose={() => { setNotifyOpen(false); setFallbackMsg(null); }}
+        title="Kirim Pemberitahuan WhatsApp"
+        subtitle={`${order.no_nota} • ${order.customer_name} (${order.customer_phone})`}
+        size="md"
+        footer={fallbackMsg ? (
+          <>
+            <Button variant="secondary" onClick={() => { setNotifyOpen(false); setFallbackMsg(null); }}>Tutup</Button>
+            <Button variant="soft" icon={<QrCode size={15} />} onClick={() => navigate('/whatsapp')}>Scan QR WA</Button>
+            <a
+              className="btn btn-primary btn-md"
+              href={fallbackMsg.wa_url}
+              target="_blank"
+              rel="noreferrer"
+              onClick={() => api(`/api/wa-messages/${fallbackMsg.id}/sent`, { method: 'POST' }).catch(() => {})}
+            >
+              <ExternalLink size={15} /><span>Buka wa.me</span>
+            </a>
+          </>
+        ) : (
+          <>
+            <Button variant="secondary" onClick={() => setNotifyOpen(false)}>Batal</Button>
+            <Button loading={notifySending} icon={<Send size={15} />} onClick={sendNotification}>
+              Kirim Sekarang
+            </Button>
+          </>
+        )}
+      >
+        <div className="stack">
+          {!fallbackMsg ? (
+            <>
+              <Field label="Jenis pemberitahuan">
+                <select className="input" value={notifyTemplate} onChange={(e) => setNotifyTemplate(e.target.value)}>
+                  {NOTIFY_TEMPLATES.map((t) => (
+                    <option key={t.value} value={t.value}>{t.label}</option>
+                  ))}
+                </select>
+              </Field>
+              {notifyTemplate === 'manual' && (
+                <Field label="Isi pesan pemberitahuan" required>
+                  <textarea
+                    className="input textarea"
+                    rows={4}
+                    value={notifyCustom}
+                    onChange={(e) => setNotifyCustom(e.target.value)}
+                    placeholder="Tulis pemberitahuan untuk pelanggan..."
+                  />
+                </Field>
+              )}
+              <label className="wa-check-row">
+                <input type="checkbox" checked={attachPdf} onChange={(e) => setAttachPdf(e.target.checked)} />
+                <span>Lampirkan file PDF Nota A4 ({order.no_nota}.pdf)</span>
+              </label>
+              <div className="alert alert-teal">
+                <MessageCircle size={17} />
+                <p>Jika WhatsApp toko sudah terhubung lewat QR Code, pesan dan PDF langsung terkirim otomatis ke pelanggan.</p>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="alert alert-amber">
+                <MessageCircle size={17} />
+                <p>Sesi WhatsApp belum terhubung. Anda dapat mengirim pesan ini secara manual lewat <b>wa.me</b> atau hubungkan QR di WhatsApp Center.</p>
+              </div>
+              <Field label="Isi pesan"><textarea className="input textarea" rows={8} readOnly value={fallbackMsg.message} /></Field>
+            </>
+          )}
+        </div>
+      </Modal>
     </div>
   );
 }

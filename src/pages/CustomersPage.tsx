@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Building2, Copy, ExternalLink, Pencil, Plus, RefreshCw, Search, UserPlus, Users, Wallet,
+  Building2, ExternalLink, MessageCircle, Pencil, Plus, RefreshCw, UserPlus, Users, Wallet,
 } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import { api } from '../lib/api';
@@ -96,6 +96,18 @@ export default function CustomersPage() {
 
   const selfUrl = (token: string) => `${window.location.origin}/self/c/${token}`;
 
+  const openCrmChat = async (customer: Customer) => {
+    try {
+      const res = await api<{ chat: { id: number } }>('/api/wa/chats/start', {
+        method: 'POST',
+        body: JSON.stringify({ customer_id: customer.id }),
+      });
+      navigate(`/whatsapp?chat=${res.chat.id}`);
+    } catch (error) {
+      toast.error('Gagal membuka chat WhatsApp', (error as Error).message);
+    }
+  };
+
   if (loading) return <PageLoader label="Memuat pelanggan..." />;
 
   return (
@@ -151,6 +163,7 @@ export default function CustomersPage() {
                     <td className={Number(customer.outstanding) > 0 ? 'text-danger' : ''}>{Number(customer.outstanding) > 0 ? rp(customer.outstanding) : '—'}</td>
                     <td className="muted-cell">{customer.last_order ? relativeTime(customer.last_order) : '—'}</td>
                     <td className="row-action" onClick={(e) => e.stopPropagation()}>
+                      <button className="icon-btn" title="Chat WhatsApp CRM" onClick={() => openCrmChat(customer)}><MessageCircle size={16} /></button>
                       <button className="icon-btn" title="Edit" onClick={() => openEdit(customer)}><Pencil size={16} /></button>
                       <button className="icon-btn" title="Buka portal" onClick={() => window.open(selfUrl(customer.access_token), '_blank')}><ExternalLink size={16} /></button>
                     </td>
@@ -205,6 +218,7 @@ export default function CustomersPage() {
                 {detail.customer.address && <span>{detail.customer.address}</span>}
               </div>
               <div className="customer-detail-actions">
+                <Button variant="soft" size="sm" icon={<MessageCircle size={14} />} onClick={() => openCrmChat(detail.customer)}>Chat WA</Button>
                 <CopyButton value={selfUrl(detail.customer.access_token)} label="Link portal" />
                 <Button variant="ghost" size="sm" icon={<RefreshCw size={14} />} onClick={() => rotate(detail.customer)}>Reset link</Button>
               </div>

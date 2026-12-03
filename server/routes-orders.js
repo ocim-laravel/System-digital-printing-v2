@@ -5,7 +5,8 @@ import {
   recomputeOrder, nextNota, buildAndQueueWa, deliverWa, createWaMessage, sanitizePublicOrder,
   inferMaterialType, sanitizeForRole,
 } from './helpers.js';
-import { streamNotaPdf } from './nota.js';
+import { streamNotaPdf, generateNotaPdfBuffer } from './nota.js';
+import { isWaConnected } from './wa-client.js';
 import { auth, allow, ah, upload, fileUrl, num, round2, tokenize, todayStr } from './core.js';
 
 const router = Router();
@@ -199,7 +200,7 @@ router.post('/orders', auth, allow('admin'), ah(async (req, res) => {
     link: `/orders/${orderId}`,
   });
   const detail = await getOrderDetail(orderId);
-  await buildAndQueueWa({ order: detail, customer: detail, template: 'nota', createdBy: req.user.id });
+  await buildAndQueueWa({ order: detail, customer: detail, template: 'nota', source: 'auto_order', createdBy: req.user.id, deliver: true });
   res.status(201).json({ order: detail });
 }));
 
@@ -328,20 +329,43 @@ router.get('/orders/:id/nota.pdf', auth, allow('admin', 'owner'), ah(async (req,
   streamNotaPdf(order, settings, res);
 }));
 
-router.post('/orders/:id/send-wa', auth, allow('admin', 'owner'), ah(async (req, res) => {
+router.post('/orders/:id/send-wa', auth, allow('admin', 'owner', 'desainer'), ah(async (req, res) => {
   const id = Number(req.params.id);
   const order = await getOrderDetail(id);
   if (!order) return res.status(404).json({ error: 'Order tidak ditemukan.' });
   const template = String(req.body?.template || 'manual');
   const allowed = ['nota', 'tagihan', 'reminder', 'preview_acc', 'ready', 'completed', 'approved', 'revision', 'manual'];
   if (!allowed.includes(template)) return res.status(400).json({ error: 'Template WhatsApp tidak valid.' });
+  if (req.user.role === 'desainer' && template !== 'preview_acc') {
+    return res.status(403).json({ error: 'Desainer hanya dapat mengirim link preview ACC.' });
+  }
+
+  let pdfBuffer = null;
+  let pdfFileName = null;
+  const shouldAttachPdf = Boolean(req.body?.send_pdf) || (template === 'nota' && req.body?.send_pdf !== false);
+  if (shouldAttachPdf && isWaConnected()) {
+    try {
+      const settings = await getSettings();
+      pdfBuffer = await generateNotaPdfBuffer(order, settings);
+      pdfFileName = `${order.no_nota}.pdf`;
+    } catch { /* fallback to text message if PDF fails */ }
+  }
+
   const row = await buildAndQueueWa({
     order, customer: order, template, createdBy: req.user.id,
+    source: String(req.body?.source || 'manual').slice(0, 40),
     extra: { message: req.body?.message || '' },
-    deliver: Boolean(req.body?.deliver),
+    deliverNow: req.body?.deliver !== false,
+    pdfBuffer,
+    pdfFileName,
   });
-  await audit(req, 'kirim_wa', 'orders', id, `${order.no_nota} • ${template}`);
-  res.status(201).json({ message: row });
+  await audit(req, 'kirim_wa', 'orders', id, `${order.no_nota} • ${template} (${row.status})`);
+  res.status(201).json({
+    message: row,
+    sent: Boolean(row.sent),
+    driver: row.driver || 'manual',
+    error: row.error_message || null,
+  });
 }));
 
 router.get('/wa-messages', auth, allow('admin', 'owner'), ah(async (req, res) => {
@@ -354,16 +378,22 @@ router.get('/wa-messages', auth, allow('admin', 'owner'), ah(async (req, res) =>
   res.json({ messages: rows });
 }));
 
-router.post('/wa-messages/:id/sent', auth, allow('admin'), ah(async (req, res) => {
-  await query("UPDATE wa_messages SET status='dikirim' WHERE id=?", [Number(req.params.id)]);
+router.post('/wa-messages/:id/sent', auth, allow('admin', 'owner'), ah(async (req, res) => {
+  await query("UPDATE wa_messages SET status='dikirim', sent_at=NOW(), error_message=NULL WHERE id=?", [Number(req.params.id)]);
   res.json({ ok: true });
 }));
 
-router.post('/wa-messages/:id/send', auth, allow('admin'), ah(async (req, res) => {
+router.post('/wa-messages/:id/send', auth, allow('admin', 'owner'), ah(async (req, res) => {
   const row = await one('SELECT * FROM wa_messages WHERE id=?', [Number(req.params.id)]);
   if (!row) return res.status(404).json({ error: 'Pesan tidak ditemukan.' });
-  const sent = await deliverWa(row);
-  res.json({ sent, wa_url: row.wa_url, status: sent ? 'dikirim' : 'pending' });
+  const result = await deliverWa(row);
+  res.json({
+    sent: result.sent,
+    driver: result.driver,
+    error: result.error || null,
+    wa_url: row.wa_url,
+    status: result.sent ? 'dikirim' : (result.error ? 'gagal' : 'pending'),
+  });
 }));
 
 router.get('/dashboard', auth, ah(async (req, res) => {

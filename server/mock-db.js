@@ -52,6 +52,8 @@ function createInitialState() {
     timeline: [],
     notifications: [],
     wa_messages: [],
+    wa_chats: [],
+    wa_chat_messages: [],
     attendance: [],
     payrolls: [],
     settings: [],
@@ -85,6 +87,12 @@ function createInitialState() {
     app_url: process.env.APP_URL || 'http://localhost:3000',
     low_stock_m: '5',
     payroll_approved: '1',
+    wa_auto_due_enabled: '0',
+    wa_auto_due_days_before: '0',
+    wa_auto_due_include_overdue: '1',
+    wa_auto_due_hour: '09:00',
+    wa_auto_due_cooldown_days: '1',
+    wa_auto_due_template: 'Halo *{nama}* 👋\nKami ingin mengingatkan tagihan nota *{no_nota}* jatuh tempo pada *{jatuh_tempo}*.\nTotal: {total}\nDibayar: {dibayar}\nSisa tagihan: *{sisa}*\n\nDetail nota:\n{link_nota}\n\nJika sudah melakukan pembayaran, mohon abaikan pesan ini.',
   };
   for (const [setting_key, value] of Object.entries(defaultSettings)) {
     tables.settings.push({ setting_key, value });
@@ -449,6 +457,9 @@ function createInitialState() {
     message: 'Halo Dewi, preview desain INV-260201-003 sudah siap. Silakan cek dan setujui melalui link berikut.',
     wa_url: 'https://wa.me/6284234567893?text=Preview%20desain',
     status: 'pending',
+    source: 'design',
+    error_message: null,
+    sent_at: null,
     created_by: 4,
     created_at: dt(-1, 14),
   });
@@ -587,6 +598,9 @@ export async function mockQuery(rawSql, params = []) {
   }
   if (low === 'select * from customers where access_token=?') {
     return tables.customers.filter((c) => c.access_token === params[0]).map((c) => ({ ...c }));
+  }
+  if (low === 'select id, name, phone, company, access_token from customers') {
+    return tables.customers.map(({ id, name, phone, company, access_token }) => ({ id, name, phone, company, access_token }));
   }
   if (low.startsWith('select o.id,o.no_nota,o.status,o.payment_status,o.total,o.paid,o.created_at,o.deadline from orders o where o.customer_id=?')) {
     return tables.orders
@@ -1140,11 +1154,16 @@ export async function mockQuery(rawSql, params = []) {
     return { affectedRows: o ? 1 : 0 };
   }
 
-  // ── WA MESSAGES ────────────────────────────────────────────────────────────
+  // ── WA MESSAGES & CRM CHATS ────────────────────────────────────────────────
   if (low.startsWith('insert into wa_messages')) {
     const row = push('wa_messages', {
       order_id: params[0], customer_id: params[1], phone: params[2], template: params[3],
-      message: params[4], wa_url: params[5], status: params[6], created_by: params[7], created_at: nowSql(),
+      message: params[4], wa_url: params[5], status: params[6],
+      source: params[8] !== undefined ? params[7] : 'manual',
+      error_message: null,
+      sent_at: null,
+      created_by: params[8] !== undefined ? params[8] : params[7],
+      created_at: nowSql(),
     });
     return { insertId: row.id, affectedRows: 1 };
   }
@@ -1160,12 +1179,125 @@ export async function mockQuery(rawSql, params = []) {
       }));
   }
   if (low === 'select * from wa_messages where id=?') {
-    return tables.wa_messages.filter((w) => w.id === Number(params[0]));
+    return tables.wa_messages.filter((w) => w.id === Number(params[0])).map((w) => ({ ...w }));
+  }
+  if (low.startsWith("update wa_messages set status='dikirim'")) {
+    const w = byId(tables.wa_messages, params[0]);
+    if (w) { w.status = 'dikirim'; w.sent_at = nowSql(); w.error_message = null; }
+    return { affectedRows: w ? 1 : 0 };
+  }
+  if (low.startsWith("update wa_messages set status='gagal', error_message=?")) {
+    const w = byId(tables.wa_messages, params[1]);
+    if (w) { w.status = 'gagal'; w.error_message = params[0]; }
+    return { affectedRows: w ? 1 : 0 };
   }
   if (low.startsWith('update wa_messages set status=')) {
     const w = byId(tables.wa_messages, params[0]);
-    if (w) w.status = low.includes("'dikirim'") ? 'dikirim' : 'gagal';
+    if (w) {
+      w.status = low.includes("'dikirim'") ? 'dikirim' : 'gagal';
+      if (w.status === 'dikirim') w.sent_at = nowSql();
+    }
     return { affectedRows: w ? 1 : 0 };
+  }
+  if (low === 'select * from wa_chats where phone=?') {
+    return tables.wa_chats.filter((c) => c.phone === params[0]).map((c) => ({ ...c }));
+  }
+  if (low === 'select * from wa_chats where id=?') {
+    return tables.wa_chats.filter((c) => c.id === Number(params[0])).map((c) => ({ ...c }));
+  }
+  if (low.startsWith('select wc.*, c.name as customer_name, c.company as customer_company')) {
+    const lim = parseInt(sql.match(/LIMIT (\d+)/i)?.[1] || '100', 10);
+    return [...tables.wa_chats]
+      .sort((a, b) => String(b.last_message_at).localeCompare(String(a.last_message_at)) || b.id - a.id)
+      .slice(0, lim)
+      .map((wc) => {
+        const cust = byId(tables.customers, wc.customer_id);
+        return {
+          ...wc,
+          customer_name: cust?.name || null,
+          customer_company: cust?.company || null,
+          customer_category: cust?.category || null,
+          customer_token: cust?.access_token || null,
+        };
+      });
+  }
+  if (low.startsWith('insert into wa_chats')) {
+    const row = push('wa_chats', {
+      phone: params[0], jid: params[1], customer_id: params[2], name: params[3],
+      last_message: params[4], last_direction: params[5], last_message_at: nowSql(),
+      unread_count: Number(params[6] || 0), created_at: nowSql(), updated_at: nowSql(),
+    });
+    return { insertId: row.id, affectedRows: 1 };
+  }
+  if (low.startsWith('update wa_chats set jid=coalesce')) {
+    const wc = byId(tables.wa_chats, params[6]);
+    if (wc) {
+      if (params[0] != null) wc.jid = params[0];
+      if (params[1] != null) wc.customer_id = params[1];
+      if (params[2] != null) wc.name = params[2];
+      wc.last_message = params[3];
+      wc.last_direction = params[4];
+      wc.last_message_at = nowSql();
+      wc.unread_count = Number(wc.unread_count || 0) + Number(params[5] || 0);
+      wc.updated_at = nowSql();
+    }
+    return { affectedRows: wc ? 1 : 0 };
+  }
+  if (low === 'update wa_chats set unread_count=0 where id=?') {
+    const wc = byId(tables.wa_chats, params[0]);
+    if (wc) wc.unread_count = 0;
+    return { affectedRows: wc ? 1 : 0 };
+  }
+  if (low.startsWith('select * from wa_chat_messages where chat_id=?')) {
+    const lim = parseInt(sql.match(/LIMIT (\d+)/i)?.[1] || '150', 10);
+    return tables.wa_chat_messages
+      .filter((m) => m.chat_id === Number(params[0]))
+      .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || a.id - b.id)
+      .slice(-lim)
+      .map((m) => ({ ...m }));
+  }
+  if (low === 'select * from wa_chat_messages where wa_message_id=? limit 1') {
+    return tables.wa_chat_messages.filter((m) => m.wa_message_id === params[0]).slice(0, 1).map((m) => ({ ...m }));
+  }
+  if (low.startsWith('insert into wa_chat_messages')) {
+    const row = push('wa_chat_messages', {
+      chat_id: Number(params[0]), phone: params[1], direction: params[2], body: params[3],
+      media_url: params[4], media_name: params[5], order_id: params[6], template: params[7],
+      status: params[8], wa_message_id: params[9], sender_name: params[10], created_by: params[11],
+      created_at: nowSql(),
+    });
+    return { insertId: row.id, affectedRows: 1 };
+  }
+  if (low === 'update wa_chat_messages set status=?, wa_message_id=coalesce(?,wa_message_id) where id=?') {
+    const m = byId(tables.wa_chat_messages, params[2]);
+    if (m) {
+      m.status = params[0];
+      if (params[1] != null) m.wa_message_id = params[1];
+    }
+    return { affectedRows: m ? 1 : 0 };
+  }
+  if (low.startsWith('select o.id, o.no_nota, o.customer_id, o.total, o.paid, o.due_date, o.payment_status, o.status')) {
+    return tables.orders
+      .filter((o) => o.status !== 'dibatalkan' && o.payment_status !== 'lunas' && (Number(o.total) - Number(o.paid)) > 0 && Boolean(o.due_date))
+      .sort((a, b) => String(a.due_date).localeCompare(String(b.due_date)))
+      .map((o) => {
+        const c = byId(tables.customers, o.customer_id);
+        return {
+          id: o.id, no_nota: o.no_nota, customer_id: o.customer_id, total: o.total, paid: o.paid,
+          due_date: o.due_date, payment_status: o.payment_status, status: o.status,
+          customer_name: c?.name || '', customer_phone: c?.phone || '', customer_token: c?.access_token || '',
+        };
+      });
+  }
+  if (low === "select order_id, max(created_at) as last_sent from wa_messages where order_id is not null and template in ('reminder','reminder_auto') and status='dikirim' group by order_id") {
+    const map = new Map();
+    for (const w of tables.wa_messages) {
+      if (w.order_id && ['reminder', 'reminder_auto'].includes(w.template) && w.status === 'dikirim') {
+        const prev = map.get(w.order_id);
+        if (!prev || String(w.created_at) > prev) map.set(w.order_id, w.created_at);
+      }
+    }
+    return [...map.entries()].map(([order_id, last_sent]) => ({ order_id, last_sent }));
   }
 
   // ── DASHBOARD QUERIES ──────────────────────────────────────────────────────

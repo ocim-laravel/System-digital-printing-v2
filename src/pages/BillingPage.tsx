@@ -92,15 +92,28 @@ export default function BillingPage() {
     } finally { setSaving(false); }
   };
 
-  const openWa = (order: Order, template: string) => {
+  const openWa = async (order: Order, template: string) => {
     setWaOrder(order);
     setWaResult(null);
     setWaLoading(true);
-    api<{ message: { id: number; wa_url: string; message: string } }>(`/api/orders/${order.id}/send-wa`, {
-      method: 'POST', body: JSON.stringify({ template }),
-    }).then((data) => setWaResult(data.message))
-      .catch((error) => { toast.error('Gagal membuat pesan', error.message); setWaOrder(null); })
-      .finally(() => setWaLoading(false));
+    try {
+      const data = await api<{ sent: boolean; error?: string; message: { id: number; wa_url: string; message: string } }>(
+        `/api/orders/${order.id}/send-wa`,
+        { method: 'POST', body: JSON.stringify({ template, source: 'billing', deliver: true }) },
+      );
+      if (data.sent) {
+        toast.success('Pengingat tagihan terkirim otomatis', `${order.no_nota} ke ${order.customer_phone}`);
+        setWaOrder(null);
+      } else {
+        setWaResult(data.message);
+        toast.warning('WhatsApp belum terhubung', data.error || 'Kirim manual lewat wa.me atau scan QR di WhatsApp Center.');
+      }
+    } catch (error) {
+      toast.error('Gagal mengirim pengingat', (error as Error).message);
+      setWaOrder(null);
+    } finally {
+      setWaLoading(false);
+    }
   };
 
   if (loading) return <PageLoader label="Memuat tagihan..." />;
@@ -193,13 +206,21 @@ export default function BillingPage() {
         title="Kirim WhatsApp"
         subtitle={waOrder ? `${waOrder.no_nota} • ${waOrder.customer_name}` : ''}
         footer={waResult ? (
-          <><Button variant="secondary" onClick={() => setWaOrder(null)}>Tutup</Button><a className="btn btn-primary btn-md" href={waResult.wa_url} target="_blank" rel="noreferrer" onClick={() => api(`/api/wa-messages/${waResult.id}/sent`, { method: 'POST' }).catch(() => {})}><Send size={15} /><span>Buka WhatsApp</span></a></>
+          <>
+            <Button variant="secondary" onClick={() => setWaOrder(null)}>Tutup</Button>
+            <Button variant="soft" onClick={() => { setWaOrder(null); navigate('/whatsapp'); }}>Scan QR WA</Button>
+            <a className="btn btn-primary btn-md" href={waResult.wa_url} target="_blank" rel="noreferrer" onClick={() => api(`/api/wa-messages/${waResult.id}/sent`, { method: 'POST' }).catch(() => {})}><Send size={15} /><span>Buka wa.me</span></a>
+          </>
         ) : <Button variant="secondary" onClick={() => setWaOrder(null)}>Batal</Button>}
       >
         <div className="stack">
-          {waLoading && <PageLoader label="Menyiapkan pesan..." />}
-          {waResult && <Field label="Pesan otomatis"><textarea className="input textarea" rows={9} readOnly value={waResult.message} /></Field>}
-          {waOrder && !waResult && !waLoading && <div className="alert alert-gray"><MessageCircle size={17} /><p>Pesan belum dibuat.</p></div>}
+          {waLoading && <PageLoader label="Mengirim pengingat WhatsApp..." />}
+          {waResult && (
+            <>
+              <div className="alert alert-amber"><MessageCircle size={17} /><p>WhatsApp toko belum terhubung. Kirim manual lewat <b>wa.me</b> atau hubungkan QR di WhatsApp Center.</p></div>
+              <Field label="Pesan otomatis"><textarea className="input textarea" rows={9} readOnly value={waResult.message} /></Field>
+            </>
+          )}
         </div>
       </Modal>
     </div>

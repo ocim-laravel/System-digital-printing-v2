@@ -23,11 +23,8 @@ function statusText(order) {
   return 'BELUM LUNAS';
 }
 
-export function streamNotaPdf(order, settings, res) {
+function buildNotaPdfDoc(order, settings) {
   const doc = new PDFDocument({ size: 'A4', margin: 40, info: { Title: `Nota ${order.no_nota}`, Author: settings.company_name } });
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `inline; filename="${order.no_nota.replace(/[^\w-]/g, '_')}.pdf"`);
-  doc.pipe(res);
 
   const W = 515;
   const left = 40;
@@ -191,4 +188,22 @@ export function streamNotaPdf(order, settings, res) {
   doc.font('Helvetica').fillColor(COLORS.muted).fontSize(7).text(settings.company_phone || '', left + 350, footY + 20, { width: 165, align: 'right' });
 
   doc.end();
+  return doc;
+}
+
+export function streamNotaPdf(order, settings, res) {
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `inline; filename="${order.no_nota.replace(/[^\w-]/g, '_')}.pdf"`);
+  const doc = buildNotaPdfDoc(order, settings);
+  doc.pipe(res);
+}
+
+export function generateNotaPdfBuffer(order, settings) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    const doc = buildNotaPdfDoc(order, settings);
+    doc.on('data', (chunk) => chunks.push(chunk));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+  });
 }

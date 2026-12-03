@@ -1,6 +1,7 @@
 import QRCode from 'qrcode';
 import { query, one } from './db.js';
 import { broadcast } from './realtime.js';
+import { isWaConnected, sendWaText, sendWaDocument } from './wa-client.js';
 
 let settingsCache = null;
 let settingsExpiry = 0;
@@ -326,23 +327,92 @@ function buildMessage(template, ctx) {
   }
 }
 
-export async function createWaMessage({ orderId = null, customerId = null, phone, template, message, createdBy = null, deliver = false }) {
-  const settings = await getSettings();
-  const wa = waUrl(phone, message);
+async function mirrorOutgoingToChat(row, status, waMessageId = null, mediaName = null) {
+  try {
+    const cleanPhone = normalizePhone(row.phone);
+    if (!cleanPhone) return;
+    const customers = await query('SELECT id, name, phone, company, access_token FROM customers');
+    const customer = customers.find((c) => normalizePhone(c.phone) === cleanPhone) || null;
+    const preview = String(row.message || '').replace(/\s+/g, ' ').slice(0, 240);
+    let chat = await one('SELECT * FROM wa_chats WHERE phone=?', [cleanPhone]);
+    if (chat) {
+      await query(
+        'UPDATE wa_chats SET jid=COALESCE(?,jid), customer_id=COALESCE(?,customer_id), name=COALESCE(?,name), last_message=?, last_direction=?, last_message_at=NOW(), unread_count=unread_count+? WHERE id=?',
+        [null, customer?.id || row.customer_id || null, customer?.name || null, preview, 'out', 0, chat.id],
+      );
+    } else {
+      const ins = await query(
+        'INSERT INTO wa_chats (phone,jid,customer_id,name,last_message,last_direction,last_message_at,unread_count) VALUES (?,?,?,?,?,?,NOW(),?)',
+        [cleanPhone, null, customer?.id || row.customer_id || null, customer?.name || cleanPhone, preview, 'out', 0],
+      );
+      chat = await one('SELECT * FROM wa_chats WHERE id=?', [ins.insertId]);
+    }
+    if (!chat) return;
+    const msgIns = await query(
+      'INSERT INTO wa_chat_messages (chat_id,phone,direction,body,media_url,media_name,order_id,template,status,wa_message_id,sender_name,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+      [
+        chat.id, cleanPhone, 'out', row.message,
+        row.order_id && mediaName ? `/api/orders/${row.order_id}/nota.pdf` : null,
+        mediaName, row.order_id || null, row.template || null, status, waMessageId,
+        'Sistem / Admin', row.created_by || null,
+      ],
+    );
+    const chatMsg = {
+      id: msgIns.insertId, chat_id: chat.id, phone: cleanPhone, direction: 'out',
+      body: row.message, media_name: mediaName, order_id: row.order_id || null,
+      template: row.template || null, status, wa_message_id: waMessageId,
+      sender_name: 'Sistem / Admin', created_at: new Date().toISOString(),
+    };
+    for (const role of ['admin', 'owner', 'super_admin']) {
+      broadcast({ type: 'wa:chat', targetRole: role, chatId: chat.id, message: chatMsg });
+    }
+  } catch { /* chat mirror must never break message delivery */ }
+}
+
+export async function createWaMessage({
+  orderId = null,
+  customerId = null,
+  phone,
+  template,
+  message,
+  source = 'manual',
+  createdBy = null,
+  deliver = false,
+  deliverNow = false,
+  pdfBuffer = null,
+  pdfFileName = null,
+}) {
+  const cleanPhone = normalizePhone(phone);
+  const wa = waUrl(cleanPhone, message);
   const result = await query(
-    'INSERT INTO wa_messages (order_id,customer_id,phone,template,message,wa_url,status,created_by) VALUES (?,?,?,?,?,?,?,?)',
-    [orderId, customerId, phone, template, message, wa, 'pending', createdBy],
+    'INSERT INTO wa_messages (order_id,customer_id,phone,template,message,wa_url,status,source,created_by) VALUES (?,?,?,?,?,?,?,?,?)',
+    [orderId, customerId, cleanPhone, template, message, wa, 'pending', source, createdBy],
   );
   const row = {
-    id: result.insertId, order_id: orderId, customer_id: customerId, phone, template, message,
-    wa_url: wa, status: 'pending', created_at: new Date().toISOString(),
+    id: result.insertId, order_id: orderId, customer_id: customerId, phone: cleanPhone,
+    template, message, wa_url: wa, status: 'pending', source, created_by: createdBy,
+    created_at: new Date().toISOString(),
   };
-  broadcast({ type: 'wa:changed', targetRole: 'admin', message: row });
-  if (deliver) deliverWa(row).catch(() => {});
+  for (const role of ['admin', 'owner', 'super_admin']) {
+    broadcast({ type: 'wa:changed', targetRole: role, message: row });
+  }
+  if (deliverNow) {
+    const res = await deliverWa(row, { pdfBuffer, pdfFileName });
+    return {
+      ...row,
+      status: res.sent ? 'dikirim' : (res.error ? 'gagal' : 'pending'),
+      sent: res.sent,
+      driver: res.driver,
+      error_message: res.error || null,
+    };
+  }
+  if (deliver) deliverWa(row, { pdfBuffer, pdfFileName }).catch(() => {});
   return row;
 }
 
-export async function buildAndQueueWa({ order, customer, template, createdBy, extra, deliver }) {
+export async function buildAndQueueWa({
+  order, customer, template, createdBy, extra, deliver, deliverNow, source = 'manual', pdfBuffer = null, pdfFileName = null,
+}) {
   const settings = await getSettings();
   const message = buildMessage(template, { order, customer, settings, extra });
   return createWaMessage({
@@ -351,28 +421,70 @@ export async function buildAndQueueWa({ order, customer, template, createdBy, ex
     phone: customer?.phone || order?.customer_phone,
     template,
     message,
+    source,
     createdBy,
     deliver,
+    deliverNow,
+    pdfBuffer,
+    pdfFileName,
   });
 }
 
-export async function deliverWa(row) {
+export async function deliverWa(row, options = {}) {
   const settings = await getSettings();
+  const { pdfBuffer = null, pdfFileName = null, skipChatMirror = false } = options;
+
+  if (isWaConnected()) {
+    try {
+      const sentInfo = pdfBuffer
+        ? await sendWaDocument(row.phone, pdfBuffer, pdfFileName || 'Nota.pdf', 'application/pdf', row.message)
+        : await sendWaText(row.phone, row.message);
+      await query("UPDATE wa_messages SET status='dikirim', sent_at=NOW(), error_message=NULL WHERE id=?", [row.id]);
+      if (!skipChatMirror) await mirrorOutgoingToChat(row, 'dikirim', sentInfo?.waMessageId || null, pdfFileName);
+      for (const role of ['admin', 'owner', 'super_admin']) {
+        broadcast({ type: 'wa:changed', targetRole: role, messageId: row.id });
+      }
+      return { sent: true, driver: 'baileys' };
+    } catch (error) {
+      const errMsg = String(error?.message || 'Gagal mengirim via WhatsApp Web').slice(0, 240);
+      await query("UPDATE wa_messages SET status='gagal', error_message=? WHERE id=?", [errMsg, row.id]);
+      if (!skipChatMirror) await mirrorOutgoingToChat(row, 'gagal', null, pdfFileName);
+      for (const role of ['admin', 'owner', 'super_admin']) {
+        broadcast({ type: 'wa:changed', targetRole: role, messageId: row.id });
+      }
+      return { sent: false, driver: 'baileys', error: errMsg };
+    }
+  }
+
   const gateway = settings.wa_gateway_url || process.env.WA_GATEWAY_URL;
   const token = settings.wa_gateway_token || process.env.WA_GATEWAY_TOKEN;
-  if (!gateway) return false;
+  if (!gateway) return { sent: false, driver: 'manual', error: null };
+
   try {
-    const response = await fetch(gateway, {
+    const parsed = new URL(gateway);
+    if (!['http:', 'https:'].includes(parsed.protocol)) {
+      throw new Error('Protokol gateway harus http atau https.');
+    }
+    const response = await fetch(parsed.toString(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify({ target: normalizePhone(row.phone), phone: normalizePhone(row.phone), message: row.message, url: row.wa_url }),
     });
     if (!response.ok) throw new Error(`Gateway HTTP ${response.status}`);
-    await query("UPDATE wa_messages SET status='dikirim' WHERE id=?", [row.id]);
-    return true;
+    await query("UPDATE wa_messages SET status='dikirim', sent_at=NOW(), error_message=NULL WHERE id=?", [row.id]);
+    if (!skipChatMirror) await mirrorOutgoingToChat(row, 'dikirim', null, pdfFileName);
+    for (const role of ['admin', 'owner', 'super_admin']) {
+      broadcast({ type: 'wa:changed', targetRole: role, messageId: row.id });
+    }
+    return { sent: true, driver: 'gateway' };
   } catch (error) {
-    await query("UPDATE wa_messages SET status='gagal' WHERE id=?", [row.id]);
-    return false;
+    const errMsg = String(error?.message || 'Gateway gagal').slice(0, 240);
+    await query("UPDATE wa_messages SET status='gagal', error_message=? WHERE id=?", [errMsg, row.id]);
+    if (!skipChatMirror) await mirrorOutgoingToChat(row, 'gagal', null, pdfFileName);
+    for (const role of ['admin', 'owner', 'super_admin']) {
+      broadcast({ type: 'wa:changed', targetRole: role, messageId: row.id });
+    }
+    return { sent: false, driver: 'gateway', error: errMsg };
   }
 }
 

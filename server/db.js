@@ -393,9 +393,46 @@ const schema = [
     message TEXT NOT NULL,
     wa_url TEXT NOT NULL,
     status ENUM('pending','dikirim','gagal') NOT NULL DEFAULT 'pending',
+    source VARCHAR(40) NOT NULL DEFAULT 'manual',
+    error_message VARCHAR(255) NULL,
+    sent_at DATETIME NULL,
     created_by INT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT fk_wa_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+
+  `CREATE TABLE IF NOT EXISTS wa_chats (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    phone VARCHAR(30) NOT NULL UNIQUE,
+    jid VARCHAR(100) NULL,
+    customer_id INT NULL,
+    name VARCHAR(150) NULL,
+    last_message TEXT NULL,
+    last_direction ENUM('in','out') NOT NULL DEFAULT 'out',
+    last_message_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    unread_count INT NOT NULL DEFAULT 0,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_wa_chats_last (last_message_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+
+  `CREATE TABLE IF NOT EXISTS wa_chat_messages (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    chat_id INT NOT NULL,
+    phone VARCHAR(30) NOT NULL,
+    direction ENUM('in','out') NOT NULL,
+    body TEXT NOT NULL,
+    media_url VARCHAR(255) NULL,
+    media_name VARCHAR(180) NULL,
+    order_id INT NULL,
+    template VARCHAR(40) NULL,
+    status ENUM('pending','dikirim','gagal','diterima') NOT NULL DEFAULT 'diterima',
+    wa_message_id VARCHAR(120) NULL,
+    sender_name VARCHAR(120) NULL,
+    created_by INT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_wcm_chat FOREIGN KEY (chat_id) REFERENCES wa_chats(id) ON DELETE CASCADE,
+    INDEX idx_wcm_chat (chat_id, created_at)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 
   `CREATE TABLE IF NOT EXISTS attendance (
@@ -479,6 +516,9 @@ async function ensureColumns(p) {
     ['design_revisions', 'seen_by_designer_at', 'DATETIME NULL AFTER created_by'],
     ['design_revisions', 'resolved_at', 'DATETIME NULL AFTER seen_by_designer_at'],
     ['orders', 'customer_file_note', 'TEXT NULL AFTER attachment_brief'],
+    ['wa_messages', 'source', "VARCHAR(40) NOT NULL DEFAULT 'manual' AFTER status"],
+    ['wa_messages', 'error_message', 'VARCHAR(255) NULL AFTER source'],
+    ['wa_messages', 'sent_at', 'DATETIME NULL AFTER error_message'],
   ];
   for (const [table, column, definition] of columns) {
     const [rows] = await p.query(
@@ -503,6 +543,12 @@ const defaultSettings = {
   wa_signature: 'Terima kasih telah mempercayakan cetakan Anda kepada Reffo Digital Printing.',
   app_url: process.env.APP_URL || 'http://localhost:3000',
   low_stock_m: '5',
+  wa_auto_due_enabled: '0',
+  wa_auto_due_days_before: '0',
+  wa_auto_due_include_overdue: '1',
+  wa_auto_due_hour: '09:00',
+  wa_auto_due_cooldown_days: '1',
+  wa_auto_due_template: 'Halo *{nama}* 👋\nKami ingin mengingatkan tagihan nota *{no_nota}* jatuh tempo pada *{jatuh_tempo}*.\nTotal: {total}\nDibayar: {dibayar}\nSisa tagihan: *{sisa}*\n\nDetail nota:\n{link_nota}\n\nJika sudah melakukan pembayaran, mohon abaikan pesan ini.',
 };
 
 const hash = (value) => bcrypt.hashSync(value, 10);

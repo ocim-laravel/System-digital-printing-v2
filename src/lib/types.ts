@@ -336,6 +336,7 @@ export interface Payroll {
 export interface WaMessage {
   id: number;
   order_id?: number;
+  customer_id?: number;
   no_nota?: string;
   customer_name?: string;
   phone: string;
@@ -343,5 +344,76 @@ export interface WaMessage {
   message: string;
   wa_url: string;
   status: 'pending' | 'dikirim' | 'gagal';
+  source?: string;
+  error_message?: string | null;
+  sent_at?: string | null;
   created_at: string;
 }
+
+export interface WaSession {
+  status: 'disconnected' | 'connecting' | 'qr' | 'connected';
+  qr: string | null;
+  phone: string | null;
+  name: string | null;
+  lastError: string | null;
+  updatedAt: string;
+}
+
+export interface WaChat {
+  id: number;
+  phone: string;
+  jid?: string | null;
+  customer_id?: number | null;
+  name?: string | null;
+  customer_name?: string | null;
+  customer_company?: string | null;
+  customer_category?: string | null;
+  customer_token?: string | null;
+  last_message?: string | null;
+  last_direction: 'in' | 'out';
+  last_message_at: string;
+  unread_count: number;
+}
+
+export interface WaChatMessage {
+  id: number;
+  chat_id: number;
+  phone: string;
+  direction: 'in' | 'out';
+  body: string;
+  media_url?: string | null;
+  media_name?: string | null;
+  order_id?: number | null;
+  template?: string | null;
+  status: 'pending' | 'dikirim' | 'gagal' | 'diterima';
+  sender_name?: string | null;
+  created_at: string;
+}
+
+export interface DueReminderSettings {
+  wa_auto_due_enabled: string;
+  wa_auto_due_days_before: string;
+  wa_auto_due_include_overdue: string;
+  wa_auto_due_hour: string;
+  wa_auto_due_cooldown_days: string;
+  wa_auto_due_template: string;
+}
+
+export interface DueReminderCandidate {
+  id: number;
+  no_nota: string;
+  customer_id: number;
+  customer_name: string;
+  customer_phone: string;
+  total: number;
+  paid: number;
+  remaining: number;
+  due_date: string;
+  payment_status: string;
+  status: string;
+  is_overdue: boolean;
+  last_reminded_at?: string | null;
+  in_cooldown: boolean;
+  eligible: boolean;
+}
+

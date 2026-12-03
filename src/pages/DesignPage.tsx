@@ -232,12 +232,17 @@ export default function DesignPage() {
     setWaLoading(true);
     setWa(null);
     try {
-      const result = await api<{ message: { id: number; wa_url: string; message: string } }>(`/api/orders/${order.id}/send-wa`, {
-        method: 'POST', body: JSON.stringify({ template: 'preview_acc' }),
+      const result = await api<{ sent: boolean; error?: string; message: { id: number; wa_url: string; message: string } }>(`/api/orders/${order.id}/send-wa`, {
+        method: 'POST', body: JSON.stringify({ template: 'preview_acc', source: 'design', deliver: true }),
       });
-      setWa(result.message);
+      if (result.sent) {
+        toast.success('Link ACC terkirim otomatis via WA', `${order.no_nota} ke ${order.customer_phone}`);
+      } else {
+        setWa(result.message);
+        toast.warning('WhatsApp belum terhubung', result.error || 'Kirim manual lewat wa.me atau minta admin scan QR.');
+      }
     } catch (error) {
-      toast.error('Gagal membuat pesan', (error as Error).message);
+      toast.error('Gagal mengirim link ACC', (error as Error).message);
     } finally { setWaLoading(false); }
   };
 
@@ -508,10 +513,10 @@ export default function DesignPage() {
         <Field label="Detail revisi" required><textarea className="input textarea" rows={4} value={reviseNote} onChange={(e) => setReviseNote(e.target.value)} placeholder="Contoh: Tanggal kurang besar, warna logo diganti, tambah nomor telepon..." /></Field>
       </Modal>
 
-      <Modal open={!!wa} onClose={() => setWa(null)} title="Pesan WhatsApp Siap Dikirim" subtitle="Link ACC pelanggan."
-        footer={<><Button variant="secondary" onClick={() => setWa(null)}>Tutup</Button><a className="btn btn-primary btn-md" href={wa?.wa_url} target="_blank" rel="noreferrer" onClick={() => wa && api(`/api/wa-messages/${wa.id}/sent`, { method: 'POST' }).catch(() => {})}><Send size={15} /><span>Buka WhatsApp</span></a></>}>
+      <Modal open={!!wa} onClose={() => setWa(null)} title="Kirim Link ACC Manual" subtitle="Sesi WhatsApp toko belum terhubung."
+        footer={<><Button variant="secondary" onClick={() => setWa(null)}>Tutup</Button><a className="btn btn-primary btn-md" href={wa?.wa_url} target="_blank" rel="noreferrer" onClick={() => wa && api(`/api/wa-messages/${wa.id}/sent`, { method: 'POST' }).catch(() => {})}><Send size={15} /><span>Buka wa.me</span></a></>}>
         <div className="stack">
-          <div className="alert alert-teal"><MessageCircle size={17} /><p>Tekan <b>Buka WhatsApp</b> untuk mengirim pesan ke pelanggan dari perangkat Anda.</p></div>
+          <div className="alert alert-amber"><MessageCircle size={17} /><p>Tekan <b>Buka wa.me</b> untuk mengirim pesan ke pelanggan secara manual dari perangkat Anda.</p></div>
           {wa && <Field label="Isi pesan"><textarea className="input textarea" rows={9} readOnly value={wa.message} /></Field>}
         </div>
       </Modal>

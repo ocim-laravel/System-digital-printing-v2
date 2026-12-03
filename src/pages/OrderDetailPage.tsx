@@ -149,22 +149,49 @@ export default function OrderDetailPage() {
     } finally { setSavingPickup(false); }
   };
 
-  const generateWa = async () => {
+  const sendWaRequest = async (template: string, source = 'order', sendPdf = template === 'nota' || template === 'completed') => {
     setWaLoading(true);
     try {
-      const data = await api<{ message: { id: number; wa_url: string; message: string } }>(`/api/orders/${order.id}/send-wa`, {
-        method: 'POST', body: JSON.stringify({ template: waTemplate }),
-      });
-      setWaMessage(data.message);
+      const data = await api<{ sent: boolean; error?: string; message: { id: number; wa_url: string; message: string } }>(
+        `/api/orders/${order.id}/send-wa`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ template, source, deliver: true, send_pdf: sendPdf }),
+        },
+      );
+      if (data.sent) {
+        toast.success('WhatsApp terkirim otomatis', `${order.customer_name} (${order.customer_phone})`);
+        setWaOpen(false);
+        setWaMessage(null);
+      } else {
+        setWaTemplate(template);
+        setWaMessage(data.message);
+        setWaOpen(true);
+        toast.warning('WhatsApp belum terhubung', data.error || 'Kirim manual lewat wa.me atau scan QR di WhatsApp Center.');
+      }
     } catch (error) {
-      toast.error('Gagal membuat pesan', (error as Error).message);
+      toast.error('Gagal mengirim WhatsApp', (error as Error).message);
     } finally { setWaLoading(false); }
   };
+
+  const generateWa = () => sendWaRequest(waTemplate, 'order', waTemplate === 'nota' || waTemplate === 'completed');
 
   const openWa = () => {
     setWaOpen(true);
     setWaMessage(null);
     setWaTemplate(order.design_status === 'menunggu_acc' ? 'preview_acc' : order.payment_status !== 'lunas' ? 'tagihan' : 'nota');
+  };
+
+  const openCrmChat = async () => {
+    try {
+      const res = await api<{ chat: { id: number } }>('/api/wa/chats/start', {
+        method: 'POST',
+        body: JSON.stringify({ customer_id: order.customer_id, phone: order.customer_phone, name: order.customer_name }),
+      });
+      navigate(`/whatsapp?chat=${res.chat.id}`);
+    } catch (error) {
+      toast.error('Gagal membuka chat CRM', (error as Error).message);
+    }
   };
 
   const approveDesign = () => action('approve', () => api(`/api/orders/${order.id}/design/approve`, { method: 'POST', body: JSON.stringify({ name: approveName }) }), 'Desain disetujui');
@@ -204,7 +231,7 @@ export default function OrderDetailPage() {
             <p>Kirim link ACC melalui WhatsApp, atau bantu pelanggan menyetujui/merevisi langsung dari sini.</p>
           </div>
           <div className="alert-actions">
-            <Button size="sm" icon={<Send size={14} />} onClick={() => { setWaTemplate('preview_acc'); openWa(); }}>Kirim Link</Button>
+            <Button size="sm" loading={waLoading} icon={<Send size={14} />} onClick={() => sendWaRequest('preview_acc', 'design', false)}>Kirim Link</Button>
             <Button size="sm" variant="dark" icon={<BadgeCheck size={14} />} onClick={() => setApproveOpen(true)}>ACC Manual</Button>
             <Button size="sm" variant="secondary" icon={<PencilRuler size={14} />} onClick={() => setReviseOpen(true)}>Revisi</Button>
           </div>
@@ -315,7 +342,7 @@ export default function OrderDetailPage() {
                 <div className="link-actions">
                   <CopyButton value={order.links?.self} label="Copy link pelanggan" />
                   <CopyButton value={order.links?.approval} label="Copy link ACC" />
-                  {canWa && <Button size="sm" variant="soft" icon={<Send size={14} />} onClick={() => { setWaTemplate('preview_acc'); openWa(); }}>Kirim via WA</Button>}
+                  {canWa && <Button size="sm" variant="soft" loading={waLoading} icon={<Send size={14} />} onClick={() => sendWaRequest('preview_acc', 'design', false)}>Kirim via WA</Button>}
                 </div>
               </div>
               {order.revision_note && <div className="revision-note"><Info size={15} /><p><strong>Catatan revisi terakhir:</strong> {order.revision_note}</p></div>}
@@ -462,6 +489,20 @@ export default function OrderDetailPage() {
         </div>
 
         <aside className="stack">
+          {canFinance && (
+            <section className="card qr-card">
+              <div className="card-head"><div><h3><QrCode size={17} /> Nota & QR</h3><p>Scan untuk verifikasi dan halaman pelanggan.</p></div></div>
+              <div className="qr-grid">
+                {order.qrcodes?.nota && <div className="qr-item"><img src={order.qrcodes.nota} alt="QR verifikasi nota" /><strong>Verifikasi Nota</strong><span>Scan untuk cek keaslian nota</span></div>}
+                {order.qrcodes?.self && <div className="qr-item"><img src={order.qrcodes.self} alt="QR self service" /><strong>Self-Service</strong><span>ACC desain & tagihan pelanggan</span></div>}
+              </div>
+              <div className="qr-links">
+                <CopyButton value={order.links?.verify} label="Link verifikasi" />
+                <CopyButton value={order.links?.self} label="Link pelanggan" />
+              </div>
+            </section>
+          )}
+
           <section className="card">
             <div className="card-head"><div><h3><User size={17} /> Pelanggan</h3><p>Informasi kontak & portal.</p></div></div>
             <div className="customer-profile">
@@ -471,7 +512,11 @@ export default function OrderDetailPage() {
             </div>
             {order.customer_address && <p className="address">{order.customer_address}</p>}
             <div className="card-actions">
-              <a className="btn btn-secondary btn-sm" href={`https://wa.me/${String(order.customer_phone).replace(/^0/, '62').replace(/\D/g, '')}`} target="_blank" rel="noreferrer"><MessageCircle size={14} /> Chat WA</a>
+              {canWa ? (
+                <Button size="sm" variant="secondary" icon={<MessageCircle size={14} />} onClick={openCrmChat}>Chat WA CRM</Button>
+              ) : (
+                <a className="btn btn-secondary btn-sm" href={`https://wa.me/${String(order.customer_phone).replace(/^0/, '62').replace(/\D/g, '')}`} target="_blank" rel="noreferrer"><MessageCircle size={14} /> Chat WA</a>
+              )}
               <a className="btn btn-ghost btn-sm" href={order.links?.self} target="_blank" rel="noreferrer"><ExternalLink size={14} /> Buka portal</a>
             </div>
 
@@ -494,46 +539,32 @@ export default function OrderDetailPage() {
           </section>
 
           {canFinance && (
-          <>
-          <section className="card payment-card">
-            <div className="card-head"><div><h3><Banknote size={17} /> Tagihan</h3><p>{order.payments.length} pembayaran tercatat.</p></div><PaymentBadge status={order.payment_status} /></div>
-            <div className="totals">
-              <div><span>Subtotal</span><b>{rp(order.subtotal)}</b></div>
-              {Number(order.discount) > 0 && <div><span>Diskon</span><b>- {rp(order.discount)}</b></div>}
-              {Number(order.tax_amount) > 0 && <div><span>Pajak</span><b>{rp(order.tax_amount)}</b></div>}
-              <div className="total-row"><span>Total</span><b>{rp(order.total)}</b></div>
-              <div><span>Dibayar</span><b className="text-green">{rp(order.paid)}</b></div>
-              <div className="remaining-row"><span>Sisa</span><b>{rp(order.remaining)}</b></div>
-            </div>
-            {order.payments.length > 0 && (
-              <div className="payment-list">
-                {order.payments.map((pay) => (
-                  <div className="payment-item" key={pay.id}>
-                    <span className="payment-icon"><Banknote size={15} /></span>
-                    <div><strong>{rp(pay.amount)}</strong><span>{pay.method} • {fmtDate(pay.date)}</span></div>
-                    <small>{pay.note || pay.user_name}</small>
-                  </div>
-                ))}
+            <section className="card payment-card">
+              <div className="card-head"><div><h3><Banknote size={17} /> Tagihan</h3><p>{order.payments.length} pembayaran tercatat.</p></div><PaymentBadge status={order.payment_status} /></div>
+              <div className="totals">
+                <div><span>Subtotal</span><b>{rp(order.subtotal)}</b></div>
+                {Number(order.discount) > 0 && <div><span>Diskon</span><b>- {rp(order.discount)}</b></div>}
+                {Number(order.tax_amount) > 0 && <div><span>Pajak</span><b>{rp(order.tax_amount)}</b></div>}
+                <div className="total-row"><span>Total</span><b>{rp(order.total)}</b></div>
+                <div><span>Dibayar</span><b className="text-green">{rp(order.paid)}</b></div>
+                <div className="remaining-row"><span>Sisa</span><b>{rp(order.remaining)}</b></div>
               </div>
-            )}
-            <div className="card-actions">
-              {canAdmin && <Button size="sm" variant="primary" icon={<Banknote size={14} />} onClick={() => { setPayment({ amount: String(order.remaining || ''), method: 'Transfer', date: new Date().toISOString().slice(0, 10), note: '' }); setPaymentOpen(true); }}>Catat Pembayaran</Button>}
-              <Button size="sm" variant="secondary" icon={<Download size={14} />} onClick={() => apiDownload(`/api/orders/${order.id}/nota.pdf`, `${order.no_nota}.pdf`).catch((e) => toast.error('Gagal unduh', e.message))}>Nota PDF</Button>
-            </div>
-          </section>
-
-          <section className="card qr-card">
-            <div className="card-head"><div><h3><QrCode size={17} /> Nota & QR</h3><p>Scan untuk verifikasi dan halaman pelanggan.</p></div></div>
-            <div className="qr-grid">
-              {order.qrcodes?.nota && <div className="qr-item"><img src={order.qrcodes.nota} alt="QR verifikasi nota" /><strong>Verifikasi Nota</strong><span>Scan untuk cek keaslian nota</span></div>}
-              {order.qrcodes?.self && <div className="qr-item"><img src={order.qrcodes.self} alt="QR self service" /><strong>Self-Service</strong><span>ACC desain & tagihan pelanggan</span></div>}
-            </div>
-            <div className="qr-links">
-              <CopyButton value={order.links?.verify} label="Link verifikasi" />
-              <CopyButton value={order.links?.self} label="Link pelanggan" />
-            </div>
-          </section>
-          </>
+              {order.payments.length > 0 && (
+                <div className="payment-list">
+                  {order.payments.map((pay) => (
+                    <div className="payment-item" key={pay.id}>
+                      <span className="payment-icon"><Banknote size={15} /></span>
+                      <div><strong>{rp(pay.amount)}</strong><span>{pay.method} • {fmtDate(pay.date)}</span></div>
+                      <small>{pay.note || pay.user_name}</small>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="card-actions">
+                {canAdmin && <Button size="sm" variant="primary" icon={<Banknote size={14} />} onClick={() => { setPayment({ amount: String(order.remaining || ''), method: 'Transfer', date: new Date().toISOString().slice(0, 10), note: '' }); setPaymentOpen(true); }}>Catat Pembayaran</Button>}
+                <Button size="sm" variant="secondary" icon={<Download size={14} />} onClick={() => apiDownload(`/api/orders/${order.id}/nota.pdf`, `${order.no_nota}.pdf`).catch((e) => toast.error('Gagal unduh', e.message))}>Nota PDF</Button>
+              </div>
+            </section>
           )}
         </aside>
       </div>
@@ -591,14 +622,18 @@ export default function OrderDetailPage() {
 
       <Modal open={waOpen} onClose={() => setWaOpen(false)} title="Kirim WhatsApp" subtitle={`Ke ${order.customer_name} • ${order.customer_phone}`} size="md"
         footer={waMessage ? (
-          <><Button variant="secondary" onClick={() => setWaOpen(false)}>Tutup</Button><a className="btn btn-primary btn-md" href={waMessage.wa_url} target="_blank" rel="noreferrer" onClick={() => api(`/api/wa-messages/${waMessage.id}/sent`, { method: 'POST' }).catch(() => {})}><Send size={15} /><span>Buka WhatsApp</span></a></>
+          <>
+            <Button variant="secondary" onClick={() => setWaOpen(false)}>Tutup</Button>
+            <Button variant="soft" icon={<QrCode size={15} />} onClick={() => navigate('/whatsapp')}>Scan QR WA</Button>
+            <a className="btn btn-primary btn-md" href={waMessage.wa_url} target="_blank" rel="noreferrer" onClick={() => api(`/api/wa-messages/${waMessage.id}/sent`, { method: 'POST' }).catch(() => {})}><Send size={15} /><span>Buka wa.me</span></a>
+          </>
         ) : (
-          <><Button variant="secondary" onClick={() => setWaOpen(false)}>Batal</Button><Button loading={waLoading} onClick={generateWa} icon={<Send size={15} />}>Buat Pesan</Button></>
+          <><Button variant="secondary" onClick={() => setWaOpen(false)}>Batal</Button><Button loading={waLoading} onClick={generateWa} icon={<Send size={15} />}>Kirim Otomatis</Button></>
         )}>
         <div className="stack">
           <Field label="Template pesan">
             <select className="input" value={waTemplate} onChange={(e) => { setWaTemplate(e.target.value); setWaMessage(null); }}>
-              <option value="nota">Nota baru</option>
+              <option value="nota">Nota baru + PDF</option>
               <option value="tagihan">Rincian tagihan</option>
               <option value="reminder">Pengingat pembayaran</option>
               <option value="preview_acc">Preview desain — minta ACC</option>
@@ -611,10 +646,10 @@ export default function OrderDetailPage() {
           {waMessage ? (
             <>
               <Field label="Isi pesan (otomatis)"><textarea className="input textarea" rows={9} readOnly value={waMessage.message} /></Field>
-              <div className="alert alert-teal"><MessageCircle size={17} /><p>Pesan siap dikirim. Tekan <b>Buka WhatsApp</b> untuk mengirim dari perangkat Anda.</p></div>
+              <div className="alert alert-amber"><MessageCircle size={17} /><p>WhatsApp toko belum terhubung. Tekan <b>Buka wa.me</b> untuk kirim manual atau hubungkan QR di WhatsApp Center.</p></div>
             </>
           ) : (
-            <div className="alert alert-gray"><Info size={17} /><p>Pesan dibuat otomatis sesuai data order, tagihan, dan link pelanggan.</p></div>
+            <div className="alert alert-teal"><Info size={17} /><p>Pesan langsung dikirim otomatis ke WhatsApp pelanggan jika sesi QR sudah terhubung.</p></div>
           )}
         </div>
       </Modal>

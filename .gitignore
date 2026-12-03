@@ -28,3 +28,7 @@ tmp-*.json
 
 # Database dump (optional)
 *.sql.gz
+
+# WhatsApp Web session auth state
+wa-session/
+
