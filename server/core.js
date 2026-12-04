@@ -83,6 +83,7 @@ export const ROLE_LABEL = {
   desainer: 'Desainer',
   operator_cetak: 'Operator Cetak',
   finishing: 'Finishing',
+  advertising: 'Advertising',
 };
 export const ALL_ROLES = Object.keys(ROLE_LABEL);
 
@@ -181,8 +182,8 @@ app.get('/api/public/settings', ah(async (_req, res) => {
 }));
 
 // ── USERS ───────────────────────────────────────────────────────────────────
-app.get('/api/users', auth, allow('admin', 'owner', 'desainer', 'operator_cetak', 'finishing'), ah(async (req, res) => {
-  const rows = await query('SELECT id,name,email,role,phone,base_salary,active,created_at FROM users ORDER BY FIELD(role,"super_admin","owner","admin","desainer","operator_cetak","finishing"), name');
+app.get('/api/users', auth, allow('admin', 'owner', 'desainer', 'operator_cetak', 'finishing', 'advertising'), ah(async (req, res) => {
+  const rows = await query('SELECT id,name,email,role,phone,base_salary,active,created_at FROM users ORDER BY FIELD(role,"super_admin","owner","admin","desainer","operator_cetak","finishing","advertising"), name');
   res.json({ users: rows });
 }));
 
@@ -257,7 +258,7 @@ app.get('/api/customers/:id', auth, ah(async (req, res) => {
   res.json({ customer, orders });
 }));
 
-app.post('/api/customers', auth, allow('admin'), ah(async (req, res) => {
+app.post('/api/customers', auth, allow('admin', 'owner'), ah(async (req, res) => {
   const { name, phone, email, company, address, category, notes } = req.body || {};
   if (!name || !phone) return res.status(400).json({ error: 'Nama dan nomor WhatsApp wajib diisi.' });
   const count = await one('SELECT COUNT(*) AS total FROM customers');

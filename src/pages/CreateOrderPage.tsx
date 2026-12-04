@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  ArrowLeft, CalendarDays, Copy, FileUp, Info, Package, Paperclip, Plus, Ruler, Sparkles, Trash2,
+  ArrowLeft, CalendarDays, Compass, Copy, FileUp, Info, Package, Paperclip, Plus, Ruler, Sparkles, Trash2,
   UserPlus, Users, X,
 } from 'lucide-react';
+import { useAdvertising } from '../context/AdvertisingContext';
 import { useToast } from '../context/ToastContext';
 import { api } from '../lib/api';
 import type { Customer, Finishing, Product } from '../lib/types';
@@ -39,6 +40,12 @@ const sizeText = (value: number | string) => new Intl.NumberFormat('id-ID', { ma
 export default function CreateOrderPage() {
   const toast = useToast();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const fromSurveyId = searchParams.get('from_survey') || '';
+  const { getTask, getOrder: getAdvOrder, updateTaskStatus } = useAdvertising();
+  const [surveyBanner, setSurveyBanner] = useState<{ code: string; label: string; customerHint?: string } | null>(null);
+  const surveyAppliedRef = useRef(false);
+
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [finishings, setFinishings] = useState<Finishing[]>([]);
@@ -85,6 +92,92 @@ export default function CreateOrderPage() {
       setDueDate(today.toISOString().slice(0, 10));
     }).catch((error) => toast.error('Gagal memuat data', error.message)).finally(() => setLoading(false));
   }, [toast]);
+
+  useEffect(() => {
+    if (loading || !fromSurveyId || surveyAppliedRef.current) return;
+    const task = getTask(fromSurveyId);
+    const advOrder = task ? undefined : getAdvOrder(fromSurveyId);
+    if (!task && !advOrder) return;
+
+    surveyAppliedRef.current = true;
+    const sourceCustomerName = task?.customer_name || advOrder?.customer_name || '';
+    const sourceCompany = task?.customer_company || advOrder?.customer_company || '';
+    const sourcePhone = task?.customer_phone || advOrder?.customer_phone || '';
+    const sourceAddress = task?.location_address || advOrder?.location_address || '';
+    const sourceNotes = task?.survey_notes || task?.notes || advOrder?.survey_notes || '';
+    const sourceCode = task?.code || advOrder?.spk_number || fromSurveyId;
+    const sourceItems = task?.measured_items || advOrder?.items || [];
+    const sourcePhotos = task ? (task.photos || []) : (advOrder?.photos || []).filter((p) => p.kind !== 'sketch');
+    const sourceSketches = task ? (task.sketches || []) : (advOrder?.photos || []).filter((p) => p.kind === 'sketch');
+
+    const matchedCustomer = customers.find((c) => {
+      const phoneClean = sourcePhone.replace(/\D/g, '');
+      const custPhoneClean = (c.phone || '').replace(/\D/g, '');
+      return (
+        (phoneClean && custPhoneClean && phoneClean === custPhoneClean) ||
+        c.name.toLowerCase() === sourceCustomerName.toLowerCase() ||
+        (sourceCompany && c.company && c.company.toLowerCase() === sourceCompany.toLowerCase())
+      );
+    });
+
+    if (matchedCustomer) {
+      setCustomerId(matchedCustomer.id);
+      setCustomerQuery(`${matchedCustomer.name}${matchedCustomer.company ? ` • ${matchedCustomer.company}` : ''} • ${matchedCustomer.phone}`);
+    } else if (sourceCustomerName) {
+      setCustomerId('');
+      setCustomerQuery('');
+      setNewCustomer({
+        name: sourceCustomerName,
+        phone: sourcePhone,
+        company: sourceCompany,
+        category: 'umum',
+        address: sourceAddress,
+      });
+    }
+
+    const defaultMeteran = products.find((p) => p.category === 'meteran') || products[0];
+    if (sourceItems.length > 0 && defaultMeteran) {
+      const mapped: DraftItem[] = sourceItems.map((it, idx) => {
+        const matKey = `${it.name} ${it.material || ''}`.toLowerCase();
+        const bestProduct =
+          products.find((p) => {
+            const pName = p.name.toLowerCase();
+            if (matKey.includes('one way') && pName.includes('one way')) return true;
+            if ((matKey.includes('sticker') || matKey.includes('stiker') || matKey.includes('vinyl')) && pName.includes('sticker')) return true;
+            if (matKey.includes('albatros') && pName.includes('albatros')) return true;
+            if (matKey.includes('flexi') && pName.includes('flexi')) return true;
+            return false;
+          }) || defaultMeteran;
+
+        return {
+          uid: Date.now() + idx,
+          product_id: bestProduct.id,
+          name: it.name,
+          finishing_id: '',
+          width_m: Number(it.width_m) || 1,
+          height_m: Number(it.height_m) || 1,
+          qty: Math.max(1, Number(it.qty) || 1),
+          unit_price: Number(bestProduct.price),
+          notes: [it.material ? `Bahan: ${it.material}` : '', it.notes || ''].filter(Boolean).join(' • '),
+        };
+      });
+      setItems(mapped);
+    }
+
+    if (advOrder?.deadline) setDeadline(advOrder.deadline);
+    else if (task?.scheduled_date) setDeadline(task.scheduled_date);
+
+    setBrief(`Hasil survei ${sourceCode} (${sourceCompany || sourceCustomerName}) — Lokasi: ${sourceAddress}`);
+    setNotes(sourceNotes ? `[Ref ${sourceCode}] ${sourceNotes}` : `[Ref ${sourceCode}] Data ukuran diambil dari survei Advertising.`);
+    if (sourcePhotos.length > 0 || sourceSketches.length > 0) {
+      setFileNote(`Terdapat ${sourcePhotos.length} foto dokumentasi & ${sourceSketches.length} sketsa media survei pada ${sourceCode} (PIC: ${task?.pic_name || advOrder?.pic_name || '-'}).`);
+    }
+    setSurveyBanner({
+      code: sourceCode,
+      label: task ? `Hasil Survei ${task.code}` : `SPK Advertising ${advOrder?.spk_number}`,
+      customerHint: !matchedCustomer ? `${sourceCustomerName}${sourceCompany ? ` (${sourceCompany})` : ''} belum ada di daftar pelanggan — klik "Pelanggan Baru" bila ingin mendaftarkan.` : undefined,
+    });
+  }, [loading, fromSurveyId, getTask, getAdvOrder, customers, products]);
 
   const updateItem = (uid: number, patch: Partial<DraftItem>) => {
     setItems((prev) => prev.map((item) => item.uid === uid ? { ...item, ...patch } : item));
@@ -200,6 +293,9 @@ export default function CreateOrderPage() {
           })),
         }),
       });
+      if (fromSurveyId && getTask(fromSurveyId)) {
+        updateTaskStatus(fromSurveyId, 'converted_to_order');
+      }
       toast.success('Order berhasil dibuat', `Nota ${data.order.no_nota} dikirim ke antrean desain.`);
       navigate(`/orders/${data.order.id}`);
     } catch (error) {
@@ -223,6 +319,23 @@ export default function CreateOrderPage() {
           </>
         )}
       />
+
+      {surveyBanner && (
+        <div className="alert alert-indigo">
+          <Compass size={18} />
+          <div>
+            <strong>Data ditarik dari {surveyBanner.label}</strong> — Item ukuran dan catatan lapangan sudah terisi otomatis.
+            {surveyBanner.customerHint && <p style={{ margin: '2px 0 0' }}>{surveyBanner.customerHint}</p>}
+          </div>
+          {surveyBanner.customerHint && !customerId && (
+            <div className="alert-actions">
+              <Button type="button" size="sm" icon={<UserPlus size={14} />} onClick={() => setCustomerModal(true)}>
+                Daftarkan Pelanggan Ini
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
 
       <form className="order-builder" onSubmit={submit}>
         <div className="stack">

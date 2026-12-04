@@ -351,7 +351,7 @@ router.get('/orders/:id', auth, ah(async (req, res) => {
   res.json({ order: sanitizeForRole(order, req.user.role) });
 }));
 
-router.post('/orders', auth, allow('admin'), ah(async (req, res) => {
+router.post('/orders', auth, allow('admin', 'owner'), ah(async (req, res) => {
   const body = req.body || {};
   if (!body.customer_id) return res.status(400).json({ error: 'Pelanggan wajib dipilih.' });
   const customer = await one('SELECT * FROM customers WHERE id=?', [Number(body.customer_id)]);

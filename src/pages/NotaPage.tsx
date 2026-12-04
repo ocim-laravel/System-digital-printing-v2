@@ -258,8 +258,8 @@ export default function NotaPage() {
             </div>
             <div className="nota-payments">
               <strong>Riwayat pembayaran</strong>
-              {order.payments.length === 0 && <p>Belum ada pembayaran.</p>}
-              {order.payments.map((pay) => (
+              {(order.payments || []).length === 0 && <p>Belum ada pembayaran.</p>}
+              {(order.payments || []).map((pay) => (
                 <div className="nota-payment-line" key={pay.id}>
                   <span>{fmtDate(pay.date)} • {pay.method}</span>
                   <b>{rp(pay.amount)}</b>

@@ -110,7 +110,7 @@ export default function OrdersPage() {
             {['admin', 'super_admin'].includes(role) && (
               <Button variant="secondary" icon={<FileUp size={16} />} onClick={() => setImportOpen(true)}>Import Excel</Button>
             )}
-            {['admin', 'super_admin'].includes(role) && <Button icon={<Plus size={16} />} onClick={() => navigate('/orders/new')}>Buat Order</Button>}
+            {['admin', 'owner', 'super_admin'].includes(role) && <Button icon={<Plus size={16} />} onClick={() => navigate('/orders/new')}>Buat Order</Button>}
           </>
         }
       />
@@ -236,7 +236,7 @@ export default function OrdersPage() {
                 icon={<ShoppingBag size={30} />}
                 title="Tidak ada order"
                 message={search ? 'Coba kata kunci lain atau ubah filter.' : isOperator ? 'Belum ada order dengan file TIF siap cetak.' : 'Order baru akan muncul di sini.'}
-                action={['admin', 'super_admin'].includes(role) ? <Button icon={<Plus size={16} />} onClick={() => navigate('/orders/new')}>Buat Order Baru</Button> : undefined}
+                action={['admin', 'owner', 'super_admin'].includes(role) ? <Button icon={<Plus size={16} />} onClick={() => navigate('/orders/new')}>Buat Order Baru</Button> : undefined}
               />
             )}
           </div>

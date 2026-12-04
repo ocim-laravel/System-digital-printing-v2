@@ -13,6 +13,7 @@ const DEMO = [
   { role: 'desainer', email: 'designer@reffo.id', password: 'designer123' },
   { role: 'operator_cetak', email: 'operator@reffo.id', password: 'operator123' },
   { role: 'finishing', email: 'finishing@reffo.id', password: 'finishing123' },
+  { role: 'advertising', email: 'advertising@reffo.id', password: 'advertising123' },
 ];
 
 export default function LoginPage() {
@@ -72,7 +73,7 @@ export default function LoginPage() {
             <div><b>05</b><span>Selesai</span></div>
           </div>
           <div className="login-stats">
-            <div><strong>6</strong><span>Divisi terintegrasi</span></div>
+            <div><strong>7</strong><span>Divisi terintegrasi</span></div>
             <div><strong>Realtime</strong><span>Notifikasi & progress</span></div>
             <div><strong>QR + PDF</strong><span>Nota digital A4</span></div>
           </div>

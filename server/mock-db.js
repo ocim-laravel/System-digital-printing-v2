@@ -106,6 +106,7 @@ function createInitialState() {
     ['Dimas Desainer', 'designer@reffo.id', 'designer123', 'desainer', '081200000004', 4200000],
     ['Raka Operator', 'operator@reffo.id', 'operator123', 'operator_cetak', '081200000005', 4300000],
     ['Sari Finishing', 'finishing@reffo.id', 'finishing123', 'finishing', '081200000006', 4000000],
+    ['Rudi Advertising', 'advertising@reffo.id', 'advertising123', 'advertising', '081200000007', 4300000],
   ];
   for (const [name, email, password, role, phone, base_salary] of users) {
     push('users', { name, email, password: hash(password), role, phone, base_salary, active: 1, created_at: dt(-10, 8) });
@@ -426,6 +427,7 @@ function createInitialState() {
     ['finishing', null, 'Order menunggu finishing', 'INV-260201-006 siap masuk proses finishing.', 'finishing', '/finishing'],
     ['admin', null, 'Order siap diambil', 'INV-260201-007 sudah dipacking dan siap diambil pelanggan.', 'pickup', '/orders/7'],
     ['owner', null, 'Laporan produksi mingguan tersedia', 'Ringkasan performa produksi dan pendapatan dapat dilihat di halaman laporan.', 'report', '/reports'],
+    ['advertising', null, 'Survei outlet menunggu pengukuran', 'SRV-202612-001 perlu diukur di lokasi outlet.', 'info', '/advertising/tasks'],
   ];
   for (const [target_role, user_id, title, message, type, link] of notifs) {
     push('notifications', { target_role, user_id, title, message, type, link, read_at: null, created_at: dt(0, 8) });
@@ -548,13 +550,13 @@ export async function mockQuery(rawSql, params = []) {
     return { affectedRows: u ? 1 : 0 };
   }
   if (low.startsWith('select id,name,email,role,phone,base_salary,active,created_at from users order by field')) {
-    const order = ['super_admin', 'owner', 'admin', 'desainer', 'operator_cetak', 'finishing'];
+    const order = ['super_admin', 'owner', 'admin', 'desainer', 'operator_cetak', 'finishing', 'advertising'];
     return [...tables.users]
       .sort((a, b) => fieldRank(a.role, order) - fieldRank(b.role, order) || a.name.localeCompare(b.name))
       .map(({ password, ...u }) => ({ ...u }));
   }
   if (low.startsWith("select id,name,role,phone,base_salary from users where active=1 and role<>'owner'")) {
-    const order = ['admin', 'desainer', 'operator_cetak', 'finishing'];
+    const order = ['admin', 'desainer', 'operator_cetak', 'finishing', 'advertising'];
     return tables.users
       .filter((u) => Number(u.active) === 1 && u.role !== 'owner' && u.role !== 'super_admin')
       .sort((a, b) => fieldRank(a.role, order) - fieldRank(b.role, order) || a.name.localeCompare(b.name))
@@ -1427,6 +1429,29 @@ export async function mockQuery(rawSql, params = []) {
   if (low === "select count(*) as total from orders where deadline is not null and deadline < curdate() and status not in ('selesai','dibatalkan')") {
     const today = todaySql();
     return [{ total: tables.orders.filter((o) => o.deadline && dateOnly(o.deadline) < today && !['selesai', 'dibatalkan'].includes(o.status)).length }];
+  }
+  if (low === "select count(*) as total from orders where deadline is not null and deadline >= curdate() and deadline <= date_add(curdate(), interval 2 day) and status not in ('selesai','dibatalkan')") {
+    const today = todaySql();
+    const plus2 = dateOffset(2);
+    return [{ total: tables.orders.filter((o) => o.deadline && dateOnly(o.deadline) >= today && dateOnly(o.deadline) <= plus2 && !['selesai', 'dibatalkan'].includes(o.status)).length }];
+  }
+  if (low === "select count(*) as total from orders where updated_at < date_sub(now(), interval 3 day) and status not in ('selesai','dibatalkan')") {
+    const minus3 = dateOffset(-3);
+    return [{ total: tables.orders.filter((o) => dateOnly(o.updated_at) < minus3 && !['selesai', 'dibatalkan'].includes(o.status)).length }];
+  }
+  if (low.startsWith('select o.id, o.no_nota, o.deadline, o.status, o.priority, c.name as customer_name, datediff(curdate(), o.deadline) as days_late from orders o')) {
+    const today = todaySql();
+    const todayMs = new Date(`${today}T00:00:00Z`).getTime();
+    return tables.orders
+      .filter((o) => o.deadline && dateOnly(o.deadline) < today && !['selesai', 'dibatalkan'].includes(o.status))
+      .sort((a, b) => String(a.deadline).localeCompare(String(b.deadline)))
+      .slice(0, 6)
+      .map((o) => {
+        const c = byId(tables.customers, o.customer_id);
+        const dlMs = new Date(`${dateOnly(o.deadline)}T00:00:00Z`).getTime();
+        const days_late = Math.max(0, Math.round((todayMs - dlMs) / 86400000));
+        return { id: o.id, no_nota: o.no_nota, deadline: o.deadline, status: o.status, priority: o.priority, customer_name: c?.name || '', days_late };
+      });
   }
   if (low === "select count(*) as total from orders where status='menunggu_acc'") {
     return [{ total: tables.orders.filter((o) => o.status === 'menunggu_acc').length }];

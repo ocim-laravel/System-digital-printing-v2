@@ -1,4 +1,4 @@
-export type Role = 'super_admin' | 'owner' | 'admin' | 'desainer' | 'operator_cetak' | 'finishing';
+export type Role = 'super_admin' | 'owner' | 'admin' | 'desainer' | 'operator_cetak' | 'finishing' | 'advertising';
 
 export interface User {
   id: number;
@@ -421,3 +421,187 @@ export interface DueReminderCandidate {
   eligible: boolean;
 }
 
+/* ==========================================================================
+   Modul Advertising — Reffo Digital Printing
+   ========================================================================== */
+
+export type AdvertisingSource = 'printing' | 'survey' | 'manual';
+
+export type AdvertisingStatus =
+  | 'survei'
+  | 'produksi_rangka'
+  | 'siap_pasang'
+  | 'terjadwal'
+  | 'pasang'
+  | 'revisual_antrean'
+  | 'selesai';
+
+export type AdvertisingServiceType =
+  | 'branding_outlet'
+  | 'neonbox'
+  | 'papan_nama'
+  | 'banner_rangka'
+  | 'revisual'
+  | 'sticker_kaca'
+  | 'lainnya';
+
+export type AdvertisingMode = 'single_outlet' | 'multi_pin';
+
+export interface AdvertisingStaff {
+  id: string;
+  name: string;
+  role_title: string;
+  phone: string;
+  specialty: string;
+  active: boolean;
+}
+
+export interface AdvertisingItem {
+  id: string;
+  name: string;
+  width_m: number;
+  height_m: number;
+  qty: number;
+  frame_production: boolean;
+  material?: string;
+  notes?: string;
+  photo_url?: string;
+  photo_caption?: string;
+  saved_for_repeat?: boolean;
+  original_width_m?: number;
+  original_height_m?: number;
+}
+
+export interface AdvertisingSchedule {
+  install_date?: string;
+  install_time?: string;
+  team_ids: string[];
+  notes?: string;
+  sj_number?: string;
+}
+
+export interface AdvertisingRevisionLog {
+  id: string;
+  item_id: string;
+  item_name: string;
+  old_width_m: number;
+  old_height_m: number;
+  new_width_m: number;
+  new_height_m: number;
+  reason: string;
+  updated_by: string;
+  created_at: string;
+}
+
+export interface AdvertisingDocPin {
+  id: string;
+  label: string;
+  address?: string;
+  maps_url?: string;
+  notes?: string;
+  created_at: string;
+}
+
+export interface AdvertisingDocPhoto {
+  id: string;
+  kind: 'before' | 'after' | 'pin' | 'sketch';
+  pin_id?: string;
+  pin_label?: string;
+  item_id?: string;
+  item_label?: string;
+  data_url: string;
+  caption?: string;
+  uploaded_by: string;
+  created_at: string;
+}
+
+export interface AdvertisingPrintingOrder {
+  id: number;
+  no_nota: string;
+  customer_id?: number;
+  customer_name: string;
+  customer_company?: string;
+  customer_phone: string;
+  location_address?: string;
+  deadline?: string;
+  items: Array<{
+    id: string;
+    name: string;
+    width_m: number;
+    height_m: number;
+    qty: number;
+    material?: string;
+    notes?: string;
+  }>;
+  created_at: string;
+}
+
+export type AdvertisingTaskType = 'survei' | 'pasang' | 'revisual' | 'maintenance';
+
+export type AdvertisingTaskStatus =
+  | 'pending_survey'
+  | 'in_progress'
+  | 'submitted_to_owner'
+  | 'converted_to_order'
+  | 'completed';
+
+export interface AdvertisingTask {
+  id: string;
+  code: string;
+  type: AdvertisingTaskType;
+  status: AdvertisingTaskStatus;
+  title: string;
+  customer_id?: number;
+  customer_name: string;
+  customer_company?: string;
+  customer_phone: string;
+  location_address: string;
+  maps_url?: string;
+  pic_name: string;
+  pic_phone: string;
+  assigned_staff_id: string;
+  scheduled_date: string;
+  notes?: string;
+  survey_notes?: string;
+  measured_items?: AdvertisingItem[];
+  photos?: AdvertisingDocPhoto[];
+  sketches?: AdvertisingDocPhoto[];
+  linked_adv_id?: string;
+  linked_printing_order_id?: number;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdvertisingOrder {
+  id: string;
+  spk_number: string;
+  source: AdvertisingSource;
+  printing_order_id?: number;
+  printing_no_nota?: string;
+  survey_task_id?: string;
+  customer_id?: number;
+  customer_name: string;
+  customer_company?: string;
+  customer_phone: string;
+  location_address: string;
+  maps_url?: string;
+  pic_name: string;
+  pic_phone: string;
+  service_type: AdvertisingServiceType;
+  mode: AdvertisingMode;
+  status: AdvertisingStatus;
+  frame_production: boolean;
+  is_revisual: boolean;
+  items: AdvertisingItem[];
+  schedule: AdvertisingSchedule;
+  revision_logs: AdvertisingRevisionLog[];
+  photos: AdvertisingDocPhoto[];
+  pins: AdvertisingDocPin[];
+  survey_notes?: string;
+  deadline?: string;
+  repeat_saved?: boolean;
+  created_at: string;
+  updated_at: string;
+  completed_at?: string;
+}

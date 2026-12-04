@@ -14,9 +14,9 @@ import {
 
 const ROLE_LABEL: Record<string, string> = {
   super_admin: 'Super Admin', owner: 'Owner', admin: 'Admin', desainer: 'Desainer',
-  operator_cetak: 'Operator Cetak', finishing: 'Finishing',
+  operator_cetak: 'Operator Cetak', finishing: 'Finishing', advertising: 'Advertising',
 };
-const ROLES: Role[] = ['super_admin', 'owner', 'admin', 'desainer', 'operator_cetak', 'finishing'];
+const ROLES: Role[] = ['super_admin', 'owner', 'admin', 'desainer', 'operator_cetak', 'finishing', 'advertising'];
 
 const COMPANY_FIELDS: Array<{ key: string; label: string; hint?: string; type?: string; span?: boolean }> = [
   { key: 'company_name', label: 'Nama perusahaan', span: true },

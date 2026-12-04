@@ -68,7 +68,7 @@ const schema = [
     name VARCHAR(100) NOT NULL,
     email VARCHAR(150) NOT NULL UNIQUE,
     password VARCHAR(255) NOT NULL,
-    role ENUM('super_admin','owner','admin','desainer','operator_cetak','finishing') NOT NULL,
+    role ENUM('super_admin','owner','admin','desainer','operator_cetak','finishing','advertising') NOT NULL,
     phone VARCHAR(30) NULL,
     base_salary DECIMAL(14,2) NOT NULL DEFAULT 0,
     active TINYINT(1) NOT NULL DEFAULT 1,
@@ -537,6 +537,15 @@ async function ensureColumns(p) {
       await p.query(`ALTER TABLE \`${table}\` ADD COLUMN \`${column}\` ${definition}`);
     }
   }
+  const [roleRows] = await p.query(
+    'SELECT COLUMN_TYPE AS column_type FROM information_schema.columns WHERE table_schema=? AND table_name=? AND column_name=?',
+    [DB_NAME, 'users', 'role'],
+  );
+  if (roleRows[0] && !String(roleRows[0].column_type || '').includes("'advertising'")) {
+    await p.query(
+      "ALTER TABLE `users` MODIFY COLUMN `role` ENUM('super_admin','owner','admin','desainer','operator_cetak','finishing','advertising') NOT NULL DEFAULT 'admin'",
+    );
+  }
 }
 
 const defaultSettings = {
@@ -574,6 +583,7 @@ async function seedDatabase() {
     ['Dimas Desainer', 'designer@reffo.id', 'designer123', 'desainer', '081200000004', 4200000],
     ['Raka Operator', 'operator@reffo.id', 'operator123', 'operator_cetak', '081200000005', 4300000],
     ['Sari Finishing', 'finishing@reffo.id', 'finishing123', 'finishing', '081200000006', 4000000],
+    ['Rudi Advertising', 'advertising@reffo.id', 'advertising123', 'advertising', '081200000007', 4300000],
   ];
   for (const [name, email, password, role, phone, baseSalary] of users) {
     await p.execute('INSERT INTO users (name,email,password,role,phone,base_salary) VALUES (?,?,?,?,?,?)', [
@@ -851,6 +861,7 @@ async function seedDatabase() {
     ['finishing', null, 'Order menunggu finishing', 'INV-260201-006 siap masuk proses finishing.', 'finishing', '/finishing'],
     ['admin', null, 'Order siap diambil', 'INV-260201-007 sudah dipacking dan siap diambil pelanggan.', 'pickup', '/orders/7'],
     ['owner', null, 'Laporan produksi mingguan tersedia', 'Ringkasan performa produksi dan pendapatan dapat dilihat di halaman laporan.', 'report', '/reports'],
+    ['advertising', null, 'Survei outlet menunggu pengukuran', 'SRV-202612-001 perlu diukur di lokasi outlet.', 'info', '/advertising/tasks'],
   ];
   for (const row of notifs) {
     await p.execute('INSERT INTO notifications (target_role,user_id,title,message,type,link) VALUES (?,?,?,?,?,?)', row);

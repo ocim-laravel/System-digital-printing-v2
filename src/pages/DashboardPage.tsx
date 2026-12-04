@@ -2,17 +2,19 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Activity, AlertTriangle, ArrowRight, ArrowUpRight, BadgeCheck, Boxes, CalendarDays, CheckCircle2, Clock,
-  Palette, PackageCheck, Plus, Printer, ReceiptText, ShoppingBag, Sparkles, TrendingUp, Users, Wallet,
+  Compass, Palette, PackageCheck, Plus, Printer, ReceiptText, Ruler, ShoppingBag, Sparkles, TrendingUp, Users, Wallet, Wrench,
 } from 'lucide-react';
+import { useAdvertising } from '../context/AdvertisingContext';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { api } from '../lib/api';
 import type { Order } from '../lib/types';
-import { fmtDate, greeting, orderProgress, ORDER_STATUS, relativeTime, ROLE_LABEL, rp } from '../lib/format';
+import { fmtDate, greeting, orderProgress, ORDER_STATUS, relativeTime, ROLE_LABEL, rp, todayISO } from '../lib/format';
 import { useRealtime } from '../lib/realtime';
 import {
   BarChart, Button, Empty, OrderStatusBadge, PageLoader, ProgressBar,
 } from '../components/ui';
+import { AdvStatusBadge } from './advertising/shared';
 
 interface DashboardData {
   stats: {
@@ -35,6 +37,7 @@ const compact = (value: number) => new Intl.NumberFormat('id-ID', { notation: 'c
 
 export default function DashboardPage() {
   const { user } = useAuth();
+  const { orders: advOrders, tasks: advTasks } = useAdvertising();
   const toast = useToast();
   const navigate = useNavigate();
   const [data, setData] = useState<DashboardData | null>(null);
@@ -55,11 +58,20 @@ export default function DashboardPage() {
 
   if (loading || !data) return <PageLoader label="Menyiapkan dashboard..." />;
   const role = user?.role || 'admin';
+  const canFinance = ['super_admin', 'owner', 'admin'].includes(role);
   const s = data.stats;
   const chartData = data.chart.map((item) => ({
     label: new Date(item.date).toLocaleDateString('id-ID', { day: '2-digit', month: 'short' }),
     value: Number(item.total),
   }));
+
+  const today = todayISO();
+  const advSurveyActive = advTasks.filter((t) => t.type === 'survei' && !['completed', 'converted_to_order'].includes(t.status)).length;
+  const advSurveySubmitted = advTasks.filter((t) => t.type === 'survei' && t.status === 'submitted_to_owner').length;
+  const advTodayInstall = advOrders.filter((o) => o.schedule.install_date === today && o.status !== 'selesai').length;
+  const advFrameQueue = advOrders.filter((o) => o.status === 'produksi_rangka').length;
+  const advRevisualQueue = advOrders.filter((o) => o.is_revisual && o.status !== 'selesai').length;
+  const advScheduled = advOrders.filter((o) => ['terjadwal', 'dalam_pemasangan'].includes(o.status)).length;
 
   const kpis = role === 'owner'
     ? [
@@ -89,17 +101,27 @@ export default function DashboardPage() {
             { label: 'Order aktif', value: s.active_orders, sub: 'Sedang berjalan', icon: <Activity size={20} />, tone: 'teal' },
             { label: 'Antrean cetak', value: s.print_queue, sub: 'Menunggu dari operator', icon: <Printer size={20} />, tone: 'blue' },
           ]
-          : [
-            { label: 'Order hari ini', value: s.orders_today, sub: `${s.active_orders} order aktif`, icon: <ShoppingBag size={20} />, tone: 'teal' },
-            { label: 'Pendapatan bulan ini', value: rp(s.revenue_month), sub: 'Pembayaran masuk', icon: <TrendingUp size={20} />, tone: 'indigo' },
-            { label: 'Piutang berjalan', value: rp(s.outstanding), sub: 'Perlu ditagih', icon: <Wallet size={20} />, tone: 'amber' },
-            { label: 'Antrean cetak', value: s.print_queue, sub: 'Item di produksi', icon: <Printer size={20} />, tone: 'blue' },
-          ];
+          : role === 'advertising'
+            ? [
+              { label: 'Survei aktif', value: advSurveyActive, sub: 'Menunggu ukur / review', icon: <Compass size={20} />, tone: 'teal' },
+              { label: 'Jadwal pasang hari ini', value: advTodayInstall, sub: `${advScheduled} SPK terjadwal`, icon: <CalendarDays size={20} />, tone: 'indigo' },
+              { label: 'Produksi rangka', value: advFrameQueue, sub: 'Las & konstruksi workshop', icon: <Wrench size={20} />, tone: 'blue' },
+              { label: 'Antrean revisual', value: advRevisualQueue, sub: 'Pasang visual ulang', icon: <Ruler size={20} />, tone: 'amber' },
+            ]
+            : [
+              { label: 'Order hari ini', value: s.orders_today, sub: `${s.active_orders} order aktif`, icon: <ShoppingBag size={20} />, tone: 'teal' },
+              { label: 'Pendapatan bulan ini', value: rp(s.revenue_month), sub: 'Pembayaran masuk', icon: <TrendingUp size={20} />, tone: 'indigo' },
+              { label: 'Piutang berjalan', value: rp(s.outstanding), sub: 'Perlu ditagih', icon: <Wallet size={20} />, tone: 'amber' },
+              { label: 'Antrean cetak', value: s.print_queue, sub: 'Item di produksi', icon: <Printer size={20} />, tone: 'blue' },
+            ];
 
   const tasks = [
     { show: ['super_admin', 'desainer', 'owner'].includes(role), label: 'Order desain', count: s.design_queue, desc: 'Baru, proses, ACC, revisi', icon: <Palette size={19} />, tone: 'purple', to: '/design' },
     { show: ['super_admin', 'operator_cetak', 'owner'].includes(role), label: 'Antrean cetak', count: s.print_queue, desc: 'Item siap / proses cetak', icon: <Printer size={19} />, tone: 'blue', to: '/operator' },
     { show: ['super_admin', 'finishing', 'owner'].includes(role), label: 'Finishing', count: s.finishing_queue, desc: 'Cek, finishing & packing', icon: <PackageCheck size={19} />, tone: 'indigo', to: '/finishing' },
+    { show: role === 'advertising', label: 'Survei & tugas tim', count: advSurveyActive, desc: 'Perlu ukur / proses lapangan', icon: <Compass size={19} />, tone: 'teal', to: '/advertising/tasks' },
+    { show: ['super_admin', 'owner', 'admin', 'advertising'].includes(role), label: 'Hasil survei siap proses', count: advSurveySubmitted, desc: 'Menunggu konversi SPK / cetak', icon: <Ruler size={19} />, tone: 'amber', to: '/advertising/tasks' },
+    { show: role === 'advertising', label: 'SPK siap / terjadwal', count: advScheduled, desc: 'Jadwal pemasangan & Surat Jalan', icon: <Wrench size={19} />, tone: 'indigo', to: '/advertising' },
     { show: ['super_admin', 'admin', 'owner'].includes(role), label: 'Siap diambil', count: s.ready_pickup, desc: 'Serah terima pelanggan', icon: <CheckCircle2 size={19} />, tone: 'green', to: '/orders?status=siap_diambil' },
     { show: ['super_admin', 'owner'].includes(role), label: 'Approval payroll', count: s.pending_payroll, desc: 'Menunggu persetujuan owner', icon: <BadgeCheck size={19} />, tone: 'amber', to: '/approvals' },
     { show: ['super_admin', 'admin', 'owner'].includes(role), label: 'WhatsApp pending', count: s.wa_pending, desc: 'Pesan siap dikirim', icon: <ReceiptText size={19} />, tone: 'teal', to: '/whatsapp' },
@@ -119,9 +141,17 @@ export default function DashboardPage() {
                 ? 'Terima order, tata item ke grup bahan, lalu catat pemakaian roll dengan efisiensi.'
                 : role === 'finishing'
                   ? 'Cek kualitas, jumlah, lalu packing pesanan dengan bukti foto.'
-                  : 'Kelola order, pelanggan, tagihan, dan produksi hari ini dengan cepat.'}</p>
+                  : role === 'advertising'
+                    ? 'Kelola survei lokasi, produksi rangka, jadwal pemasangan lapangan, revisi ukuran, hingga dokumentasi Before/After.'
+                    : 'Kelola order, pelanggan, tagihan, dan produksi hari ini dengan cepat.'}</p>
           <div className="welcome-actions">
-            {['admin', 'super_admin'].includes(role) && <Button variant="dark" icon={<Plus size={16} />} onClick={() => navigate('/orders/new')}>Buat Order Baru</Button>}
+            {['admin', 'super_admin', 'owner'].includes(role) && <Button variant="dark" icon={<Plus size={16} />} onClick={() => navigate('/orders/new')}>Buat Order Baru</Button>}
+            {role === 'advertising' && (
+              <>
+                <Button variant="dark" icon={<Wrench size={16} />} onClick={() => navigate('/advertising')}>SPK Advertising</Button>
+                <Button variant="ghost" icon={<Compass size={16} />} onClick={() => navigate('/advertising/tasks')}>Survei & Tugas Tim</Button>
+              </>
+            )}
             <Button variant="ghost" icon={<ScrollIcon />} onClick={() => navigate('/orders')}>Lihat Semua Order</Button>
           </div>
         </div>
@@ -221,7 +251,7 @@ export default function DashboardPage() {
           <div className="table-wrap">
             <table className="table table-compact">
               <thead>
-                <tr><th>Nota</th><th>Pelanggan</th><th>Status</th><th>Total</th><th>Masuk</th></tr>
+                <tr><th>Nota</th><th>Pelanggan</th><th>Status</th>{canFinance && <th>Total</th>}<th>Masuk</th></tr>
               </thead>
               <tbody>
                 {data.recent_orders.map((order) => (
@@ -236,7 +266,7 @@ export default function DashboardPage() {
                       <div className="customer-cell"><strong>{order.customer_name}</strong><span>{order.customer_company || '—'}</span></div>
                     </td>
                     <td><OrderStatusBadge status={order.status} /></td>
-                    <td className="money">{rp(order.total)}</td>
+                    {canFinance && <td className="money">{rp(order.total)}</td>}
                     <td className="muted-cell">{relativeTime(order.created_at)}</td>
                   </tr>
                 ))}
@@ -247,26 +277,88 @@ export default function DashboardPage() {
         </section>
 
         <div className="stack">
-          <section className="card">
-            <div className="card-head">
-              <div><h3>Arus kas 14 hari</h3><p>Pembayaran yang diterima.</p></div>
-              <span className="badge badge-teal">{rp(data.chart.reduce((sum, item) => sum + Number(item.total), 0))}</span>
-            </div>
-            {chartData.length ? <BarChart data={chartData} height={150} format={compact} /> : <Empty title="Belum ada pembayaran" icon={<TrendingUp size={24} />} />}
-          </section>
-          <section className="card">
-            <div className="card-head"><div><h3>Produk terlaris</h3><p>30 hari terakhir.</p></div></div>
-            <div className="rank-list">
-              {data.top_products.map((product, index) => (
-                <div className="rank-item" key={product.name}>
-                  <span className={`rank-no rank-${index + 1}`}>{index + 1}</span>
-                  <div><strong>{product.name}</strong><span>{Number(product.qty)} qty</span></div>
-                  <b>{rp(product.omzet)}</b>
+          {role === 'advertising' ? (
+            <>
+              <section className="card">
+                <div className="card-head">
+                  <div><h3>SPK Advertising Aktif</h3><p>Pekerjaan lapangan & pemasangan.</p></div>
+                  <Button variant="ghost" size="sm" onClick={() => navigate('/advertising')}>Semua SPK <ArrowRight size={14} /></Button>
                 </div>
-              ))}
-              {data.top_products.length === 0 && <Empty title="Belum ada data produk" />}
-            </div>
-          </section>
+                <div className="rank-list">
+                  {advOrders.filter((o) => o.status !== 'selesai').slice(0, 5).map((adv) => (
+                    <button
+                      type="button"
+                      key={adv.id}
+                      className="rank-item clickable"
+                      style={{ width: '100%', textAlign: 'left', background: 'transparent', border: 'none', cursor: 'pointer' }}
+                      onClick={() => navigate(`/advertising/${adv.id}`)}
+                    >
+                      <span className="rank-no">{adv.items.length}</span>
+                      <div>
+                        <strong>{adv.spk_number} • {adv.customer_company || adv.customer_name}</strong>
+                        <span>{adv.schedule.install_date ? `Pasang ${fmtDate(adv.schedule.install_date)}` : adv.location_address}</span>
+                      </div>
+                      <AdvStatusBadge status={adv.status} />
+                    </button>
+                  ))}
+                  {advOrders.filter((o) => o.status !== 'selesai').length === 0 && (
+                    <Empty title="Tidak ada SPK aktif" message="Buat SPK baru untuk memulai pekerjaan lapangan." />
+                  )}
+                </div>
+              </section>
+              <section className="card">
+                <div className="card-head">
+                  <div><h3>Tugas & Survei Tim</h3><p>Agenda surveyor dan tim pasang.</p></div>
+                  <Button variant="ghost" size="sm" onClick={() => navigate('/advertising/tasks')}>Lihat tugas <ArrowRight size={14} /></Button>
+                </div>
+                <div className="rank-list">
+                  {advTasks.filter((t) => !['completed', 'converted_to_order'].includes(t.status)).slice(0, 4).map((t) => (
+                    <button
+                      type="button"
+                      key={t.id}
+                      className="rank-item clickable"
+                      style={{ width: '100%', textAlign: 'left', background: 'transparent', border: 'none', cursor: 'pointer' }}
+                      onClick={() => navigate('/advertising/tasks')}
+                    >
+                      <span className="rank-no"><Compass size={13} /></span>
+                      <div>
+                        <strong>{t.code} • {t.title}</strong>
+                        <span>{t.customer_company || t.customer_name} • {fmtDate(t.scheduled_date)}</span>
+                      </div>
+                    </button>
+                  ))}
+                  {advTasks.filter((t) => !['completed', 'converted_to_order'].includes(t.status)).length === 0 && (
+                    <Empty title="Semua tugas selesai" message="Belum ada survei atau tugas aktif." />
+                  )}
+                </div>
+              </section>
+            </>
+          ) : (
+            <>
+              {canFinance && (
+                <section className="card">
+                  <div className="card-head">
+                    <div><h3>Arus kas 14 hari</h3><p>Pembayaran yang diterima.</p></div>
+                    <span className="badge badge-teal">{rp(data.chart.reduce((sum, item) => sum + Number(item.total), 0))}</span>
+                  </div>
+                  {chartData.length ? <BarChart data={chartData} height={150} format={compact} /> : <Empty title="Belum ada pembayaran" icon={<TrendingUp size={24} />} />}
+                </section>
+              )}
+              <section className="card">
+                <div className="card-head"><div><h3>Produk terlaris</h3><p>30 hari terakhir.</p></div></div>
+                <div className="rank-list">
+                  {data.top_products.map((product, index) => (
+                    <div className="rank-item" key={product.name}>
+                      <span className={`rank-no rank-${index + 1}`}>{index + 1}</span>
+                      <div><strong>{product.name}</strong><span>{Number(product.qty)} qty</span></div>
+                      {canFinance && <b>{rp(product.omzet)}</b>}
+                    </div>
+                  ))}
+                  {data.top_products.length === 0 && <Empty title="Belum ada data produk" />}
+                </div>
+              </section>
+            </>
+          )}
         </div>
       </div>
 
@@ -284,7 +376,10 @@ export default function DashboardPage() {
               </div>
               <span>{order.customer_name} • {order.customer_company}</span>
               <ProgressBar value={orderProgress(order)} />
-              <div className="order-mini-foot"><span><Clock size={13} /> {order.deadline ? fmtDate(order.deadline) : 'Tanpa deadline'}</span><b>{rp(order.total)}</b></div>
+              <div className="order-mini-foot">
+                <span><Clock size={13} /> {order.deadline ? fmtDate(order.deadline) : 'Tanpa deadline'}</span>
+                {canFinance ? <b>{rp(order.total)}</b> : <span>{order.item_count} item</span>}
+              </div>
             </button>
           ))}
         </div>

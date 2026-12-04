@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Activity, BadgeCheck, BarChart3, Bell, Boxes, CalendarCheck, ChevronDown,
+  Activity, BadgeCheck, BarChart3, Bell, Boxes, CalendarCheck, ChevronDown, ClipboardList, Compass,
   LayoutDashboard, Layers, LogOut, Menu, MessageCircle, PackageCheck, Palette, PanelLeftClose, PanelLeftOpen, Printer, ReceiptText,
-  Search, Settings, ShieldCheck, ShoppingBag, Users, Wallet, Wifi, X, KeyRound, Plus, Command, ScanLine,
+  Search, Settings, ShieldCheck, ShoppingBag, Users, Wallet, Wifi, Wrench, X, KeyRound, Plus, Command, ScanLine,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -16,14 +16,14 @@ import { Avatar, Button, Field, Modal, OrderStatusBadge, PaymentBadge } from './
 interface NavItem { to: string; label: string; icon: React.ReactNode; roles: string[]; badge?: 'design' | 'operator' | 'finishing' | 'pickup' | 'wa'; end?: boolean }
 interface NavGroup { title: string; items: NavItem[] }
 
-const ALL = ['super_admin', 'owner', 'admin', 'desainer', 'operator_cetak', 'finishing'];
+const ALL = ['super_admin', 'owner', 'admin', 'desainer', 'operator_cetak', 'finishing', 'advertising'];
 
 const NAV: NavGroup[] = [
   {
     title: 'Utama',
     items: [
       { to: '/', label: 'Dashboard', icon: <LayoutDashboard size={18} />, roles: ALL, end: true },
-      { to: '/orders', label: 'Manajemen Order', icon: <ShoppingBag size={18} />, roles: ['super_admin', 'owner', 'admin', 'operator_cetak', 'finishing'] },
+      { to: '/orders', label: 'Manajemen Order', icon: <ShoppingBag size={18} />, roles: ['super_admin', 'owner', 'admin', 'operator_cetak', 'finishing', 'advertising'] },
       { to: '/customers', label: 'Pelanggan', icon: <Users size={18} />, roles: ['super_admin', 'owner', 'admin'] },
       { to: '/billing', label: 'Tagihan & Nota', icon: <ReceiptText size={18} />, roles: ['super_admin', 'owner', 'admin'] },
     ],
@@ -34,7 +34,15 @@ const NAV: NavGroup[] = [
       { to: '/design', label: 'Workspace Desain', icon: <Palette size={18} />, roles: ['super_admin', 'desainer', 'owner'], badge: 'design' },
       { to: '/operator', label: 'Operator Cetak', icon: <Printer size={18} />, roles: ['super_admin', 'operator_cetak', 'owner'], badge: 'operator' },
       { to: '/finishing', label: 'Finishing & Packing', icon: <PackageCheck size={18} />, roles: ['super_admin', 'finishing', 'owner'], badge: 'finishing' },
-      { to: '/production', label: 'Monitoring Produksi', icon: <Activity size={18} />, roles: ['super_admin', 'owner', 'admin', 'desainer', 'operator_cetak', 'finishing'] },
+      { to: '/production', label: 'Monitoring Produksi', icon: <Activity size={18} />, roles: ['super_admin', 'owner', 'admin', 'desainer', 'operator_cetak', 'finishing', 'advertising'] },
+    ],
+  },
+  {
+    title: 'Advertising',
+    items: [
+      { to: '/advertising', label: 'SPK Advertising', icon: <Wrench size={18} />, roles: ['super_admin', 'owner', 'admin', 'advertising'], end: true },
+      { to: '/advertising/tasks', label: 'Survei & Tugas Tim', icon: <ClipboardList size={18} />, roles: ['super_admin', 'owner', 'admin', 'advertising'] },
+      { to: '/advertising/create', label: 'Buat SPK Lapangan', icon: <Compass size={18} />, roles: ['super_admin', 'owner', 'admin', 'advertising'] },
     ],
   },
   {
@@ -75,6 +83,9 @@ const PAGE_TITLE: Record<string, string> = {
   '/reports': 'Laporan & Analitik',
   '/approvals': 'Persetujuan Owner',
   '/settings': 'Pengaturan Sistem',
+  '/advertising': 'SPK Advertising',
+  '/advertising/tasks': 'Survei & Tugas Tim',
+  '/advertising/create': 'Buat SPK Advertising',
 };
 
 function useNotificationFeed() {
@@ -177,6 +188,8 @@ export default function AppShell() {
     if (location.pathname.startsWith('/operator/orders/')) return 'Detail Order Cetak';
     if (location.pathname.startsWith('/orders/')) return 'Detail Order';
     if (location.pathname.startsWith('/nota/')) return 'Nota & Invoice';
+    if (location.pathname.endsWith('/surat-jalan')) return 'Surat Jalan Advertising';
+    if (location.pathname.startsWith('/advertising/')) return 'Detail SPK Advertising';
     return 'Reffo Digital Printing';
   }, [location.pathname]);
 

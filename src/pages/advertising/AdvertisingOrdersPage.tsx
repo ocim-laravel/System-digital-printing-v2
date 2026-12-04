@@ -1,0 +1,229 @@
+import React, { useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  CalendarClock, ClipboardList, Compass, FileText, Hammer, MapPin, Plus,
+  RefreshCw, RotateCcw, Wrench,
+} from 'lucide-react';
+import { useAdvertising } from '../../context/AdvertisingContext';
+import { useToast } from '../../context/ToastContext';
+import { fmtDate, todayISO } from '../../lib/format';
+import {
+  Badge, Button, Empty, PageHeader, SearchBox, StatCard, Tabs,
+} from '../../components/ui';
+import {
+  ADV_SERVICE_LABELS, AdvSourceBadge, AdvStatusBadge, AdvTeam,
+} from './shared';
+
+export default function AdvertisingOrdersPage() {
+  const { orders, tasks, staff, resetDemo } = useAdvertising();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const [tab, setTab] = useState('semua');
+  const [q, setQ] = useState('');
+
+  const today = todayISO();
+
+  const stats = useMemo(() => {
+    const activeSurveys =
+      tasks.filter((t) => t.type === 'survei' && ['pending_survey', 'in_progress', 'submitted_to_owner'].includes(t.status)).length +
+      orders.filter((o) => o.status === 'survei').length;
+    const scheduledToday = orders.filter((o) => o.schedule?.install_date === today && o.status !== 'selesai').length;
+    const frameProduction = orders.filter((o) => o.status === 'produksi_rangka' || (o.frame_production && o.status !== 'selesai')).length;
+    const revisualQueue = orders.filter((o) => o.status === 'revisual_antrean' || (o.is_revisual && o.status !== 'selesai')).length;
+    return { activeSurveys, scheduledToday, frameProduction, revisualQueue };
+  }, [orders, tasks, today]);
+
+  const filtered = useMemo(() => {
+    const keyword = q.trim().toLowerCase();
+    return orders.filter((o) => {
+      if (tab === 'survei' && o.status !== 'survei') return false;
+      if (tab === 'produksi_rangka' && o.status !== 'produksi_rangka') return false;
+      if (tab === 'pasang' && !['siap_pasang', 'terjadwal', 'pasang'].includes(o.status)) return false;
+      if (tab === 'revisual' && !o.is_revisual && o.status !== 'revisual_antrean') return false;
+      if (tab === 'selesai' && o.status !== 'selesai') return false;
+      if (!keyword) return true;
+      return [
+        o.spk_number,
+        o.customer_name,
+        o.customer_company,
+        o.location_address,
+        o.printing_no_nota,
+        o.pic_name,
+      ]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(keyword));
+    });
+  }, [orders, tab, q]);
+
+  const handleReset = () => {
+    resetDemo();
+    toast.info('Data demo Advertising direset', 'Seluruh SPK dan tugas survei dikembalikan ke kondisi awal.');
+  };
+
+  return (
+    <div className="stack-lg">
+      <PageHeader
+        eyebrow="Divisi Advertising"
+        title="SPK & Pekerjaan Lapangan"
+        subtitle="Kelola survei lokasi, produksi rangka, pemasangan outlet, revisual, hingga dokumentasi serah terima."
+        actions={(
+          <>
+            <Button variant="ghost" size="sm" icon={<RotateCcw size={15} />} onClick={handleReset}>Reset Demo</Button>
+            <Button variant="secondary" icon={<ClipboardList size={16} />} onClick={() => navigate('/advertising/tasks')}>
+              Survei & Tugas Tim
+            </Button>
+            <Button icon={<Plus size={16} />} onClick={() => navigate('/advertising/create')}>
+              Buat SPK Advertising
+            </Button>
+          </>
+        )}
+      />
+
+      <div className="stat-grid">
+        <StatCard
+          label="Survei Aktif"
+          value={stats.activeSurveys}
+          sub="Permintaan ukur & survei outlet berjalan"
+          icon={<Compass size={20} />}
+          tone="purple"
+          onClick={() => navigate('/advertising/tasks')}
+        />
+        <StatCard
+          label="Jadwal Pasang Hari Ini"
+          value={stats.scheduledToday}
+          sub={`Tanggal ${fmtDate(today)}`}
+          icon={<CalendarClock size={20} />}
+          tone="blue"
+          onClick={() => setTab('pasang')}
+        />
+        <StatCard
+          label="Produksi Rangka"
+          value={stats.frameProduction}
+          sub="SPK dengan fabrikasi rangka besi/neonbox"
+          icon={<Hammer size={20} />}
+          tone="indigo"
+          onClick={() => setTab('produksi_rangka')}
+        />
+        <StatCard
+          label="Antrean Revisual"
+          value={stats.revisualQueue}
+          sub="Ganti visual dari cetak ke rangka eksisting"
+          icon={<RefreshCw size={20} />}
+          tone="amber"
+          onClick={() => setTab('revisual')}
+        />
+      </div>
+
+      <section className="card">
+        <div className="toolbar" style={{ marginBottom: 14 }}>
+          <Tabs
+            active={tab}
+            onChange={setTab}
+            tabs={[
+              { key: 'semua', label: 'Semua SPK', count: orders.length },
+              { key: 'survei', label: 'Survei', count: orders.filter((o) => o.status === 'survei').length },
+              { key: 'produksi_rangka', label: 'Produksi Rangka', count: orders.filter((o) => o.status === 'produksi_rangka').length },
+              { key: 'pasang', label: 'Terjadwal & Pasang', count: orders.filter((o) => ['siap_pasang', 'terjadwal', 'pasang'].includes(o.status)).length },
+              { key: 'revisual', label: 'Revisual', count: orders.filter((o) => o.is_revisual || o.status === 'revisual_antrean').length },
+              { key: 'selesai', label: 'Selesai', count: orders.filter((o) => o.status === 'selesai').length },
+            ]}
+          />
+          <SearchBox value={q} onChange={setQ} placeholder="Cari SPK, pelanggan, lokasi, nota..." />
+        </div>
+
+        {filtered.length === 0 ? (
+          <Empty
+            icon={<Wrench size={26} />}
+            title="Belum ada SPK Advertising"
+            message="Buat SPK baru dari order printing, hasil survei lapangan, atau input mandiri."
+            action={<Button icon={<Plus size={16} />} onClick={() => navigate('/advertising/create')}>Buat SPK Advertising</Button>}
+          />
+        ) : (
+          <div className="table-wrap">
+            <table className="table orders-table">
+              <thead>
+                <tr>
+                  <th>SPK & Sumber</th>
+                  <th>Pelanggan & Lokasi</th>
+                  <th>Layanan & Item</th>
+                  <th>Jadwal & Tim</th>
+                  <th>Status</th>
+                  <th className="right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((order) => (
+                  <tr key={order.id} className="row-click" onClick={() => navigate(`/advertising/${order.id}`)}>
+                    <td>
+                      <div className="stack-xs">
+                        <div className="row-gap">
+                          <strong>{order.spk_number}</strong>
+                          {order.is_revisual ? (
+                            <Badge tone="orange">REVISUAL</Badge>
+                          ) : order.frame_production ? (
+                            <Badge tone="indigo">RANGKA</Badge>
+                          ) : null}
+                        </div>
+                        <div className="row-gap">
+                          <AdvSourceBadge source={order.source} />
+                          {order.printing_no_nota && <span className="muted small">{order.printing_no_nota}</span>}
+                        </div>
+                        {order.repeat_saved && <Badge tone="teal">Repeat Tersimpan</Badge>}
+                      </div>
+                    </td>
+                    <td>
+                      <div className="stack-xs">
+                        <strong>{order.customer_company || order.customer_name}</strong>
+                        <span className="muted small">{order.customer_name} • PIC: {order.pic_name}</span>
+                        <span className="muted small" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <MapPin size={12} /> {order.location_address}
+                        </span>
+                      </div>
+                    </td>
+                    <td>
+                      <div className="stack-xs">
+                        <strong>{ADV_SERVICE_LABELS[order.service_type]}</strong>
+                        <div className="row-gap">
+                          <Badge tone={order.mode === 'multi_pin' ? 'blue' : 'gray'}>
+                            {order.mode === 'multi_pin' ? `Multi-Pin (${order.pins.length})` : 'Single Outlet'}
+                          </Badge>
+                          <span className="muted small">{order.items.length} item</span>
+                          {order.revision_logs.length > 0 && (
+                            <Badge tone="amber">{order.revision_logs.length} revisi ukuran</Badge>
+                          )}
+                        </div>
+                      </div>
+                    </td>
+                    <td>
+                      <div className="stack-xs">
+                        <span className="small">
+                          {order.schedule.install_date
+                            ? `${fmtDate(order.schedule.install_date)}${order.schedule.install_time ? ` • ${order.schedule.install_time}` : ''}`
+                            : 'Belum dijadwalkan'}
+                        </span>
+                        <AdvTeam teamIds={order.schedule.team_ids} staff={staff} compact />
+                      </div>
+                    </td>
+                    <td>
+                      <AdvStatusBadge status={order.status} />
+                    </td>
+                    <td className="right" onClick={(e) => e.stopPropagation()}>
+                      <div className="row-gap" style={{ justifyContent: 'flex-end' }}>
+                        <Link className="btn btn-ghost btn-sm" to={`/advertising/${order.id}/surat-jalan`} title="Surat Jalan">
+                          <FileText size={14} /> SJ
+                        </Link>
+                        <Link className="btn btn-soft btn-sm" to={`/advertising/${order.id}`}>
+                          Detail
+                        </Link>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

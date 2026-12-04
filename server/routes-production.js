@@ -666,7 +666,7 @@ router.get('/attendance', auth, allow('admin', 'owner'), ah(async (req, res) => 
   const date = String(req.query.date || todayStr());
   const month = date.slice(0, 7);
   const [users, records, monthSummary, todaySummary] = await Promise.all([
-    query("SELECT id,name,role,phone,base_salary FROM users WHERE active=1 AND role<>'owner' AND role<>'super_admin' ORDER BY FIELD(role,'admin','desainer','operator_cetak','finishing'), name"),
+    query("SELECT id,name,role,phone,base_salary FROM users WHERE active=1 AND role<>'owner' AND role<>'super_admin' ORDER BY FIELD(role,'admin','desainer','operator_cetak','finishing','advertising'), name"),
     query('SELECT * FROM attendance WHERE date=?', [date]),
     query("SELECT user_id,status,COUNT(*) AS total FROM attendance WHERE DATE_FORMAT(date,'%Y-%m')=? GROUP BY user_id,status", [month]),
     query('SELECT status,COUNT(*) AS total FROM attendance WHERE date=? GROUP BY status', [date]),
@@ -761,7 +761,7 @@ router.get('/reports/summary', auth, allow('owner', 'admin'), ah(async (req, res
   });
 }));
 
-router.get('/production/board', auth, allow('admin', 'owner', 'desainer', 'operator_cetak', 'finishing'), ah(async (req, res) => {
+router.get('/production/board', auth, allow('admin', 'owner', 'desainer', 'operator_cetak', 'finishing', 'advertising'), ah(async (req, res) => {
   const canFinance = ['admin', 'owner', 'super_admin'].includes(req.user.role);
   const rows = await query(
     `SELECT o.id FROM orders o WHERE o.status NOT IN ('selesai','dibatalkan') ORDER BY FIELD(o.priority,'express','normal'), o.deadline ASC, o.created_at ASC LIMIT 50`,

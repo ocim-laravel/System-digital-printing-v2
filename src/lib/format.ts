@@ -113,6 +113,7 @@ export const ROLE_LABEL: Record<string, string> = {
   desainer: 'Desainer',
   operator_cetak: 'Operator Cetak',
   finishing: 'Finishing',
+  advertising: 'Advertising',
 };
 
 export const ROLE_DESC: Record<string, string> = {
@@ -122,6 +123,7 @@ export const ROLE_DESC: Record<string, string> = {
   desainer: 'Desain, revisi, ACC, hingga file cetak',
   operator_cetak: 'Penerimaan, grup, cetak & bahan',
   finishing: 'Cek item, finishing, dan packing',
+  advertising: 'Survei lokasi, produksi rangka & pasang lapangan',
 };
 
 export const STAGES = [

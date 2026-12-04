@@ -337,7 +337,7 @@ export default function OrderDetailPage() {
             <h1>{order.no_nota}</h1>
             {order.priority === 'express' && <Badge tone="orange">Express</Badge>}
             <OrderStatusBadge status={order.status} />
-            <PaymentBadge status={order.payment_status} />
+            {canFinance && order.payment_status && <PaymentBadge status={order.payment_status} />}
           </div>
           <p>{order.customer_name} {order.customer_company ? `• ${order.customer_company}` : ''} • dibuat {fmtDateTime(order.created_at)} oleh {order.creator_name || 'Admin'}</p>
         </div>
@@ -647,7 +647,9 @@ export default function OrderDetailPage() {
               ) : (
                 <a className="btn btn-secondary btn-sm" href={`https://wa.me/${String(order.customer_phone).replace(/^0/, '62').replace(/\D/g, '')}`} target="_blank" rel="noreferrer"><MessageCircle size={14} /> Chat WA</a>
               )}
-              <a className="btn btn-ghost btn-sm" href={order.links?.self} target="_blank" rel="noreferrer"><ExternalLink size={14} /> Buka portal</a>
+              {order.links?.self && (
+                <a className="btn btn-ghost btn-sm" href={order.links.self} target="_blank" rel="noreferrer"><ExternalLink size={14} /> Buka portal</a>
+              )}
             </div>
 
             {(preProduction || order.status === 'siap_diambil') && (
