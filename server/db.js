@@ -235,6 +235,10 @@ const schema = [
     date DATE NOT NULL,
     note VARCHAR(255) NULL,
     proof_url VARCHAR(255) NULL,
+    status ENUM('aktif','void') NOT NULL DEFAULT 'aktif',
+    void_reason VARCHAR(255) NULL,
+    voided_by INT NULL,
+    voided_at DATETIME NULL,
     created_by INT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT fk_payments_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
@@ -519,6 +523,10 @@ async function ensureColumns(p) {
     ['wa_messages', 'source', "VARCHAR(40) NOT NULL DEFAULT 'manual' AFTER status"],
     ['wa_messages', 'error_message', 'VARCHAR(255) NULL AFTER source'],
     ['wa_messages', 'sent_at', 'DATETIME NULL AFTER error_message'],
+    ['payments', 'status', "ENUM('aktif','void') NOT NULL DEFAULT 'aktif' AFTER proof_url"],
+    ['payments', 'void_reason', 'VARCHAR(255) NULL AFTER status'],
+    ['payments', 'voided_by', 'INT NULL AFTER void_reason'],
+    ['payments', 'voided_at', 'DATETIME NULL AFTER voided_by'],
   ];
   for (const [table, column, definition] of columns) {
     const [rows] = await p.query(
@@ -543,6 +551,8 @@ const defaultSettings = {
   wa_signature: 'Terima kasih telah mempercayakan cetakan Anda kepada Reffo Digital Printing.',
   app_url: process.env.APP_URL || 'http://localhost:3000',
   low_stock_m: '5',
+  max_import_file_mb: '5',
+  max_design_file_mb: '50',
   wa_auto_due_enabled: '0',
   wa_auto_due_days_before: '0',
   wa_auto_due_include_overdue: '1',
@@ -874,7 +884,7 @@ async function seedDatabase() {
   const [orders] = await p.query('SELECT id, discount FROM orders');
   for (const order of orders) {
     const [sums] = await p.query('SELECT COALESCE(SUM(subtotal),0) AS subtotal FROM order_items WHERE order_id=?', [order.id]);
-    const [pays] = await p.query('SELECT COALESCE(SUM(amount),0) AS paid FROM payments WHERE order_id=?', [order.id]);
+    const [pays] = await p.query("SELECT COALESCE(SUM(amount),0) AS paid FROM payments WHERE order_id=? AND status='aktif'", [order.id]);
     const subtotal = Number(sums[0].subtotal);
     const paid = Number(pays[0].paid);
     const total = subtotal - Number(order.discount);

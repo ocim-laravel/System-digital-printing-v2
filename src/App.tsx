@@ -22,6 +22,7 @@ import StockPage from './pages/StockPage';
 import WhatsAppPage from './pages/WhatsAppPage';
 import ReportsPage from './pages/ReportsPage';
 import ApprovalsPage from './pages/ApprovalsPage';
+import CatalogPage from './pages/CatalogPage';
 import SettingsPage from './pages/SettingsPage';
 import CustomerPortalPage from './pages/public/CustomerPortalPage';
 import PublicApprovePage from './pages/public/PublicApprovePage';
@@ -88,6 +89,7 @@ export default function App() {
         <Route path="attendance" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><AttendancePage /></RoleRoute>} />
         <Route path="payroll" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><PayrollPage /></RoleRoute>} />
         <Route path="stock" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'operator_cetak']}><StockPage /></RoleRoute>} />
+        <Route path="catalog" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><CatalogPage /></RoleRoute>} />
         <Route path="whatsapp" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><WhatsAppPage /></RoleRoute>} />
         <Route path="reports" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><ReportsPage /></RoleRoute>} />
         <Route path="approvals" element={<RoleRoute roles={['owner', 'super_admin']}><ApprovalsPage /></RoleRoute>} />

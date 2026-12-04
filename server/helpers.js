@@ -125,7 +125,7 @@ export async function getOrderDetail(id) {
   if (!order) return null;
   const [items, payments, timeline, revisions, packing, printGroups, attachments, previews, finishingChecks] = await Promise.all([
     getOrderItems(id),
-    query('SELECT p.*, u.name AS user_name FROM payments p LEFT JOIN users u ON u.id=p.created_by WHERE p.order_id=? ORDER BY p.date DESC, p.id DESC', [id]),
+    query('SELECT p.*, u.name AS user_name, vu.name AS voided_by_name FROM payments p LEFT JOIN users u ON u.id=p.created_by LEFT JOIN users vu ON vu.id=p.voided_by WHERE p.order_id=? ORDER BY p.date DESC, p.id DESC', [id]),
     getTimeline(id),
     query('SELECT *, CASE WHEN seen_by_designer_at IS NULL AND status<>\'selesai\' THEN 1 ELSE 0 END AS is_new FROM design_revisions WHERE order_id=? ORDER BY created_at DESC', [id]),
     query('SELECT pk.*, u.name AS packed_by_name FROM packing pk LEFT JOIN users u ON u.id=pk.packed_by WHERE pk.order_id=? ORDER BY pk.id DESC', [id]),
@@ -530,7 +530,7 @@ export function sanitizePublicOrder(order) {
       gross_width_m: item.gross_width_m, gross_height_m: item.gross_height_m,
       revision_count: item.revision_count,
     })),
-    payments: (order.payments || []).map((p) => ({ id: p.id, amount: p.amount, method: p.method, date: p.date, note: p.note })),
+    payments: (order.payments || []).filter((p) => p.status !== 'void').map((p) => ({ id: p.id, amount: p.amount, method: p.method, date: p.date, note: p.note })),
     revisions: (order.revisions || []).map((r) => ({ id: r.id, note: r.note, requested_by: r.requested_by, status: r.status, created_at: r.created_at })),
     timeline: (order.timeline || []).map((t) => ({ id: t.id, stage: t.stage, title: t.title, description: t.description, actor_name: t.actor_name, created_at: t.created_at })),
     qrcodes: order.qrcodes,

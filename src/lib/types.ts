@@ -98,6 +98,10 @@ export interface Payment {
   date: string;
   note?: string | null;
   proof_url?: string | null;
+  status?: 'aktif' | 'void';
+  void_reason?: string | null;
+  voided_by_name?: string | null;
+  voided_at?: string | null;
   user_name?: string;
 }
 

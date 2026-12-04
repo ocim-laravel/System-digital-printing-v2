@@ -114,7 +114,7 @@ router.get('/operator/orders/:id', auth, allow('operator_cetak', 'admin', 'owner
   res.json({ order: sanitizeForRole(order, req.user.role) });
 }));
 
-router.post('/operator/accept', auth, allow('operator_cetak', 'admin'), ah(async (req, res) => {
+router.post('/operator/accept', auth, allow('operator_cetak'), ah(async (req, res) => {
   const orderId = Number(req.body?.order_id);
   const order = await one('SELECT * FROM orders WHERE id=?', [orderId]);
   if (!order) return res.status(404).json({ error: 'Order tidak ditemukan.' });
@@ -232,7 +232,7 @@ router.get('/operator/groups', auth, allow('operator_cetak', 'admin', 'owner'), 
   res.json({ groups });
 }));
 
-router.post('/operator/groups', auth, allow('operator_cetak', 'admin'), ah(async (req, res) => {
+router.post('/operator/groups', auth, allow('operator_cetak'), ah(async (req, res) => {
   const { name, material_id } = req.body || {};
   const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
   if (!name || !String(name).trim()) return res.status(400).json({ error: 'Nama grup wajib diisi.' });
@@ -296,7 +296,7 @@ router.post('/operator/groups', auth, allow('operator_cetak', 'admin'), ah(async
   res.status(201).json({ group: await groupDetail(groupId) });
 }));
 
-router.delete('/operator/groups/:id', auth, allow('operator_cetak', 'admin'), ah(async (req, res) => {
+router.delete('/operator/groups/:id', auth, allow('operator_cetak'), ah(async (req, res) => {
   const group = await one('SELECT * FROM print_groups WHERE id=?', [Number(req.params.id)]);
   if (!group) return res.status(404).json({ error: 'Grup tidak ditemukan.' });
   if (group.status !== 'menunggu') return res.status(400).json({ error: 'Grup yang sudah diproses tidak dapat dihapus.' });
@@ -305,7 +305,7 @@ router.delete('/operator/groups/:id', auth, allow('operator_cetak', 'admin'), ah
   res.json({ ok: true });
 }));
 
-router.post('/operator/groups/:id/start', auth, allow('operator_cetak', 'admin'), ah(async (req, res) => {
+router.post('/operator/groups/:id/start', auth, allow('operator_cetak'), ah(async (req, res) => {
   const group = await one('SELECT * FROM print_groups WHERE id=?', [Number(req.params.id)]);
   if (!group) return res.status(404).json({ error: 'Grup tidak ditemukan.' });
   if (group.status !== 'menunggu') return res.status(400).json({ error: 'Grup tidak dalam status menunggu.' });
@@ -389,7 +389,7 @@ async function consumeMaterial(conn, { group, body, mode, userId }) {
   return { runId: run.insertId, material, offcut, netto, usedM2, wasteM2, efficiency, usedLength, usedWidth, source };
 }
 
-router.post('/operator/groups/:id/complete', auth, allow('operator_cetak', 'admin'), ah(async (req, res) => {
+router.post('/operator/groups/:id/complete', auth, allow('operator_cetak'), ah(async (req, res) => {
   const group = await groupDetail(Number(req.params.id));
   if (!group) return res.status(404).json({ error: 'Grup tidak ditemukan.' });
   if (group.status !== 'proses') return res.status(400).json({ error: 'Grup belum diproses. Tekan Proses Print terlebih dahulu.' });
@@ -434,7 +434,7 @@ router.post('/operator/groups/:id/complete', auth, allow('operator_cetak', 'admi
   res.json({ group: await groupDetail(group.id), run: result.consumed });
 }));
 
-router.post('/operator/groups/:id/fail', auth, allow('operator_cetak', 'admin'), ah(async (req, res) => {
+router.post('/operator/groups/:id/fail', auth, allow('operator_cetak'), ah(async (req, res) => {
   const group = await groupDetail(Number(req.params.id));
   if (!group) return res.status(404).json({ error: 'Grup tidak ditemukan.' });
   if (group.status !== 'proses') return res.status(400).json({ error: 'Grup belum diproses.' });
@@ -477,7 +477,7 @@ router.get('/finishing/queue', auth, allow('finishing', 'admin', 'owner'), ah(as
   res.json({ orders });
 }));
 
-router.post('/finishing/accept', auth, allow('finishing', 'admin'), ah(async (req, res) => {
+router.post('/finishing/accept', auth, allow('finishing'), ah(async (req, res) => {
   const orderId = Number(req.body?.order_id);
   const order = await one('SELECT * FROM orders WHERE id=?', [orderId]);
   if (!order) return res.status(404).json({ error: 'Order tidak ditemukan.' });
@@ -502,7 +502,7 @@ router.get('/finishing/orders/:id', auth, allow('finishing', 'admin', 'owner'), 
 }));
 
 // Checklist finishing: centang per item + isi jumlah aktual.
-router.post('/finishing/check', auth, allow('finishing', 'admin'), ah(async (req, res) => {
+router.post('/finishing/check', auth, allow('finishing'), ah(async (req, res) => {
   const orderId = Number(req.body?.order_id);
   const order = await one('SELECT * FROM orders WHERE id=?', [orderId]);
   if (!order) return res.status(404).json({ error: 'Order tidak ditemukan.' });
@@ -546,7 +546,7 @@ router.post('/finishing/check', auth, allow('finishing', 'admin'), ah(async (req
   res.json({ checks: summary, all_match: allMatch });
 }));
 
-router.post('/finishing/complete', auth, allow('finishing', 'admin'), upload.single('photo'), ah(async (req, res) => {
+router.post('/finishing/complete', auth, allow('finishing'), upload.single('photo'), ah(async (req, res) => {
   const orderId = Number(req.body?.order_id);
   const order = await one('SELECT * FROM orders WHERE id=?', [orderId]);
   if (!order) return res.status(404).json({ error: 'Order tidak ditemukan.' });
@@ -727,14 +727,14 @@ router.get('/reports/summary', auth, allow('owner', 'admin'), ah(async (req, res
     revenue, sales, orderCount, completedCount, outstanding, avgOrder, byDay, byMethod,
     topProducts, designers, operators, finishers, payrollTotal, pipeline, attendance,
   ] = await Promise.all([
-    one('SELECT COALESCE(SUM(amount),0) AS total FROM payments WHERE date BETWEEN ? AND ?', [from, to]),
+    one("SELECT COALESCE(SUM(amount),0) AS total FROM payments WHERE status='aktif' AND date BETWEEN ? AND ?", [from, to]),
     one('SELECT COALESCE(SUM(total),0) AS total FROM orders WHERE DATE(created_at) BETWEEN ? AND ? AND status<>? ', [from, to, 'dibatalkan']),
     one('SELECT COUNT(*) AS total FROM orders WHERE DATE(created_at) BETWEEN ? AND ? AND status<>?', [from, to, 'dibatalkan']),
     one("SELECT COUNT(*) AS total FROM orders WHERE DATE(created_at) BETWEEN ? AND ? AND status IN ('siap_diambil','selesai')", [from, to]),
     one("SELECT COALESCE(SUM(total-paid),0) AS total FROM orders WHERE payment_status<>'lunas' AND status<>'dibatalkan'"),
     one('SELECT COALESCE(AVG(total),0) AS total FROM orders WHERE DATE(created_at) BETWEEN ? AND ? AND status<>?', [from, to, 'dibatalkan']),
-    query('SELECT date,SUM(amount) AS total FROM payments WHERE date BETWEEN ? AND ? GROUP BY date ORDER BY date', [from, to]),
-    query('SELECT method,SUM(amount) AS total,COUNT(*) AS count FROM payments WHERE date BETWEEN ? AND ? GROUP BY method', [from, to]),
+    query("SELECT date,SUM(amount) AS total FROM payments WHERE status='aktif' AND date BETWEEN ? AND ? GROUP BY date ORDER BY date", [from, to]),
+    query("SELECT method,SUM(amount) AS total,COUNT(*) AS count FROM payments WHERE status='aktif' AND date BETWEEN ? AND ? GROUP BY method", [from, to]),
     query(`SELECT i.name,SUM(i.qty) AS qty,SUM(i.subtotal) AS omzet FROM order_items i JOIN orders o ON o.id=i.order_id
            WHERE DATE(o.created_at) BETWEEN ? AND ? AND o.status<>'dibatalkan' GROUP BY i.name ORDER BY omzet DESC LIMIT 6`, [from, to]),
     query(`SELECT u.name,COUNT(o.id) AS jobs FROM users u LEFT JOIN orders o ON o.designer_id=u.id AND DATE(o.created_at) BETWEEN ? AND ?

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Activity, ArrowRight, ArrowUpRight, BadgeCheck, Boxes, CalendarDays, CheckCircle2, Clock,
+  Activity, AlertTriangle, ArrowRight, ArrowUpRight, BadgeCheck, Boxes, CalendarDays, CheckCircle2, Clock,
   Palette, PackageCheck, Plus, Printer, ReceiptText, ShoppingBag, Sparkles, TrendingUp, Users, Wallet,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -19,8 +19,13 @@ interface DashboardData {
     orders_today: number; active_orders: number; revenue_month: number; outstanding: number;
     design_queue: number; print_queue: number; finishing_queue: number; ready_pickup: number;
     low_stock: number; pending_payroll: number; wa_pending: number;
+    overdue_deadline: number; due_soon: number; stuck_orders: number; waiting_acc_count: number;
   };
   recent_orders: Order[];
+  overdue_orders: Array<{
+    id: number; no_nota: string; deadline: string; status: string; priority?: string;
+    customer_name: string; days_late: number;
+  }>;
   chart: Array<{ date: string; total: number }>;
   pipeline: Array<{ status: string; total: number }>;
   top_products: Array<{ name: string; qty: number; omzet: number }>;
@@ -134,6 +139,48 @@ export default function DashboardPage() {
           <div className="poster-foot"><Activity size={14} /> Update realtime</div>
         </div>
       </section>
+
+      {(s.overdue_deadline > 0 || s.due_soon > 0 || s.stuck_orders > 0) && (
+        <section className="deadline-alerts">
+          <button className={`deadline-chip ${s.overdue_deadline > 0 ? 'danger' : ''}`} onClick={() => navigate('/orders?overdue=1')}>
+            <AlertTriangle size={18} />
+            <span><strong>{s.overdue_deadline}</strong> order lewat deadline</span>
+            <ArrowRight size={15} />
+          </button>
+          <button className="deadline-chip amber" onClick={() => navigate('/orders?status=active')}>
+            <Clock size={18} />
+            <span><strong>{s.due_soon}</strong> deadline ≤ 2 hari</span>
+            <ArrowRight size={15} />
+          </button>
+          <button className="deadline-chip indigo" onClick={() => navigate('/production')}>
+            <Activity size={18} />
+            <span><strong>{s.stuck_orders}</strong> order tidak bergerak &gt; 3 hari</span>
+            <ArrowRight size={15} />
+          </button>
+        </section>
+      )}
+
+      {data.overdue_orders?.length > 0 && (
+        <section className="card overdue-card">
+          <div className="card-head">
+            <div><h3><AlertTriangle size={17} /> Perlu tindakan — lewat deadline</h3><p>Order aktif yang sudah melewati tanggal deadline.</p></div>
+            <Button variant="ghost" size="sm" onClick={() => navigate('/orders?overdue=1')}>Lihat semua <ArrowRight size={14} /></Button>
+          </div>
+          <div className="overdue-list">
+            {data.overdue_orders.map((order) => (
+              <button key={order.id} className="overdue-item" onClick={() => navigate(`/orders/${order.id}`)}>
+                <span className="overdue-days">{order.days_late} hari</span>
+                <div>
+                  <strong>{order.no_nota}</strong>
+                  <span>{order.customer_name} • deadline {fmtDate(order.deadline)}</span>
+                </div>
+                <OrderStatusBadge status={order.status} />
+                <ArrowRight size={15} />
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       <div className="stat-grid">
         {kpis.map((kpi) => (

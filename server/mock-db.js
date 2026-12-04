@@ -274,6 +274,10 @@ function createInitialState() {
         date: dateOffset(pay.days ?? 0),
         note: pay.note ?? 'Pembayaran',
         proof_url: null,
+        status: 'aktif',
+        void_reason: null,
+        voided_by: null,
+        voided_at: null,
         created_by: 3,
         created_at: dt(pay.days ?? 0, 13),
       });
@@ -483,7 +487,7 @@ function createInitialState() {
   // Update order totals
   for (const order of tables.orders) {
     const subtotal = tables.order_items.filter((i) => i.order_id === order.id).reduce((s, i) => s + Number(i.subtotal), 0);
-    const paid = tables.payments.filter((p) => p.order_id === order.id).reduce((s, p) => s + Number(p.amount), 0);
+    const paid = tables.payments.filter((p) => p.order_id === order.id && p.status !== 'void').reduce((s, p) => s + Number(p.amount), 0);
     const total = subtotal - Number(order.discount || 0);
     const payment_status = paid >= total && total > 0 ? 'lunas' : paid > 0 ? 'dp' : 'belum_lunas';
     order.subtotal = subtotal;
@@ -904,11 +908,15 @@ export async function mockQuery(rawSql, params = []) {
     });
     return { insertId: row.id, affectedRows: 1 };
   }
-  if (low.startsWith('select p.*, u.name as user_name from payments p left join users u')) {
+  if (low.startsWith('select p.*, u.name as user_name')) {
     return tables.payments
       .filter((p) => p.order_id === Number(params[0]))
       .sort((a, b) => String(b.date).localeCompare(String(a.date)) || b.id - a.id)
-      .map((p) => ({ ...p, user_name: byId(tables.users, p.created_by)?.name || null }));
+      .map((p) => ({
+        ...p,
+        user_name: byId(tables.users, p.created_by)?.name || null,
+        voided_by_name: byId(tables.users, p.voided_by)?.name || null,
+      }));
   }
   if (low.startsWith("select *, case when seen_by_designer_at is null and status<>'selesai' then 1 else 0 end as is_new from design_revisions")) {
     return tables.design_revisions
@@ -1019,6 +1027,10 @@ export async function mockQuery(rawSql, params = []) {
       const cid = Number(params[pIdx++]);
       list = list.filter((o) => o.customer_id === cid);
     }
+    if (low.includes('o.deadline is not null and o.deadline < curdate()')) {
+      const today = todaySql();
+      list = list.filter((o) => o.deadline && dateOnly(o.deadline) < today && !['selesai', 'dibatalkan'].includes(o.status));
+    }
     if (low.includes('date(o.created_at) >= ?')) {
       const from = params[pIdx++];
       list = list.filter((o) => dateOnly(o.created_at) >= from);
@@ -1109,14 +1121,92 @@ export async function mockQuery(rawSql, params = []) {
       order_id: Number(params[0]), amount: Number(params[1]), method: params[2],
       date: params[3], note: params[4],
       proof_url: hasProof ? params[5] : null,
+      status: 'aktif',
+      void_reason: null,
+      voided_by: null,
+      voided_at: null,
       created_by: hasProof ? params[6] : params[5],
       created_at: nowSql(),
     });
     return { insertId: row.id, affectedRows: 1 };
   }
+  if (low === 'select * from payments where id=? and order_id=?') {
+    return tables.payments.filter((p) => p.id === Number(params[0]) && p.order_id === Number(params[1])).map((p) => ({ ...p }));
+  }
+  if (low === "update payments set status='void', void_reason=?, voided_by=?, voided_at=now() where id=? and order_id=?") {
+    const p = tables.payments.find((row) => row.id === Number(params[2]) && row.order_id === Number(params[3]));
+    if (p) {
+      p.status = 'void';
+      p.void_reason = params[0];
+      p.voided_by = Number(params[1]);
+      p.voided_at = nowSql();
+    }
+    return { affectedRows: p ? 1 : 0 };
+  }
+  if (low === "update payments set status='void', void_reason=?, voided_by=?, voided_at=now() where order_id=? and status='aktif'") {
+    let count = 0;
+    for (const p of tables.payments) {
+      if (p.order_id === Number(params[2]) && p.status !== 'void') {
+        p.status = 'void';
+        p.void_reason = params[0];
+        p.voided_by = Number(params[1]);
+        p.voided_at = nowSql();
+        count += 1;
+      }
+    }
+    return { affectedRows: count };
+  }
+  if (low.startsWith('select p.*, o.no_nota, c.name as customer_name, c.company as customer_company, u.name as user_name, vu.name as voided_by_name from payments p')) {
+    const targetDate = params[0];
+    return tables.payments
+      .filter((p) => dateOnly(p.date) === targetDate)
+      .sort((a, b) => b.id - a.id)
+      .map((p) => {
+        const o = byId(tables.orders, p.order_id);
+        const c = o ? byId(tables.customers, o.customer_id) : null;
+        return {
+          ...p,
+          no_nota: o?.no_nota || '',
+          customer_name: c?.name || '',
+          customer_company: c?.company || null,
+          user_name: byId(tables.users, p.created_by)?.name || null,
+          voided_by_name: byId(tables.users, p.voided_by)?.name || null,
+        };
+      });
+  }
+  if (low === 'select id from order_items where order_id=?') {
+    return tables.order_items.filter((i) => i.order_id === Number(params[0])).map((i) => ({ id: i.id }));
+  }
+  if (low === 'delete from order_items where id=? and order_id=?') {
+    const idx = tables.order_items.findIndex((i) => i.id === Number(params[0]) && i.order_id === Number(params[1]));
+    if (idx !== -1) tables.order_items.splice(idx, 1);
+    return { affectedRows: idx !== -1 ? 1 : 0 };
+  }
+  if (low.startsWith('update order_items set product_id=?,material_type=?,name=?,finishing_id=?,width_m=?,height_m=?,qty=?,unit_price=?,finishing_cost=?,subtotal=?,notes=? where id=? and order_id=?')) {
+    const item = tables.order_items.find((i) => i.id === Number(params[11]) && i.order_id === Number(params[12]));
+    if (item) {
+      Object.assign(item, {
+        product_id: params[0], material_type: params[1], name: params[2], finishing_id: params[3],
+        width_m: Number(params[4]), height_m: Number(params[5]), qty: Number(params[6]),
+        unit_price: Number(params[7]), finishing_cost: Number(params[8]), subtotal: Number(params[9]),
+        notes: params[10], updated_at: nowSql(),
+      });
+    }
+    return { affectedRows: item ? 1 : 0 };
+  }
   if (low === 'select coalesce(sum(subtotal),0) as subtotal from order_items where order_id=?') {
     const subtotal = tables.order_items.filter((i) => i.order_id === Number(params[0])).reduce((s, i) => s + Number(i.subtotal), 0);
     return [{ subtotal }];
+  }
+  if (low.startsWith('update orders set notes=?,design_brief=?,priority=?,deadline=?,due_date=?,subtotal=?,discount=?,tax_percent=?,tax_amount=?,total=?,paid=?,payment_status=? where id=?')) {
+    const o = byId(tables.orders, params[12]);
+    if (o) Object.assign(o, {
+      notes: params[0], design_brief: params[1], priority: params[2], deadline: params[3], due_date: params[4],
+      subtotal: Number(params[5]), discount: Number(params[6]), tax_percent: Number(params[7]),
+      tax_amount: Number(params[8]), total: Number(params[9]), paid: Number(params[10]),
+      payment_status: params[11], updated_at: nowSql(),
+    });
+    return { affectedRows: o ? 1 : 0 };
   }
   if (low.startsWith('update orders set notes=?,design_brief=?,priority=?,deadline=?,due_date=?,subtotal=?,discount=?,tax_percent=?,tax_amount=?,total=? where id=?')) {
     const o = byId(tables.orders, params[10]);
@@ -1136,8 +1226,13 @@ export async function mockQuery(rawSql, params = []) {
     if (o) { o.status = 'dibatalkan'; o.notes = `${o.notes || ''}\n[DIBATALKAN] ${params[0]}`; }
     return { affectedRows: o ? 1 : 0 };
   }
-  if (low === 'select coalesce(sum(amount),0) as paid from payments where order_id=?') {
-    const paid = tables.payments.filter((p) => p.order_id === Number(params[0])).reduce((s, p) => s + Number(p.amount), 0);
+  if (low === "update orders set paid=0, payment_status='belum_lunas' where id=?") {
+    const o = byId(tables.orders, params[0]);
+    if (o) { o.paid = 0; o.payment_status = 'belum_lunas'; o.updated_at = nowSql(); }
+    return { affectedRows: o ? 1 : 0 };
+  }
+  if (low.startsWith('select coalesce(sum(amount),0) as paid from payments where order_id=?')) {
+    const paid = tables.payments.filter((p) => p.order_id === Number(params[0]) && p.status !== 'void').reduce((s, p) => s + Number(p.amount), 0);
     return [{ paid }];
   }
   if (low === 'update orders set paid=?,payment_status=? where id=?') {
@@ -1300,13 +1395,45 @@ export async function mockQuery(rawSql, params = []) {
     return [...map.entries()].map(([order_id, last_sent]) => ({ order_id, last_sent }));
   }
 
-  // ── DASHBOARD QUERIES ──────────────────────────────────────────────────────
+  // ── GLOBAL SEARCH & DASHBOARD QUERIES ──────────────────────────────────────
+  if (low.startsWith('select o.id, o.no_nota, o.status, o.payment_status, o.total, o.paid, c.name as customer_name, c.company as customer_company from orders o')) {
+    const q = params[0];
+    return tables.orders
+      .filter((o) => {
+        const c = byId(tables.customers, o.customer_id);
+        return likeMatch(o.no_nota, q) || likeMatch(c?.name, q) || likeMatch(c?.company, q) || likeMatch(c?.phone, q);
+      })
+      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)) || b.id - a.id)
+      .slice(0, 8)
+      .map((o) => {
+        const c = byId(tables.customers, o.customer_id);
+        return {
+          id: o.id, no_nota: o.no_nota, status: o.status, payment_status: o.payment_status,
+          total: o.total, paid: o.paid, customer_name: c?.name || '', customer_company: c?.company || null,
+        };
+      });
+  }
+  if (low.startsWith('select id, code, name, company, phone, category, access_token from customers where')) {
+    const q = params[0];
+    return tables.customers
+      .filter((c) => likeMatch(c.name, q) || likeMatch(c.company, q) || likeMatch(c.phone, q) || likeMatch(c.code, q))
+      .sort((a, b) => String(a.name).localeCompare(String(b.name)))
+      .slice(0, 6)
+      .map(({ id, code, name, company, phone, category, access_token }) => ({ id, code, name, company, phone, category, access_token }));
+  }
   if (low === "select count(*) as total from orders where status not in ('selesai','dibatalkan')") {
     return [{ total: tables.orders.filter((o) => !['selesai', 'dibatalkan'].includes(o.status)).length }];
   }
-  if (low.startsWith("select coalesce(sum(amount),0) as total from payments where date_format(date,'%y-%m')=date_format(curdate(),'%y-%m')")) {
+  if (low === "select count(*) as total from orders where deadline is not null and deadline < curdate() and status not in ('selesai','dibatalkan')") {
+    const today = todaySql();
+    return [{ total: tables.orders.filter((o) => o.deadline && dateOnly(o.deadline) < today && !['selesai', 'dibatalkan'].includes(o.status)).length }];
+  }
+  if (low === "select count(*) as total from orders where status='menunggu_acc'") {
+    return [{ total: tables.orders.filter((o) => o.status === 'menunggu_acc').length }];
+  }
+  if (low.startsWith('select coalesce(sum(amount),0) as total from payments where') && low.includes("date_format(date,'%y-%m')=date_format(curdate(),'%y-%m')")) {
     const ymNow = todaySql().slice(0, 7);
-    return [{ total: tables.payments.filter((p) => String(p.date).slice(0, 7) === ymNow).reduce((s, p) => s + Number(p.amount), 0) }];
+    return [{ total: tables.payments.filter((p) => p.status !== 'void' && String(p.date).slice(0, 7) === ymNow).reduce((s, p) => s + Number(p.amount), 0) }];
   }
   if (low === "select coalesce(sum(total-paid),0) as total from orders where payment_status<>'lunas' and status<>'dibatalkan'") {
     return [{ total: tables.orders.filter((o) => o.payment_status !== 'lunas' && o.status !== 'dibatalkan').reduce((s, o) => s + (Number(o.total) - Number(o.paid)), 0) }];
@@ -1343,11 +1470,11 @@ export async function mockQuery(rawSql, params = []) {
         };
       });
   }
-  if (low === 'select date, sum(amount) as total from payments where date >= date_sub(curdate(), interval 13 day) group by date order by date') {
+  if (low.startsWith('select date, sum(amount) as total from payments where') && low.includes('interval 13 day')) {
     const cutoff = dateOffset(-13);
     const map = new Map();
     for (const p of tables.payments) {
-      if (p.date >= cutoff) map.set(p.date, (map.get(p.date) || 0) + Number(p.amount));
+      if (p.status !== 'void' && p.date >= cutoff) map.set(p.date, (map.get(p.date) || 0) + Number(p.amount));
     }
     return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([date, total]) => ({ date, total }));
   }
@@ -1932,8 +2059,8 @@ export async function mockQuery(rawSql, params = []) {
         };
       });
   }
-  if (low === 'select coalesce(sum(amount),0) as total from payments where date between ? and ?') {
-    return [{ total: tables.payments.filter((p) => p.date >= params[0] && p.date <= params[1]).reduce((s, p) => s + Number(p.amount), 0) }];
+  if (low.startsWith('select coalesce(sum(amount),0) as total from payments where') && low.includes('date between ? and ?')) {
+    return [{ total: tables.payments.filter((p) => p.status !== 'void' && p.date >= params[0] && p.date <= params[1]).reduce((s, p) => s + Number(p.amount), 0) }];
   }
   if (low === 'select coalesce(sum(total),0) as total from orders where date(created_at) between ? and ? and status<>?') {
     return [{ total: tables.orders.filter((o) => dateOnly(o.created_at) >= params[0] && dateOnly(o.created_at) <= params[1] && o.status !== params[2]).reduce((s, o) => s + Number(o.total), 0) }];
@@ -1948,17 +2075,17 @@ export async function mockQuery(rawSql, params = []) {
     const rows = tables.orders.filter((o) => dateOnly(o.created_at) >= params[0] && dateOnly(o.created_at) <= params[1] && o.status !== params[2]);
     return [{ total: rows.length ? rows.reduce((s, o) => s + Number(o.total), 0) / rows.length : 0 }];
   }
-  if (low === 'select date,sum(amount) as total from payments where date between ? and ? group by date order by date') {
+  if (low.startsWith('select date,sum(amount) as total from payments where') && low.includes('date between ? and ? group by date')) {
     const map = new Map();
     for (const p of tables.payments) {
-      if (p.date >= params[0] && p.date <= params[1]) map.set(p.date, (map.get(p.date) || 0) + Number(p.amount));
+      if (p.status !== 'void' && p.date >= params[0] && p.date <= params[1]) map.set(p.date, (map.get(p.date) || 0) + Number(p.amount));
     }
     return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([date, total]) => ({ date, total }));
   }
-  if (low === 'select method,sum(amount) as total,count(*) as count from payments where date between ? and ? group by method') {
+  if (low.startsWith('select method,sum(amount) as total,count(*) as count from payments where') && low.includes('date between ? and ? group by method')) {
     const map = new Map();
     for (const p of tables.payments) {
-      if (p.date >= params[0] && p.date <= params[1]) {
+      if (p.status !== 'void' && p.date >= params[0] && p.date <= params[1]) {
         const cur = map.get(p.method) || { method: p.method, total: 0, count: 0 };
         cur.total += Number(p.amount); cur.count += 1;
         map.set(p.method, cur);

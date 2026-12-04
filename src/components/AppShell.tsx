@@ -1,19 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Activity, BadgeCheck, BarChart3, Bell, Boxes, CalendarCheck, ChevronDown, ClipboardList,
-  LayoutDashboard, LogOut, Menu, MessageCircle, PackageCheck, Palette, PanelLeftClose, PanelLeftOpen, Printer, ReceiptText,
-  Settings, ShieldCheck, ShoppingBag, Users, Wallet, Wifi, X, KeyRound, Plus, Command,
+  Activity, BadgeCheck, BarChart3, Bell, Boxes, CalendarCheck, ChevronDown,
+  LayoutDashboard, Layers, LogOut, Menu, MessageCircle, PackageCheck, Palette, PanelLeftClose, PanelLeftOpen, Printer, ReceiptText,
+  Search, Settings, ShieldCheck, ShoppingBag, Users, Wallet, Wifi, X, KeyRound, Plus, Command, ScanLine,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { api, getToken } from '../lib/api';
-import type { NotificationItem } from '../lib/types';
-import { ROLE_DESC, ROLE_LABEL, relativeTime } from '../lib/format';
-import { emitRealtime } from '../lib/realtime';
-import { Avatar, Button, Field, Modal } from './ui';
+import type { NotificationItem, Order } from '../lib/types';
+import { ROLE_DESC, ROLE_LABEL, relativeTime, rp } from '../lib/format';
+import { emitRealtime, useRealtime } from '../lib/realtime';
+import { Avatar, Button, Field, Modal, OrderStatusBadge, PaymentBadge } from './ui';
 
-interface NavItem { to: string; label: string; icon: React.ReactNode; roles: string[]; badge?: 'design' | 'operator' | 'finishing' | 'pickup'; end?: boolean }
+interface NavItem { to: string; label: string; icon: React.ReactNode; roles: string[]; badge?: 'design' | 'operator' | 'finishing' | 'pickup' | 'wa'; end?: boolean }
 interface NavGroup { title: string; items: NavItem[] }
 
 const ALL = ['super_admin', 'owner', 'admin', 'desainer', 'operator_cetak', 'finishing'];
@@ -43,7 +43,8 @@ const NAV: NavGroup[] = [
       { to: '/attendance', label: 'Absensi', icon: <CalendarCheck size={18} />, roles: ['super_admin', 'owner', 'admin'] },
       { to: '/payroll', label: 'Penggajian', icon: <Wallet size={18} />, roles: ['super_admin', 'owner', 'admin'] },
       { to: '/stock', label: 'Stok Bahan', icon: <Boxes size={18} />, roles: ['super_admin', 'owner', 'admin', 'operator_cetak'] },
-      { to: '/whatsapp', label: 'WhatsApp Center', icon: <MessageCircle size={18} />, roles: ['super_admin', 'owner', 'admin'] },
+      { to: '/catalog', label: 'Produk & Finishing', icon: <Layers size={18} />, roles: ['super_admin', 'owner', 'admin'] },
+      { to: '/whatsapp', label: 'WhatsApp Center', icon: <MessageCircle size={18} />, roles: ['super_admin', 'owner', 'admin'], badge: 'wa' },
     ],
   },
   {
@@ -69,6 +70,7 @@ const PAGE_TITLE: Record<string, string> = {
   '/attendance': 'Absensi',
   '/payroll': 'Penggajian',
   '/stock': 'Stok Bahan',
+  '/catalog': 'Produk & Finishing',
   '/whatsapp': 'WhatsApp Center',
   '/reports': 'Laporan & Analitik',
   '/approvals': 'Persetujuan Owner',
@@ -141,16 +143,34 @@ export default function AppShell() {
   const [bellOpen, setBellOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
+  const [waUnread, setWaUnread] = useState(0);
   const [live, setLive] = useState(false);
   const { items, unread, markAll, markOne, refresh } = useNotificationFeed();
   const bellRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
 
   const role = user?.role || 'admin';
+  const canGlobalSearch = ['super_admin', 'owner', 'admin'].includes(role);
   const groups = useMemo(
     () => NAV.map((group) => ({ ...group, items: group.items.filter((item) => item.roles.includes(role)) })).filter((group) => group.items.length),
     [role],
   );
+
+  const refreshWaUnread = useCallback(async () => {
+    if (!user || !['super_admin', 'owner', 'admin'].includes(user.role)) return;
+    try {
+      const data = await api<{ unread: number }>('/api/wa/chats?limit=1');
+      setWaUnread(Number(data.unread || 0));
+    } catch { /* silent */ }
+  }, [user]);
+
+  useEffect(() => { refreshWaUnread(); }, [refreshWaUnread]);
+
+  useRealtime((event) => {
+    if (event.type === 'wa:chat' || event.type === 'wa:changed') refreshWaUnread();
+  }, [refreshWaUnread]);
 
   const pageTitle = useMemo(() => {
     if (PAGE_TITLE[location.pathname]) return PAGE_TITLE[location.pathname];
@@ -164,13 +184,26 @@ export default function AppShell() {
     setSidebarOpen(false);
     setBellOpen(false);
     setProfileOpen(false);
-  }, [location.pathname]);
+    refreshWaUnread();
+  }, [location.pathname, refreshWaUnread]);
 
   useEffect(() => {
     const listener = () => setLive(true);
     window.addEventListener('reffo:realtime', listener);
     return () => window.removeEventListener('reffo:realtime', listener);
   }, []);
+
+  useEffect(() => {
+    if (!canGlobalSearch) return;
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setSearchOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [canGlobalSearch]);
 
   useEffect(() => {
     const handler = (event: MouseEvent) => {
@@ -227,6 +260,9 @@ export default function AppShell() {
                   {item.badge === 'design' && <i className="nav-pulse purple" />}
                   {item.badge === 'operator' && <i className="nav-pulse blue" />}
                   {item.badge === 'finishing' && <i className="nav-pulse indigo" />}
+                  {item.badge === 'wa' && waUnread > 0 && (
+                    <span className="nav-count">{waUnread > 99 ? '99+' : waUnread}</span>
+                  )}
                 </NavLink>
               ))}
             </div>
@@ -260,6 +296,29 @@ export default function AppShell() {
             <h2>{pageTitle}</h2>
           </div>
           <div className="topbar-actions">
+            {canGlobalSearch && (
+              <button
+                type="button"
+                className="quick-search-trigger"
+                onClick={() => setSearchOpen(true)}
+                title="Pencarian Cepat (Ctrl+K)"
+              >
+                <Search size={14} />
+                <span>Cari nota / pelanggan…</span>
+                <kbd><Command size={11} />K</kbd>
+              </button>
+            )}
+            {canGlobalSearch && (
+              <button
+                type="button"
+                className="icon-btn scan-btn"
+                onClick={() => setScanOpen(true)}
+                title="Scan / cari nota (barcode scanner atau ketik nomor nota)"
+                aria-label="Scan Nota"
+              >
+                <ScanLine size={19} />
+              </button>
+            )}
             <div className={`live-pill ${live ? 'on' : ''}`} title="Koneksi realtime">
               <Wifi size={13} /><span>Realtime</span>
             </div>
@@ -318,6 +377,8 @@ export default function AppShell() {
         </main>
       </div>
       <PasswordModal open={passwordOpen} onClose={() => setPasswordOpen(false)} />
+      <ScanNotaModal open={scanOpen} onClose={() => setScanOpen(false)} />
+      {canGlobalSearch && <QuickSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />}
     </div>
   );
 }
@@ -345,6 +406,210 @@ function PasswordModal({ open, onClose }: { open: boolean; onClose: () => void }
         <Field label="Password saat ini" required><input className="input" type="password" value={current} onChange={(e) => setCurrent(e.target.value)} required /></Field>
         <Field label="Password baru" required><input className="input" type="password" value={next} onChange={(e) => setNext(e.target.value)} required minLength={6} /></Field>
       </form>
+    </Modal>
+  );
+}
+
+interface SearchResult {
+  orders: Array<{ id: number; no_nota: string; status: string; payment_status: string; total: number; paid: number; customer_name: string; customer_company?: string | null }>;
+  customers: Array<{ id: number; code: string; name: string; company?: string | null; phone: string; category: string }>;
+}
+
+function QuickSearchModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const navigate = useNavigate();
+  const [q, setQ] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [result, setResult] = useState<SearchResult>({ orders: [], customers: [] });
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setQ('');
+    setResult({ orders: [], customers: [] });
+    const t = window.setTimeout(() => inputRef.current?.focus(), 40);
+    return () => window.clearTimeout(t);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const trimmed = q.trim();
+    if (!trimmed) {
+      setResult({ orders: [], customers: [] });
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const data = await api<SearchResult>(`/api/search?q=${encodeURIComponent(trimmed)}`);
+        if (!cancelled) setResult(data);
+      } catch { /* silent */ } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }, 180);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [q, open]);
+
+  const jump = (path: string) => {
+    onClose();
+    navigate(path);
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} title="Pencarian Cepat" subtitle="Cari nomor nota, nama pelanggan, perusahaan, atau nomor telepon." size="md">
+      <div className="stack">
+        <div className="search-box quick-search-input">
+          <Search size={16} />
+          <input
+            ref={inputRef}
+            placeholder="Ketik INV-..., nama pelanggan, atau no. HP..."
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+        </div>
+        {!q.trim() ? (
+          <p className="muted small">Tips: tekan <b>Ctrl+K</b> kapan saja untuk melompat cepat ke detail order, nota, atau pelanggan.</p>
+        ) : loading ? (
+          <p className="muted small">Mencari…</p>
+        ) : result.orders.length === 0 && result.customers.length === 0 ? (
+          <p className="muted small">Tidak ada order atau pelanggan yang cocok dengan "{q.trim()}".</p>
+        ) : (
+          <div className="quick-search-results">
+            {result.orders.length > 0 && (
+              <div className="quick-search-group">
+                <div className="quick-search-label">Order & Nota</div>
+                {result.orders.map((order) => (
+                  <div key={order.id} className="quick-search-item" onClick={() => jump(`/orders/${order.id}`)}>
+                    <div>
+                      <strong>{order.no_nota}</strong>
+                      <span>{order.customer_name}{order.customer_company ? ` • ${order.customer_company}` : ''}</span>
+                    </div>
+                    <div className="quick-search-meta">
+                      <OrderStatusBadge status={order.status} />
+                      <PaymentBadge status={order.payment_status} />
+                      <strong>{rp(order.total)}</strong>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={(e) => { e.stopPropagation(); jump(`/nota/${order.id}`); }}
+                      >
+                        Nota
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            {result.customers.length > 0 && (
+              <div className="quick-search-group">
+                <div className="quick-search-label">Pelanggan</div>
+                {result.customers.map((c) => (
+                  <div key={c.id} className="quick-search-item" onClick={() => jump('/customers')}>
+                    <div>
+                      <strong>{c.name}</strong>
+                      <span>{c.code} • {c.phone}{c.company ? ` • ${c.company}` : ''}</span>
+                    </div>
+                    <div className="quick-search-meta">
+                      <span className="badge badge-gray">{c.category}</span>
+                      <button
+                        type="button"
+                        className="btn btn-soft btn-sm"
+                        onClick={(e) => { e.stopPropagation(); jump(`/orders/new?customer=${c.id}`); }}
+                      >
+                        Order Baru
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+
+function ScanNotaModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const navigate = useNavigate();
+  const toast = useToast();
+  const [code, setCode] = useState('');
+  const [results, setResults] = useState<Order[]>([]);
+  const [loading, setLoading] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setCode('');
+    setResults([]);
+    setLoading(false);
+    const timer = setTimeout(() => inputRef.current?.focus(), 80);
+    return () => clearTimeout(timer);
+  }, [open]);
+
+  const jump = (order: Order) => {
+    onClose();
+    navigate(`/orders/${order.id}`);
+  };
+
+  const run = async (raw?: string) => {
+    const value = (raw ?? code).trim();
+    if (!value) return;
+    setLoading(true);
+    try {
+      const data = await api<{ orders: Order[] }>(`/api/orders?limit=20&q=${encodeURIComponent(value)}`);
+      const exact = data.orders.find((order) => order.no_nota.toLowerCase() === value.toLowerCase());
+      if (exact) return jump(exact);
+      if (data.orders.length === 1) return jump(data.orders[0]);
+      setResults(data.orders);
+      if (!data.orders.length) toast.warning('Nota tidak ditemukan', `Tidak ada order dengan kata kunci "${value}".`);
+    } catch (error) {
+      toast.error('Gagal mencari nota', (error as Error).message);
+    } finally { setLoading(false); }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Scan Nota"
+      subtitle="Arahkan barcode scanner ke kolom di bawah, atau ketik nomor nota lalu Enter."
+      size="sm"
+      footer={<><Button variant="secondary" onClick={onClose}>Tutup</Button><Button loading={loading} onClick={() => run()}>Cari Nota</Button></>}
+    >
+      <div className="stack">
+        <div className="scan-input-wrap">
+          <ScanLine size={18} />
+          <input
+            ref={inputRef}
+            className="input"
+            value={code}
+            onChange={(event) => setCode(event.target.value)}
+            onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); run(); } }}
+            placeholder="Contoh: INV-2026-0001"
+            autoComplete="off"
+          />
+        </div>
+        <p className="muted small">Barcode scanner USB bekerja seperti keyboard. Setelah scan, nomor nota otomatis dicari.</p>
+        {results.length > 0 && (
+          <div className="scan-results">
+            <span className="muted small">{results.length} hasil ditemukan — pilih order:</span>
+            {results.map((order) => (
+              <button key={order.id} className="scan-result-item" onClick={() => jump(order)}>
+                <div>
+                  <strong>{order.no_nota}</strong>
+                  <span>{order.customer_name}{order.customer_company ? ` • ${order.customer_company}` : ''}</span>
+                </div>
+                <div className="scan-result-meta">
+                  <OrderStatusBadge status={order.status} />
+                  <b>{rp(order.total)}</b>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
     </Modal>
   );
 }

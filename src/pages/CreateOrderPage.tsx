@@ -9,6 +9,7 @@ import { api } from '../lib/api';
 import type { Customer, Finishing, Product } from '../lib/types';
 import { fmtDate, rp, todayISO } from '../lib/format';
 import { Button, Field, Modal, PageHeader, PageLoader } from '../components/ui';
+import ImportOrderModal from '../components/ImportOrderModal';
 
 interface DraftItem {
   uid: number;
@@ -44,6 +45,7 @@ export default function CreateOrderPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [customerId, setCustomerId] = useState<number | ''>('');
+  const [customerQuery, setCustomerQuery] = useState('');
   const [priority, setPriority] = useState<'normal' | 'express'>('normal');
   const [deadline, setDeadline] = useState('');
   const [dueDate, setDueDate] = useState('');
@@ -58,6 +60,7 @@ export default function CreateOrderPage() {
   const [fileNote, setFileNote] = useState('');
   const [uploading, setUploading] = useState(false);
   const [customerModal, setCustomerModal] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [newCustomer, setNewCustomer] = useState({ name: '', phone: '', company: '', category: 'umum', address: '' });
   const [savingCustomer, setSavingCustomer] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -73,7 +76,10 @@ export default function CreateOrderPage() {
       setProducts(p.products.filter((prod) => prod.active));
       setFinishings(f.finishings.filter((fin) => fin.active));
       setTaxPercent(Number(s.settings.tax_percent || 0));
-      if (c.customers[0]) setCustomerId(c.customers[0].id);
+      if (c.customers[0]) {
+        setCustomerId(c.customers[0].id);
+        setCustomerQuery(`${c.customers[0].name}${c.customers[0].company ? ` • ${c.customers[0].company}` : ''} • ${c.customers[0].phone}`);
+      }
       const today = new Date();
       today.setDate(today.getDate() + 5);
       setDueDate(today.toISOString().slice(0, 10));
@@ -146,6 +152,7 @@ export default function CreateOrderPage() {
       const data = await api<{ customer: Customer }>('/api/customers', { method: 'POST', body: JSON.stringify(newCustomer) });
       setCustomers((prev) => [data.customer, ...prev]);
       setCustomerId(data.customer.id);
+      setCustomerQuery(`${data.customer.name}${data.customer.company ? ` • ${data.customer.company}` : ''} • ${data.customer.phone}`);
       setCustomerModal(false);
       setNewCustomer({ name: '', phone: '', company: '', category: 'umum', address: '' });
       toast.success('Pelanggan ditambahkan', data.customer.name);
@@ -209,7 +216,12 @@ export default function CreateOrderPage() {
         eyebrow="Order Baru"
         title="Buat Order"
         subtitle="Isi detail pelanggan dan item. Setelah disimpan, order langsung masuk antrean desain."
-        actions={<Button variant="secondary" icon={<ArrowLeft size={16} />} onClick={() => navigate('/orders')}>Kembali</Button>}
+        actions={(
+          <>
+            <Button variant="secondary" icon={<FileUp size={16} />} onClick={() => setImportOpen(true)}>Import Excel</Button>
+            <Button variant="secondary" icon={<ArrowLeft size={16} />} onClick={() => navigate('/orders')}>Kembali</Button>
+          </>
+        )}
       />
 
       <form className="order-builder" onSubmit={submit}>
@@ -219,12 +231,26 @@ export default function CreateOrderPage() {
               <Button type="button" variant="soft" size="sm" icon={<UserPlus size={15} />} onClick={() => setCustomerModal(true)}>Pelanggan Baru</Button>
             </div>
             <div className="customer-picker">
-              <select className="input" value={customerId} onChange={(e) => setCustomerId(Number(e.target.value))}>
-                <option value="">— Pilih pelanggan —</option>
+              <input
+                className="input"
+                list="customer-options"
+                placeholder="Ketik nama / perusahaan / nomor HP pelanggan..."
+                value={customerQuery}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setCustomerQuery(val);
+                  const match = customers.find((c) => {
+                    const label = `${c.name}${c.company ? ` • ${c.company}` : ''} • ${c.phone}`;
+                    return label === val || c.name === val || c.phone === val;
+                  });
+                  setCustomerId(match ? match.id : '');
+                }}
+              />
+              <datalist id="customer-options">
                 {customers.map((customer) => (
-                  <option key={customer.id} value={customer.id}>{customer.name} {customer.company ? `• ${customer.company}` : ''} • {customer.phone}</option>
+                  <option key={customer.id} value={`${customer.name}${customer.company ? ` • ${customer.company}` : ''} • ${customer.phone}`} />
                 ))}
-              </select>
+              </datalist>
               {selectedCustomer && (
                 <div className="customer-chip">
                   <div className="customer-avatar">{selectedCustomer.name.slice(0, 1)}</div>
@@ -438,6 +464,12 @@ export default function CreateOrderPage() {
           <Field label="Alamat"><textarea className="input textarea" rows={2} value={newCustomer.address} onChange={(e) => setNewCustomer({ ...newCustomer, address: e.target.value })} /></Field>
         </div>
       </Modal>
+
+      <ImportOrderModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onSaved={(orderId) => navigate(`/orders/${orderId}`)}
+      />
     </div>
   );
 }

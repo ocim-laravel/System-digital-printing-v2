@@ -2,13 +2,13 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft, BadgeCheck, Banknote, CalendarDays, Camera, CheckCircle2, Clock, Copy, Download,
-  ExternalLink, FileCheck2, FileImage, Info, Layers, MessageCircle, PackageCheck, Palette, PencilRuler,
-  Printer, QrCode, ReceiptText, Ruler, Scissors, Send, ShieldCheck, ShoppingBag, Truck, Upload, User, XCircle,
+  ExternalLink, FileCheck2, FileImage, Info, Layers, MessageCircle, PackageCheck, Palette, Pencil, PencilRuler,
+  Plus, Printer, QrCode, ReceiptText, RotateCcw, Ruler, Scissors, Send, ShieldCheck, ShoppingBag, Trash2, Truck, Upload, User, XCircle,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { api, apiDownload } from '../lib/api';
-import type { Order, OrderItem } from '../lib/types';
+import type { Finishing, Order, OrderItem, Product } from '../lib/types';
 import {
   finishExtra, fmtDate, fmtDateTime, grossSize, itemSize, rp,
 } from '../lib/format';
@@ -19,6 +19,18 @@ import {
 } from '../components/ui';
 
 type UploadMode = 'preview' | 'ready' | null;
+
+interface EditItemDraft {
+  id?: number;
+  product_id: number;
+  name: string;
+  finishing_id: number | '';
+  width_m: string;
+  height_m: string;
+  qty: string;
+  unit_price: string;
+  notes: string;
+}
 
 export default function OrderDetailPage() {
   const { id } = useParams();
@@ -49,6 +61,23 @@ export default function OrderDetailPage() {
   const [reviseNote, setReviseNote] = useState('');
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
+  const [cancelRefund, setCancelRefund] = useState(false);
+  const [voidTarget, setVoidTarget] = useState<{ id: number; amount: number; method: string } | null>(null);
+  const [voidReason, setVoidReason] = useState('');
+  const [editOpen, setEditOpen] = useState(false);
+  const [editSaving, setEditSaving] = useState(false);
+  const [catalogProducts, setCatalogProducts] = useState<Product[]>([]);
+  const [catalogFinishings, setCatalogFinishings] = useState<Finishing[]>([]);
+  const [editForm, setEditForm] = useState({
+    priority: 'normal',
+    deadline: '',
+    due_date: '',
+    discount: '0',
+    tax_percent: '0',
+    design_brief: '',
+    notes: '',
+  });
+  const [editItems, setEditItems] = useState<EditItemDraft[]>([]);
   const [busy, setBusy] = useState('');
 
   const load = useCallback(async () => {
@@ -194,9 +223,108 @@ export default function OrderDetailPage() {
     }
   };
 
+  const openEditModal = async () => {
+    setEditForm({
+      priority: order.priority || 'normal',
+      deadline: order.deadline ? String(order.deadline).slice(0, 10) : '',
+      due_date: order.due_date ? String(order.due_date).slice(0, 10) : '',
+      discount: String(order.discount || 0),
+      tax_percent: String(order.tax_percent || 0),
+      design_brief: order.design_brief || '',
+      notes: order.notes || '',
+    });
+    setEditItems(order.items.map((it) => ({
+      id: it.id,
+      product_id: Number(it.product_id),
+      name: it.name,
+      finishing_id: it.finishing_id ? Number(it.finishing_id) : '',
+      width_m: String(it.width_m || 1),
+      height_m: String(it.height_m || 1),
+      qty: String(it.qty || 1),
+      unit_price: String(it.unit_price || 0),
+      notes: it.notes || '',
+    })));
+    setEditOpen(true);
+    try {
+      const [pRes, fRes] = await Promise.all([
+        api<{ products: Product[] }>('/api/products?active=1'),
+        api<{ finishings: Finishing[] }>('/api/finishings?active=1'),
+      ]);
+      setCatalogProducts(pRes.products);
+      setCatalogFinishings(fRes.finishings);
+    } catch { /* silent */ }
+  };
+
+  const calcEditItemSubtotal = (draft: EditItemDraft) => {
+    const product = catalogProducts.find((p) => Number(p.id) === Number(draft.product_id));
+    const finishing = draft.finishing_id ? catalogFinishings.find((f) => Number(f.id) === Number(draft.finishing_id)) : null;
+    const isMeteran = product ? product.category === 'meteran' : Number(draft.width_m) > 0 && Number(draft.height_m) > 0;
+    const w = Math.max(0, Number(draft.width_m || 0));
+    const h = Math.max(0, Number(draft.height_m || 0));
+    const q = Math.max(1, Math.floor(Number(draft.qty || 1)));
+    const price = Math.max(0, Number(draft.unit_price || 0));
+    const base = isMeteran ? w * h * q * price : q * price;
+    const fin = finishing ? (finishing.price_unit === 'm2' ? w * h * q * Number(finishing.price) : q * Number(finishing.price)) : 0;
+    return Math.round(base + fin);
+  };
+
+  const editSubtotal = editItems.reduce((sum, it) => sum + calcEditItemSubtotal(it), 0);
+  const editDiscount = Math.max(0, Math.min(editSubtotal, Number(editForm.discount || 0)));
+  const editTax = Math.round(((editSubtotal - editDiscount) * Math.max(0, Number(editForm.tax_percent || 0))) / 100);
+  const editTotal = Math.max(0, editSubtotal - editDiscount + editTax);
+
+  const submitEdit = async () => {
+    if (!editItems.length) return toast.warning('Minimal satu item order harus ada');
+    setEditSaving(true);
+    try {
+      const data = await api<{ order: Order }>(`/api/orders/${order.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          priority: editForm.priority,
+          deadline: editForm.deadline || null,
+          due_date: editForm.due_date || null,
+          discount: Number(editForm.discount || 0),
+          tax_percent: Number(editForm.tax_percent || 0),
+          design_brief: editForm.design_brief,
+          notes: editForm.notes,
+          items: editItems.map((it) => ({
+            id: it.id,
+            product_id: Number(it.product_id),
+            name: it.name,
+            finishing_id: it.finishing_id ? Number(it.finishing_id) : null,
+            width_m: Number(it.width_m || 0),
+            height_m: Number(it.height_m || 0),
+            qty: Math.max(1, Math.floor(Number(it.qty || 1))),
+            unit_price: Math.max(0, Number(it.unit_price || 0)),
+            notes: it.notes || null,
+          })),
+        }),
+      });
+      setOrder(data.order);
+      setEditOpen(false);
+      toast.success('Order diperbarui', order.no_nota);
+    } catch (error) {
+      toast.error('Gagal memperbarui order', (error as Error).message);
+    } finally { setEditSaving(false); }
+  };
+
+  const submitVoidPayment = async () => {
+    if (!voidTarget) return;
+    if (!voidReason.trim()) return toast.warning('Alasan void pembayaran wajib diisi');
+    await action('voidPay', async () => {
+      const res = await api<{ order: Order }>(`/api/orders/${order.id}/payments/${voidTarget.id}/void`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: voidReason.trim() }),
+      });
+      setOrder(res.order);
+      setVoidTarget(null);
+      setVoidReason('');
+    }, 'Pembayaran di-void');
+  };
+
   const approveDesign = () => action('approve', () => api(`/api/orders/${order.id}/design/approve`, { method: 'POST', body: JSON.stringify({ name: approveName }) }), 'Desain disetujui');
   const reviseDesign = () => action('revise', () => api(`/api/orders/${order.id}/design/revise`, { method: 'POST', body: JSON.stringify({ note: reviseNote }) }), 'Revisi dikirim ke desainer');
-  const cancelOrder = () => action('cancel', () => api(`/api/orders/${order.id}/cancel`, { method: 'POST', body: JSON.stringify({ reason: cancelReason }) }), 'Order dibatalkan');
+  const cancelOrder = () => action('cancel', () => api(`/api/orders/${order.id}/cancel`, { method: 'POST', body: JSON.stringify({ reason: cancelReason, refund_dp: cancelRefund }) }), 'Order dibatalkan');
 
   const latestStage = order.timeline[order.timeline.length - 1];
 
@@ -214,6 +342,8 @@ export default function OrderDetailPage() {
           <p>{order.customer_name} {order.customer_company ? `• ${order.customer_company}` : ''} • dibuat {fmtDateTime(order.created_at)} oleh {order.creator_name || 'Admin'}</p>
         </div>
         <div className="detail-actions">
+          {canAdmin && preProduction && <Button variant="secondary" size="sm" icon={<Pencil size={15} />} onClick={openEditModal}>Edit Order</Button>}
+          {canAdmin && <Button variant="secondary" size="sm" icon={<Copy size={15} />} onClick={() => navigate(`/orders/new?repeat=${order.id}`)}>Duplikat</Button>}
           {canFinance && <Button variant="secondary" size="sm" icon={<ReceiptText size={15} />} onClick={() => navigate(`/nota/${order.id}`)}>Nota</Button>}
           {canWa && <Button variant="secondary" size="sm" icon={<MessageCircle size={15} />} onClick={openWa}>WhatsApp</Button>}
           {canFinance && <Button variant="secondary" size="sm" icon={<Download size={15} />} onClick={() => apiDownload(`/api/orders/${order.id}/nota.pdf`, `${order.no_nota}.pdf`).catch((e) => toast.error('Gagal unduh PDF', e.message))}>PDF</Button>}
@@ -525,7 +655,8 @@ export default function OrderDetailPage() {
                 <div className="card-head"><div><h3><ShieldCheck size={17} /> Aksi Order</h3><p>Kontrol khusus admin.</p></div></div>
                 <div className="stack-sm">
                   {canAdmin && order.status === 'siap_diambil' && <Button icon={<Truck size={15} />} onClick={() => { setPickup({ pickup_name: order.customer_name, pickup_phone: order.customer_phone, note: '' }); setPickupOpen(true); }}>Serah Terima & Selesai</Button>}
-                  {canAdmin && preProduction && <Button variant="danger" icon={<XCircle size={15} />} onClick={() => setCancelOpen(true)}>Batalkan Order</Button>}
+                  {canAdmin && preProduction && <Button variant="secondary" icon={<Pencil size={15} />} onClick={openEditModal}>Edit Detail & Item</Button>}
+                  {canAdmin && preProduction && <Button variant="danger" icon={<XCircle size={15} />} onClick={() => { setCancelReason(''); setCancelRefund(Number(order.paid) > 0); setCancelOpen(true); }}>Batalkan Order</Button>}
                   {!canAdmin && <p className="muted small">Aksi administrasi hanya tersedia untuk admin.</p>}
                 </div>
                 <div className="order-meta-list">
@@ -540,7 +671,7 @@ export default function OrderDetailPage() {
 
           {canFinance && (
             <section className="card payment-card">
-              <div className="card-head"><div><h3><Banknote size={17} /> Tagihan</h3><p>{order.payments.length} pembayaran tercatat.</p></div><PaymentBadge status={order.payment_status} /></div>
+              <div className="card-head"><div><h3><Banknote size={17} /> Tagihan</h3><p>{order.payments.filter((p) => p.status !== 'void').length} pembayaran aktif.</p></div><PaymentBadge status={order.payment_status} /></div>
               <div className="totals">
                 <div><span>Subtotal</span><b>{rp(order.subtotal)}</b></div>
                 {Number(order.discount) > 0 && <div><span>Diskon</span><b>- {rp(order.discount)}</b></div>}
@@ -551,13 +682,32 @@ export default function OrderDetailPage() {
               </div>
               {order.payments.length > 0 && (
                 <div className="payment-list">
-                  {order.payments.map((pay) => (
-                    <div className="payment-item" key={pay.id}>
-                      <span className="payment-icon"><Banknote size={15} /></span>
-                      <div><strong>{rp(pay.amount)}</strong><span>{pay.method} • {fmtDate(pay.date)}</span></div>
-                      <small>{pay.note || pay.user_name}</small>
-                    </div>
-                  ))}
+                  {order.payments.map((pay) => {
+                    const isVoid = pay.status === 'void';
+                    return (
+                      <div className={`payment-item ${isVoid ? 'voided' : ''}`} key={pay.id}>
+                        <span className="payment-icon"><Banknote size={15} /></span>
+                        <div className="payment-item-info">
+                          <strong>{rp(pay.amount)} {isVoid && <Badge tone="red">Void</Badge>}</strong>
+                          <span>{pay.method} • {fmtDate(pay.date)}</span>
+                          {isVoid && pay.void_reason && <span className="text-danger">Alasan: {pay.void_reason}</span>}
+                        </div>
+                        <div className="payment-item-side">
+                          <small>{pay.note || pay.user_name}</small>
+                          {!isVoid && canFinance && (
+                            <button
+                              type="button"
+                              className="text-link danger"
+                              onClick={() => { setVoidTarget({ id: pay.id, amount: pay.amount, method: pay.method }); setVoidReason(''); }}
+                              title="Batalkan / Void pembayaran"
+                            >
+                              <RotateCcw size={12} /> Void
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
               <div className="card-actions">
@@ -669,7 +819,132 @@ export default function OrderDetailPage() {
 
       <Modal open={cancelOpen} onClose={() => setCancelOpen(false)} title="Batalkan Order" subtitle={order.no_nota} size="sm"
         footer={<><Button variant="secondary" onClick={() => setCancelOpen(false)}>Batal</Button><Button variant="danger" loading={busy === 'cancel'} onClick={async () => { await cancelOrder(); setCancelOpen(false); }}>Batalkan Order</Button></>}>
-        <Field label="Alasan pembatalan" required><textarea className="input textarea" rows={3} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} /></Field>
+        <div className="stack">
+          <Field label="Alasan pembatalan" required><textarea className="input textarea" rows={3} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} /></Field>
+          {Number(order.paid) > 0 && (
+            <label className="checkbox-row">
+              <input type="checkbox" checked={cancelRefund} onChange={(e) => setCancelRefund(e.target.checked)} />
+              <span>Catat refund / kembalikan DP ({rp(order.paid)}) dan void pembayaran</span>
+            </label>
+          )}
+        </div>
+      </Modal>
+
+      <Modal open={Boolean(voidTarget)} onClose={() => setVoidTarget(null)} title="Void Pembayaran" subtitle={voidTarget ? `${voidTarget.method} • ${rp(voidTarget.amount)}` : ''} size="sm"
+        footer={<><Button variant="secondary" onClick={() => setVoidTarget(null)}>Batal</Button><Button variant="danger" loading={busy === 'voidPay'} onClick={submitVoidPayment}>Konfirmasi Void</Button></>}>
+        <div className="stack">
+          <Field label="Alasan void pembayaran" required>
+            <textarea className="input textarea" rows={3} value={voidReason} onChange={(e) => setVoidReason(e.target.value)} placeholder="Contoh: Salah input nominal atau transfer gagal." />
+          </Field>
+          <p className="muted small">Pembayaran yang di-void tetap tercatat di riwayat audit, namun tidak dihitung ke total pemasukan atau pelunasan.</p>
+        </div>
+      </Modal>
+
+      <Modal open={editOpen} onClose={() => setEditOpen(false)} title={`Edit Order ${order.no_nota}`} subtitle="Hanya dapat diubah sebelum pesanan masuk tahap cetak." size="lg"
+        footer={<><Button variant="secondary" onClick={() => setEditOpen(false)}>Batal</Button><Button loading={editSaving} onClick={submitEdit}>Simpan Perubahan</Button></>}>
+        <div className="stack">
+          <div className="form-grid g-3">
+            <Field label="Prioritas">
+              <select className="input" value={editForm.priority} onChange={(e) => setEditForm({ ...editForm, priority: e.target.value })}>
+                <option value="normal">Normal</option>
+                <option value="express">Express</option>
+              </select>
+            </Field>
+            <Field label="Deadline produksi"><input className="input" type="date" value={editForm.deadline} onChange={(e) => setEditForm({ ...editForm, deadline: e.target.value })} /></Field>
+            <Field label="Jatuh tempo bayar"><input className="input" type="date" value={editForm.due_date} onChange={(e) => setEditForm({ ...editForm, due_date: e.target.value })} /></Field>
+            <Field label="Diskon (Rp)"><input className="input" type="number" min="0" value={editForm.discount} onChange={(e) => setEditForm({ ...editForm, discount: e.target.value })} /></Field>
+            <Field label="Pajak (%)"><input className="input" type="number" min="0" step="0.5" value={editForm.tax_percent} onChange={(e) => setEditForm({ ...editForm, tax_percent: e.target.value })} /></Field>
+            <Field label="Estimasi Total"><div className="edit-total-box"><strong>{rp(editTotal)}</strong></div></Field>
+          </div>
+          <div className="form-grid g-2">
+            <Field label="Brief desain"><textarea className="input textarea" rows={2} value={editForm.design_brief} onChange={(e) => setEditForm({ ...editForm, design_brief: e.target.value })} /></Field>
+            <Field label="Catatan order"><textarea className="input textarea" rows={2} value={editForm.notes} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} /></Field>
+          </div>
+          <div className="edit-items-head">
+            <strong>Daftar Item ({editItems.length})</strong>
+            <Button
+              size="sm"
+              variant="soft"
+              icon={<Plus size={14} />}
+              onClick={() => {
+                const first = catalogProducts[0];
+                setEditItems((prev) => [...prev, {
+                  product_id: first ? first.id : (editItems[0]?.product_id || 1),
+                  name: first ? first.name : 'Item Baru',
+                  finishing_id: '',
+                  width_m: '1',
+                  height_m: '1',
+                  qty: '1',
+                  unit_price: String(first?.price || 0),
+                  notes: '',
+                }]);
+              }}
+            >
+              Tambah Item
+            </Button>
+          </div>
+          <div className="stack-sm">
+            {editItems.map((it, idx) => {
+              const prod = catalogProducts.find((p) => Number(p.id) === Number(it.product_id));
+              const isMeteran = prod ? prod.category === 'meteran' : Number(it.width_m) > 0;
+              return (
+                <div className="edit-item-row" key={it.id ? `existing-${it.id}` : `new-${idx}`}>
+                  <div className="form-grid g-3">
+                    <Field label="Produk">
+                      <select
+                        className="input"
+                        value={it.product_id}
+                        onChange={(e) => {
+                          const pid = Number(e.target.value);
+                          const p = catalogProducts.find((x) => Number(x.id) === pid);
+                          setEditItems((prev) => prev.map((row, i) => i === idx ? {
+                            ...row, product_id: pid, name: p ? p.name : row.name, unit_price: p ? String(p.price) : row.unit_price,
+                          } : row));
+                        }}
+                      >
+                        {catalogProducts.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                        {!catalogProducts.some((p) => Number(p.id) === Number(it.product_id)) && (
+                          <option value={it.product_id}>{it.name}</option>
+                        )}
+                      </select>
+                    </Field>
+                    <Field label="Nama item">
+                      <input className="input" value={it.name} onChange={(e) => setEditItems((prev) => prev.map((row, i) => i === idx ? { ...row, name: e.target.value } : row))} />
+                    </Field>
+                    <Field label="Finishing">
+                      <select
+                        className="input"
+                        value={it.finishing_id}
+                        onChange={(e) => setEditItems((prev) => prev.map((row, i) => i === idx ? { ...row, finishing_id: e.target.value ? Number(e.target.value) : '' } : row))}
+                      >
+                        <option value="">Tanpa Finishing</option>
+                        {catalogFinishings.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                      </select>
+                    </Field>
+                  </div>
+                  <div className="form-grid g-4">
+                    {isMeteran && (
+                      <>
+                        <Field label="Lebar (m)"><input className="input" type="number" step="0.01" min="0.01" value={it.width_m} onChange={(e) => setEditItems((prev) => prev.map((row, i) => i === idx ? { ...row, width_m: e.target.value } : row))} /></Field>
+                        <Field label="Tinggi (m)"><input className="input" type="number" step="0.01" min="0.01" value={it.height_m} onChange={(e) => setEditItems((prev) => prev.map((row, i) => i === idx ? { ...row, height_m: e.target.value } : row))} /></Field>
+                      </>
+                    )}
+                    <Field label="Qty"><input className="input" type="number" min="1" value={it.qty} onChange={(e) => setEditItems((prev) => prev.map((row, i) => i === idx ? { ...row, qty: e.target.value } : row))} /></Field>
+                    <Field label="Harga satuan"><input className="input" type="number" min="0" value={it.unit_price} onChange={(e) => setEditItems((prev) => prev.map((row, i) => i === idx ? { ...row, unit_price: e.target.value } : row))} /></Field>
+                  </div>
+                  <div className="edit-item-foot">
+                    <span>Subtotal item: <b>{rp(calcEditItemSubtotal(it))}</b></span>
+                    {editItems.length > 1 && (
+                      <button type="button" className="text-link danger" onClick={() => setEditItems((prev) => prev.filter((_, i) => i !== idx))}>
+                        <Trash2 size={13} /> Hapus item
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
       </Modal>
     </div>
   );

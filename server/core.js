@@ -58,14 +58,22 @@ const storage = multer.diskStorage({
   },
 });
 const allowedExt = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.tif', '.tiff', '.pdf', '.psd', '.ai', '.cdr', '.zip', '.rar', '.svg']);
+const designFileFilter = (_req, file, cb) => {
+  const ext = path.extname(file.originalname).toLowerCase();
+  if (!allowedExt.has(ext)) return cb(new Error('Format file tidak didukung. Gunakan gambar, PDF, TIF, PSD, AI, CDR, atau ZIP.'));
+  cb(null, true);
+};
 export const upload = multer({
   storage,
   limits: { fileSize: 50 * 1024 * 1024 },
-  fileFilter: (_req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase();
-    if (!allowedExt.has(ext)) return cb(new Error('Format file tidak didukung. Gunakan gambar, PDF, TIF, PSD, AI, CDR, atau ZIP.'));
-    cb(null, true);
-  },
+  fileFilter: designFileFilter,
+});
+// Batas keras untuk unggahan materi desain; batas efektif dibaca dari
+// pengaturan max_design_file_mb dan divalidasi di route.
+export const designUpload = multer({
+  storage,
+  limits: { fileSize: 500 * 1024 * 1024 },
+  fileFilter: designFileFilter,
 });
 
 export const ROLE_LABEL = {

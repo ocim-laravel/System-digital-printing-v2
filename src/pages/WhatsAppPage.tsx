@@ -31,6 +31,15 @@ const TEMPLATE_LABEL: Record<string, string> = {
   manual: 'Manual',
 };
 
+const QUICK_REPLIES = [
+  { label: 'Sapaan', text: 'Halo {nama}, terima kasih sudah menghubungi Reffo Digital Printing. Ada yang bisa kami bantu?' },
+  { label: 'Cek order', text: 'Halo {nama}, pesanan Anda sedang kami proses. Kami akan kabari lagi jika ada update produksi.' },
+  { label: 'File kurang', text: 'Halo {nama}, file desain Anda belum lengkap. Mohon kirim ulang file dengan resolusi tinggi ya. Terima kasih.' },
+  { label: 'Siap diambil', text: 'Halo {nama}, pesanan Anda sudah siap diambil di toko. Silakan datang pada jam operasional. Terima kasih.' },
+  { label: 'Tagihan', text: 'Halo {nama}, berikut kami ingatkan sisa pembayaran pesanan Anda. Jika sudah transfer, mohon kirim bukti bayar ya. Terima kasih.' },
+  { label: 'Terima kasih', text: 'Terima kasih {nama} sudah mempercayakan cetakan Anda ke Reffo Digital Printing. Kami tunggu order berikutnya!' },
+];
+
 const SOURCE_LABEL: Record<string, string> = {
   auto_order: 'Order baru',
   auto_due: 'Jatuh tempo',
@@ -807,6 +816,20 @@ export default function WhatsAppPage() {
                       )}
                     </div>
                   )}
+                  <div className="wa-quick-replies">
+                    <span className="wa-quick-label">Balasan cepat:</span>
+                    {QUICK_REPLIES.map((quick) => (
+                      <button
+                        key={quick.label}
+                        type="button"
+                        className="wa-quick-chip"
+                        title={quick.text}
+                        onClick={() => setReplyText(quick.text.replace(/\{nama\}/g, thread?.customer?.name || 'Kak'))}
+                      >
+                        {quick.label}
+                      </button>
+                    ))}
+                  </div>
                   <div className="wa-composer-row">
                     <textarea
                       className="input textarea"

@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Banknote, Download, FileText, MessageCircle, ReceiptText, Send, TrendingUp, Wallet,
+  Banknote, CheckSquare, Download, FileDown, FileText, MessageCircle, ReceiptText, Send, Square, TrendingUp, Unlock, Wallet,
 } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import { api, apiDownload } from '../lib/api';
+import { isCashDrawerSupported, openCashDrawer } from '../lib/cashDrawer';
 import type { Order } from '../lib/types';
 import { fmtDate, rp } from '../lib/format';
 import { useRealtime } from '../lib/realtime';
@@ -23,6 +24,7 @@ const TABS = [
 export default function BillingPage() {
   const toast = useToast();
   const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState('all');
@@ -34,6 +36,12 @@ export default function BillingPage() {
   const [waOrder, setWaOrder] = useState<Order | null>(null);
   const [waResult, setWaResult] = useState<{ id: number; wa_url: string; message: string } | null>(null);
   const [waLoading, setWaLoading] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkPayment, setBulkPayment] = useState({ method: 'Transfer', date: new Date().toISOString().slice(0, 10), note: '' });
+  const [bulkSaving, setBulkSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [drawerBusy, setDrawerBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -70,6 +78,78 @@ export default function BillingPage() {
     setPayOrder(order);
     setPayment({ amount: String(order.remaining || ''), method: 'Transfer', date: new Date().toISOString().slice(0, 10), note: '' });
     setProof(null);
+  };
+
+  useEffect(() => {
+    const id = Number(params.get('order'));
+    if (!id || !orders.length) return;
+    const order = orders.find((item) => item.id === id);
+    if (order) {
+      openPay(order);
+      setParams({}, { replace: true });
+    }
+  }, [orders, params, setParams]);
+
+  const selectedOrders = useMemo(
+    () => orders.filter((order) => selectedIds.includes(order.id)),
+    [orders, selectedIds],
+  );
+  const selectableOrders = useMemo(
+    () => filtered.filter((order) => Number(order.remaining) > 0 && order.status !== 'dibatalkan'),
+    [filtered],
+  );
+
+  const toggleSelect = (orderId: number) => {
+    setSelectedIds((prev) => prev.includes(orderId) ? prev.filter((id) => id !== orderId) : [...prev, orderId]);
+  };
+
+  const toggleSelectAll = () => {
+    setSelectedIds((prev) => prev.length === selectableOrders.length ? [] : selectableOrders.map((order) => order.id));
+  };
+
+  const submitBulkPayment = async () => {
+    if (!selectedOrders.length) return toast.warning('Pilih minimal satu nota');
+    setBulkSaving(true);
+    let done = 0;
+    try {
+      for (const order of selectedOrders) {
+        const form = new FormData();
+        form.append('amount', String(order.remaining));
+        form.append('method', bulkPayment.method);
+        form.append('date', bulkPayment.date);
+        form.append('note', bulkPayment.note || 'Pembayaran gabungan multi-nota');
+        await api(`/api/orders/${order.id}/payments`, { method: 'POST', body: form });
+        done += 1;
+      }
+      setBulkOpen(false);
+      setSelectedIds([]);
+      await load();
+      toast.success('Pembayaran multi-nota tersimpan', `${done} nota dilunasi (${rp(selectedOrders.reduce((sum, order) => sum + Number(order.remaining), 0))}).`);
+    } catch (error) {
+      toast.error('Gagal menyimpan pembayaran', `${done} nota berhasil, sisanya gagal. ${(error as Error).message}`);
+      await load();
+    } finally { setBulkSaving(false); }
+  };
+
+  const openDrawer = async () => {
+    setDrawerBusy(true);
+    try {
+      const result = await openCashDrawer();
+      if (result.ok) toast.success('Laci kasir dibuka', result.message);
+      else toast.error('Laci kasir gagal dibuka', result.message);
+    } finally { setDrawerBusy(false); }
+  };
+
+  const exportCsv = async () => {
+    setExporting(true);
+    try {
+      const query = new URLSearchParams({ status: 'all' });
+      if (tab !== 'all') query.set('payment_status', tab);
+      await apiDownload(`/api/orders/export.csv?${query}`, `tagihan-${new Date().toISOString().slice(0, 10)}.csv`);
+      toast.success('Export selesai', 'File CSV tagihan berhasil diunduh.');
+    } catch (error) {
+      toast.error('Gagal export', (error as Error).message);
+    } finally { setExporting(false); }
   };
 
   const submitPayment = async () => {
@@ -124,7 +204,19 @@ export default function BillingPage() {
         eyebrow="Keuangan"
         title="Tagihan & Nota"
         subtitle="Kelola piutang, catat pembayaran, kirim pengingat, dan unduh nota A4."
-        actions={<Button variant="secondary" icon={<Download size={16} />} onClick={() => navigate('/orders?payment=belum_lunas')}>Order belum lunas</Button>}
+        actions={
+          <>
+            <Button
+              variant="secondary"
+              icon={<Unlock size={16} />}
+              loading={drawerBusy}
+              onClick={openDrawer}
+              title={isCashDrawerSupported() ? 'Kirim perintah buka laci ke printer thermal' : 'Browser tidak mendukung Web Serial'}
+            >Buka Laci</Button>
+            <Button variant="secondary" icon={<FileDown size={16} />} loading={exporting} onClick={exportCsv}>Export CSV</Button>
+            <Button variant="secondary" icon={<Download size={16} />} onClick={() => navigate('/orders?payment=belum_lunas')}>Order belum lunas</Button>
+          </>
+        }
       />
 
       <div className="stat-grid">
@@ -140,15 +232,38 @@ export default function BillingPage() {
           <SearchBox value={search} onChange={setSearch} placeholder="Cari nota atau pelanggan..." />
         </div>
 
+        {selectedIds.length > 0 && (
+          <div className="bulk-bar">
+            <span><b>{selectedIds.length}</b> nota dipilih • total sisa <b>{rp(selectedOrders.reduce((sum, order) => sum + Number(order.remaining), 0))}</b></span>
+            <div className="bulk-actions">
+              <Button variant="ghost" size="sm" onClick={() => setSelectedIds([])}>Bersihkan</Button>
+              <Button size="sm" icon={<Banknote size={14} />} onClick={() => setBulkOpen(true)}>Bayar terpilih</Button>
+            </div>
+          </div>
+        )}
+
         {filtered.length === 0 ? (
           <Empty icon={<FileText size={30} />} title="Tidak ada tagihan" message="Ubah filter atau buat order baru." />
         ) : (
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>Nota</th><th>Pelanggan</th><th>Status</th><th>Total</th><th>Dibayar</th><th>Sisa</th><th>Jatuh tempo</th><th /></tr></thead>
+              <thead><tr>
+                <th className="check-cell">
+                  <button className="check-toggle" onClick={toggleSelectAll} title="Pilih semua yang bisa dibayar">
+                    {selectedIds.length > 0 && selectedIds.length === selectableOrders.length ? <CheckSquare size={16} /> : <Square size={16} />}
+                  </button>
+                </th>
+                <th>Nota</th><th>Pelanggan</th><th>Status</th><th>Total</th><th>Dibayar</th><th>Sisa</th><th>Jatuh tempo</th><th /></tr></thead>
               <tbody>
                 {filtered.map((order) => (
-                  <tr key={order.id}>
+                  <tr key={order.id} className={selectedIds.includes(order.id) ? 'row-selected' : ''}>
+                    <td className="check-cell">
+                      {Number(order.remaining) > 0 && order.status !== 'dibatalkan' && (
+                        <button className="check-toggle" onClick={() => toggleSelect(order.id)} title="Pilih nota">
+                          {selectedIds.includes(order.id) ? <CheckSquare size={16} /> : <Square size={16} />}
+                        </button>
+                      )}
+                    </td>
                     <td>
                       <button className="link-strong" onClick={() => navigate(`/orders/${order.id}`)}>{order.no_nota}</button>
                       <div className="cell-sub">{fmtDate(order.created_at)}</div>
@@ -221,6 +336,32 @@ export default function BillingPage() {
               <Field label="Pesan otomatis"><textarea className="input textarea" rows={9} readOnly value={waResult.message} /></Field>
             </>
           )}
+        </div>
+      </Modal>
+
+      <Modal
+        open={bulkOpen}
+        onClose={() => setBulkOpen(false)}
+        title="Pembayaran Multi-Nota"
+        subtitle={`${selectedIds.length} nota • total ${rp(selectedOrders.reduce((sum, order) => sum + Number(order.remaining), 0))}`}
+        size="sm"
+        footer={<><Button variant="secondary" onClick={() => setBulkOpen(false)}>Batal</Button><Button loading={bulkSaving} onClick={submitBulkPayment}>Lunasi {selectedIds.length} Nota</Button></>}
+      >
+        <div className="stack">
+          <div className="alert alert-teal"><Banknote size={17} /><p>Setiap nota terpilih akan dicatat <b>lunas sesuai sisa tagihannya</b> dengan metode dan tanggal yang sama.</p></div>
+          <div className="bulk-list">
+            {selectedOrders.map((order) => (
+              <div key={order.id} className="bulk-list-item">
+                <span><b>{order.no_nota}</b> • {order.customer_name}</span>
+                <b>{rp(order.remaining)}</b>
+              </div>
+            ))}
+          </div>
+          <div className="form-grid g-2">
+            <Field label="Metode"><select className="input" value={bulkPayment.method} onChange={(e) => setBulkPayment({ ...bulkPayment, method: e.target.value })}><option>Tunai</option><option>Transfer</option><option>QRIS</option></select></Field>
+            <Field label="Tanggal"><input className="input" type="date" value={bulkPayment.date} onChange={(e) => setBulkPayment({ ...bulkPayment, date: e.target.value })} /></Field>
+          </div>
+          <Field label="Catatan"><input className="input" value={bulkPayment.note} onChange={(e) => setBulkPayment({ ...bulkPayment, note: e.target.value })} placeholder="Pembayaran gabungan, transfer kolektif, dll." /></Field>
         </div>
       </Modal>
     </div>

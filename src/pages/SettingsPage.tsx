@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Building2, Check, CreditCard, Layers, Palette, Pencil, Plus, Scissors, Settings2,
+  Building2, Check, CreditCard, FileUp, Layers, Palette, Pencil, Plus, Scissors, Settings2,
   ShieldCheck, UserPlus, Users, Wallet, Wrench,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { api } from '../lib/api';
 import type { Finishing, Product, Role, User } from '../lib/types';
@@ -34,6 +35,7 @@ const emptyFinishing = { name: '', extra_left_cm: '', extra_right_cm: '', extra_
 
 export default function SettingsPage() {
   const toast = useToast();
+  const { user } = useAuth();
   const [tab, setTab] = useState('company');
   const [loading, setLoading] = useState(true);
   const [settings, setSettings] = useState<Record<string, string>>({});
@@ -76,6 +78,8 @@ export default function SettingsPage() {
       payload.wa_signature = settings.wa_signature || '';
       payload.wa_gateway_url = settings.wa_gateway_url || '';
       payload.wa_gateway_token = settings.wa_gateway_token || '';
+      payload.max_import_file_mb = String(settings.max_import_file_mb || 5);
+      payload.max_design_file_mb = String(settings.max_design_file_mb || 50);
       const result = await api<{ settings: Record<string, string> }>('/api/settings', { method: 'PUT', body: JSON.stringify(payload) });
       setSettings(result.settings);
       toast.success('Pengaturan disimpan', 'Perubahan langsung diterapkan.');
@@ -233,6 +237,24 @@ export default function SettingsPage() {
               <Field label="Signature pesan" hint="Ditambahkan di akhir setiap pesan."><input className="input" value={settings.wa_signature || ''} onChange={(e) => setSettings({ ...settings, wa_signature: e.target.value })} placeholder="Reffo Digital Printing" /></Field>
             </div>
           </section>
+
+          {user?.role === 'super_admin' && (
+            <section className="card span-2">
+              <div className="card-head">
+                <div><h3><FileUp size={17} /> Import & Upload Settings</h3><p>Batas ukuran file untuk import order dan lampiran materi desain.</p></div>
+                <Badge tone="purple">Super Admin</Badge>
+              </div>
+              <div className="form-grid g-2">
+                <Field label="Maksimal file import Excel/CSV (MB)" hint="Dipakai di modal Import Order dan validasi server.">
+                  <input className="input" type="number" min="1" step="1" value={settings.max_import_file_mb || '5'} onChange={(e) => setSettings({ ...settings, max_import_file_mb: e.target.value })} />
+                </Field>
+                <Field label="Maksimal lampiran materi desain (MB)" hint="Dipakai saat upload materi desain pada order. Maksimum 500 MB.">
+                  <input className="input" type="number" min="1" max="500" step="1" value={settings.max_design_file_mb || '50'} onChange={(e) => setSettings({ ...settings, max_design_file_mb: e.target.value })} />
+                </Field>
+              </div>
+              <p className="muted small">Perubahan berlaku setelah tombol Simpan Pengaturan ditekan. Nilai default: import 5 MB, materi desain 50 MB.</p>
+            </section>
+          )}
         </div>
       )}
 
