@@ -345,6 +345,116 @@ router.post('/orders/bulk-import', auth, allow('admin'), ah(async (req, res) => 
   res.status(201).json({ order: await getOrderDetail(orderId) });
 }));
 
+router.get('/orders/scan', auth, ah(async (req, res) => {
+  const raw = String(req.query.code ?? req.query.q ?? '').replace(/[\r\n\t\u0000-\u001f]+/g, '').trim();
+  if (!raw) return res.json({ orders: [], exact: false, matched_by: 'empty', normalized_query: '' });
+
+  const safeDecode = (s) => {
+    try { return decodeURIComponent(s); } catch { return s; }
+  };
+
+  let kind = 'text';
+  let q = raw;
+
+  const verifyMatch = raw.match(/\/verify\/([^/?#]+)/i);
+  const accMatch = raw.match(/\/acc\/([^/?#]+)/i);
+  const selfMatch = raw.match(/\/self\/c\/([^/?#]+)/i);
+  const orderUrlMatch = raw.match(/\/(?:operator\/orders|orders|nota)\/(\d+)(?:[/?#]|$)/i);
+
+  if (verifyMatch) {
+    kind = 'qr_verify';
+    q = safeDecode(verifyMatch[1]).trim();
+  } else if (accMatch) {
+    kind = 'qr_acc';
+    q = safeDecode(accMatch[1]).trim();
+  } else if (selfMatch) {
+    kind = 'qr_customer';
+    q = safeDecode(selfMatch[1]).trim();
+  } else if (orderUrlMatch) {
+    kind = 'order_id';
+    q = orderUrlMatch[1];
+  }
+
+  const returnSingle = async (orderId, matchedBy) => {
+    const detail = await getOrderDetail(Number(orderId));
+    if (!detail) return res.json({ orders: [], exact: false, matched_by: matchedBy, normalized_query: q });
+    return res.json({
+      orders: [sanitizeForRole(detail, req.user.role)],
+      exact: true,
+      matched_by: matchedBy,
+      normalized_query: q,
+    });
+  };
+
+  if (kind === 'order_id') {
+    return returnSingle(Number(q), 'id');
+  }
+
+  if (kind === 'qr_acc') {
+    const row = await one('SELECT id FROM orders WHERE approval_token=?', [q]);
+    if (row) return returnSingle(row.id, 'qr_acc');
+    return res.json({ orders: [], exact: false, matched_by: 'qr_acc', normalized_query: q });
+  }
+
+  if (kind === 'qr_customer') {
+    const cust = await one('SELECT * FROM customers WHERE access_token=?', [q]);
+    if (cust) {
+      const custReq = Object.create(req);
+      custReq.query = { ...req.query, customer_id: String(cust.id), limit: '20' };
+      const list = await listOrders(custReq);
+      return res.json({
+        orders: list.orders,
+        exact: list.orders.length === 1,
+        matched_by: 'qr_customer',
+        normalized_query: cust.name || q,
+      });
+    }
+    return res.json({ orders: [], exact: false, matched_by: 'qr_customer', normalized_query: q });
+  }
+
+  // Standard nota / barcode / search lookup
+  const searchReq = Object.create(req);
+  searchReq.query = { ...req.query, q, limit: '20' };
+  const result = await listOrders(searchReq);
+  const compact = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const exactOrder = result.orders.find((o) => String(o.no_nota).toLowerCase() === q.toLowerCase())
+    || result.orders.find((o) => compact(o.no_nota) && compact(o.no_nota) === compact(q));
+
+  if (exactOrder) {
+    return res.json({
+      orders: [exactOrder],
+      exact: true,
+      matched_by: kind === 'qr_verify' ? 'qr_verify' : 'no_nota',
+      normalized_query: q,
+    });
+  }
+
+  // Fallback: strip hyphens/spaces if scanner dropped punctuation or added prefix
+  if (!result.orders.length && /[-_\s]/.test(q)) {
+    const parts = q.split(/\s+/).filter(Boolean);
+    if (parts.length > 1) {
+      const retryReq = Object.create(req);
+      retryReq.query = { ...req.query, q: parts[0], limit: '20' };
+      const retry = await listOrders(retryReq);
+      if (retry.orders.length) {
+        return res.json({
+          orders: retry.orders,
+          exact: retry.orders.length === 1,
+          matched_by: 'search',
+          normalized_query: parts[0],
+        });
+      }
+    }
+  }
+
+  return res.json({
+    orders: result.orders,
+    exact: false,
+    matched_by: kind === 'qr_verify' ? 'qr_verify' : 'search',
+    normalized_query: q,
+  });
+}));
+
 router.get('/orders/:id', auth, ah(async (req, res) => {
   const order = await getOrderDetail(Number(req.params.id));
   if (!order) return res.status(404).json({ error: 'Order tidak ditemukan.' });

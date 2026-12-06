@@ -17,6 +17,7 @@ import {
   Avatar, Badge, Button, CopyButton, DesignStatusBadge, Field, ItemStatusBadge, Modal,
   OrderStatusBadge, PageLoader, PaymentBadge, Stepper, Thumb,
 } from '../components/ui';
+import Barcode128 from '../components/Barcode128';
 
 type UploadMode = 'preview' | 'ready' | null;
 
@@ -625,6 +626,10 @@ export default function OrderDetailPage() {
               <div className="qr-grid">
                 {order.qrcodes?.nota && <div className="qr-item"><img src={order.qrcodes.nota} alt="QR verifikasi nota" /><strong>Verifikasi Nota</strong><span>Scan untuk cek keaslian nota</span></div>}
                 {order.qrcodes?.self && <div className="qr-item"><img src={order.qrcodes.self} alt="QR self service" /><strong>Self-Service</strong><span>ACC desain & tagihan pelanggan</span></div>}
+              </div>
+              <div className="qr-barcode-wrap">
+                <Barcode128 value={order.no_nota} height={40} />
+                <span>Barcode 1D untuk alat scanner kasir / kamera</span>
               </div>
               <div className="qr-links">
                 <CopyButton value={order.links?.verify} label="Link verifikasi" />

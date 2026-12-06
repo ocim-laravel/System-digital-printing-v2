@@ -127,37 +127,39 @@ export default function SuratJalanPage() {
           </div>
         </div>
 
-        <table className="nota-table">
-          <thead>
-            <tr>
-              <th style={{ width: 42 }} className="center">No</th>
-              <th>Item Pekerjaan & Spesifikasi</th>
-              <th className="center">Ukuran</th>
-              <th className="center">Qty</th>
-              <th className="center">Kategori Kerja</th>
-              <th>Catatan</th>
-            </tr>
-          </thead>
-          <tbody>
-            {order.items.map((item, idx) => (
-              <tr key={item.id}>
-                <td className="center">{idx + 1}</td>
-                <td>
-                  <strong>{item.name}</strong>
-                  {item.material && <small>Bahan: {item.material}</small>}
-                </td>
-                <td className="center">{fmtDim(item.width_m, item.height_m)}</td>
-                <td className="center">{item.qty}</td>
-                <td className="center">
-                  <span className={`badge ${item.frame_production ? 'badge-indigo' : 'badge-orange'}`}>
-                    {item.frame_production ? 'PRODUKSI RANGKA' : 'REVISUAL'}
-                  </span>
-                </td>
-                <td>{item.notes || '—'}</td>
+        <div className="nota-table-wrap">
+          <table className="nota-table">
+            <thead>
+              <tr>
+                <th style={{ width: 42 }} className="center">No</th>
+                <th>Item Pekerjaan & Spesifikasi</th>
+                <th className="center">Ukuran</th>
+                <th className="center">Qty</th>
+                <th className="center">Kategori Kerja</th>
+                <th>Catatan</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {order.items.map((item, idx) => (
+                <tr key={item.id}>
+                  <td className="center">{idx + 1}</td>
+                  <td>
+                    <strong>{item.name}</strong>
+                    {item.material && <small>Bahan: {item.material}</small>}
+                  </td>
+                  <td className="center">{fmtDim(item.width_m, item.height_m)}</td>
+                  <td className="center">{item.qty}</td>
+                  <td className="center">
+                    <span className={`badge ${item.frame_production ? 'badge-indigo' : 'badge-orange'}`}>
+                      {item.frame_production ? 'PRODUKSI RANGKA' : 'REVISUAL'}
+                    </span>
+                  </td>
+                  <td>{item.notes || '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
 
         {order.mode === 'multi_pin' && order.pins.length > 0 && (
           <div className="stack-xs" style={{ marginTop: 14, padding: '10px 12px', border: '1px solid var(--border)', borderRadius: 8 }}>

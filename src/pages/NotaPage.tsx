@@ -12,6 +12,7 @@ import { fmtDate, fmtDateTime, rp } from '../lib/format';
 import {
   Button, CopyButton, Field, Modal, OrderStatusBadge, PageLoader, PaymentBadge,
 } from '../components/ui';
+import Barcode128 from '../components/Barcode128';
 
 const STATUS_TEXT: Record<string, string> = {
   baru: 'Order diterima', desain: 'Dalam proses desain', menunggu_acc: 'Menunggu persetujuan desain',
@@ -222,32 +223,34 @@ export default function NotaPage() {
           </div>
         </div>
 
-        <table className="nota-table">
-          <thead>
-            <tr>
-              <th>Deskripsi item</th>
-              <th className="center">Ukuran</th>
-              <th className="center">Qty</th>
-              <th className="right">Harga</th>
-              <th className="right">Jumlah</th>
-            </tr>
-          </thead>
-          <tbody>
-            {order.items.map((item) => (
-              <tr key={item.id}>
-                <td>
-                  <strong>{item.name}</strong>
-                  {item.finishing_name && <small>Finishing: {item.finishing_name}</small>}
-                  {item.notes && <small>{item.notes}</small>}
-                </td>
-                <td className="center">{Number(item.width_m) > 0 ? `${item.width_m} × ${item.height_m} m` : '—'}</td>
-                <td className="center">{item.qty}</td>
-                <td className="right">{rp(item.unit_price)}</td>
-                <td className="right">{rp(item.subtotal)}</td>
+        <div className="nota-table-wrap">
+          <table className="nota-table">
+            <thead>
+              <tr>
+                <th>Deskripsi item</th>
+                <th className="center">Ukuran</th>
+                <th className="center">Qty</th>
+                <th className="right">Harga</th>
+                <th className="right">Jumlah</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {order.items.map((item) => (
+                <tr key={item.id}>
+                  <td>
+                    <strong>{item.name}</strong>
+                    {item.finishing_name && <small>Finishing: {item.finishing_name}</small>}
+                    {item.notes && <small>{item.notes}</small>}
+                  </td>
+                  <td className="center">{Number(item.width_m) > 0 ? `${item.width_m} × ${item.height_m} m` : '—'}</td>
+                  <td className="center">{item.qty}</td>
+                  <td className="right">{rp(item.unit_price)}</td>
+                  <td className="right">{rp(item.subtotal)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
 
         <div className="nota-bottom">
           <div className="nota-note">
@@ -282,6 +285,10 @@ export default function NotaPage() {
           <div className="nota-qrs">
             {order.qrcodes?.nota && <div><img src={order.qrcodes.nota} alt="QR verifikasi" /><span>Verifikasi nota</span></div>}
             {order.qrcodes?.self && <div><img src={order.qrcodes.self} alt="QR pelanggan" /><span>Portal pelanggan</span></div>}
+            <div className="nota-barcode-box">
+              <Barcode128 value={order.no_nota} height={44} />
+              <span>Barcode scan kasir</span>
+            </div>
           </div>
           <div className="nota-sign">
             <div>

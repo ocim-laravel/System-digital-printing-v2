@@ -23,6 +23,60 @@ function statusText(order) {
   return 'BELUM LUNAS';
 }
 
+const CODE128_PATTERNS = [
+  '212222', '222122', '222221', '121223', '121322', '131222', '122213', '122312', '132212', '221213',
+  '221312', '231212', '112232', '122132', '122231', '113222', '123122', '123221', '223211', '221132',
+  '221231', '213212', '223112', '312131', '311222', '321122', '321221', '312212', '322112', '322211',
+  '212123', '212321', '232121', '111323', '131123', '131321', '112313', '132113', '132311', '211313',
+  '231113', '231311', '112133', '112331', '132131', '113123', '113321', '133121', '313121', '211331',
+  '231131', '213113', '213311', '213131', '311123', '311321', '331121', '312113', '312311', '332111',
+  '314111', '221411', '431111', '111224', '111422', '121124', '121421', '141122', '141221', '112214',
+  '112412', '122114', '122411', '142112', '142211', '241211', '221114', '413111', '241112', '134111',
+  '111242', '121142', '121241', '114212', '124112', '124211', '411212', '421112', '421211', '212141',
+  '214121', '412121', '111143', '111341', '131141', '114113', '114311', '411113', '411311', '113141',
+  '114131', '311141', '411131', '211412', '211214', '211232', '2331112',
+];
+
+function drawPdfCode128(doc, rawValue, x, y, boxW, boxH) {
+  const value = String(rawValue || '').trim();
+  if (!value) return;
+  const codes = [104];
+  let checksum = 104;
+  let weight = 1;
+  for (let i = 0; i < value.length; i += 1) {
+    const ascii = value.charCodeAt(i);
+    if (ascii < 32 || ascii > 126) continue;
+    const sym = ascii - 32;
+    codes.push(sym);
+    checksum += sym * weight;
+    weight += 1;
+  }
+  if (codes.length === 1) return;
+  codes.push(checksum % 103, 106);
+
+  const quiet = 10;
+  let cursor = quiet;
+  const bars = [];
+  for (const code of codes) {
+    const pattern = CODE128_PATTERNS[code];
+    for (let j = 0; j < pattern.length; j += 1) {
+      const w = Number(pattern[j]);
+      if (j % 2 === 0) bars.push([cursor, w]);
+      cursor += w;
+    }
+  }
+  const totalModules = cursor + quiet;
+  const scale = boxW / totalModules;
+
+  doc.roundedRect(x, y, boxW, boxH + 22, 4).fillAndStroke('#ffffff', COLORS.line);
+  doc.fillColor(COLORS.ink);
+  for (const [bx, bw] of bars) {
+    doc.rect(x + bx * scale, y + 6, bw * scale, boxH - 4).fill(COLORS.ink);
+  }
+  doc.fillColor(COLORS.ink).fontSize(7).font('Helvetica-Bold').text(value, x, y + boxH + 5, { width: boxW, align: 'center' });
+  doc.fillColor(COLORS.muted).fontSize(5.8).font('Helvetica').text('Barcode Scan Kasir', x, y + boxH + 14, { width: boxW, align: 'center' });
+}
+
 function buildNotaPdfDoc(order, settings) {
   const doc = new PDFDocument({ size: 'A4', margin: 40, info: { Title: `Nota ${order.no_nota}`, Author: settings.company_name } });
 
@@ -126,18 +180,19 @@ function buildNotaPdfDoc(order, settings) {
 
   y += 14;
 
-  // Totals (right) + QR (left)
+  // Totals (right) + QR & Barcode (left)
   const qrTop = y;
   const notaQr = dataBuffer(order.qrcodes?.nota);
   const selfQr = dataBuffer(order.qrcodes?.self);
   if (notaQr) {
-    doc.image(notaQr, left, qrTop, { width: 62 });
-    doc.fillColor(COLORS.muted).fontSize(6.5).font('Helvetica').text('Scan verifikasi nota', left, qrTop + 65, { width: 70 });
+    doc.image(notaQr, left, qrTop, { width: 58 });
+    doc.fillColor(COLORS.muted).fontSize(6.5).font('Helvetica').text('Scan verifikasi', left, qrTop + 61, { width: 64 });
   }
   if (selfQr) {
-    doc.image(selfQr, left + 82, qrTop, { width: 62 });
-    doc.fillColor(COLORS.muted).fontSize(6.5).text('Scan halaman pelanggan\n(ACC desain & tagihan)', left + 82, qrTop + 65, { width: 90 });
+    doc.image(selfQr, left + 70, qrTop, { width: 58 });
+    doc.fillColor(COLORS.muted).fontSize(6.5).text('Portal pelanggan\n(ACC & tagihan)', left + 70, qrTop + 61, { width: 76 });
   }
+  drawPdfCode128(doc, order.no_nota, left + 150, qrTop, 138, 42);
 
   const boxX = left + 300;
   const boxW = W - 300;

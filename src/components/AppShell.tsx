@@ -6,12 +6,15 @@ import {
   Search, Settings, ShieldCheck, ShoppingBag, Users, Wallet, Wifi, Wrench, X, KeyRound, Plus, Command, ScanLine,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useAdvertising } from '../context/AdvertisingContext';
 import { useToast } from '../context/ToastContext';
 import { api, getToken } from '../lib/api';
+import { parseScanInput, playScanBeep } from '../lib/barcode';
 import type { NotificationItem, Order } from '../lib/types';
 import { ROLE_DESC, ROLE_LABEL, relativeTime, rp } from '../lib/format';
 import { emitRealtime, useRealtime } from '../lib/realtime';
 import { Avatar, Button, Field, Modal, OrderStatusBadge, PaymentBadge } from './ui';
+import ScanNotaModal from './ScanNotaModal';
 
 interface NavItem { to: string; label: string; icon: React.ReactNode; roles: string[]; badge?: 'design' | 'operator' | 'finishing' | 'pickup' | 'wa'; end?: boolean }
 interface NavGroup { title: string; items: NavItem[] }
@@ -146,6 +149,7 @@ function useNotificationFeed() {
 
 export default function AppShell() {
   const { user, logout } = useAuth();
+  const { orders: advOrders } = useAdvertising();
   const toast = useToast();
   const navigate = useNavigate();
   const location = useLocation();
@@ -156,14 +160,17 @@ export default function AppShell() {
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
+  const [scanInitialQuery, setScanInitialQuery] = useState('');
   const [waUnread, setWaUnread] = useState(0);
   const [live, setLive] = useState(false);
   const { items, unread, markAll, markOne, refresh } = useNotificationFeed();
   const bellRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
+  const hidBufferRef = useRef<{ chars: string; lastAt: number }>({ chars: '', lastAt: 0 });
 
   const role = user?.role || 'admin';
   const canGlobalSearch = ['super_admin', 'owner', 'admin'].includes(role);
+  const canAdvertising = ['super_admin', 'owner', 'admin', 'advertising'].includes(role);
   const groups = useMemo(
     () => NAV.map((group) => ({ ...group, items: group.items.filter((item) => item.roles.includes(role)) })).filter((group) => group.items.length),
     [role],
@@ -206,17 +213,96 @@ export default function AppShell() {
     return () => window.removeEventListener('reffo:realtime', listener);
   }, []);
 
+  const handleGlobalScan = useCallback(async (rawScan: string) => {
+    const parsed = parseScanInput(rawScan);
+    const query = parsed.query || rawScan;
+    if (!query) return;
+
+    if (canAdvertising) {
+      const exactAdv = advOrders.find((o) =>
+        o.spk_number.toLowerCase() === query.toLowerCase()
+        || (o.schedule.sj_number || '').toLowerCase() === query.toLowerCase()
+        || (parsed.kind === 'advertising_id' && o.id.toLowerCase() === query.toLowerCase()),
+      );
+      if (exactAdv) {
+        playScanBeep('success');
+        toast.success('SPK ditemukan', `${exactAdv.spk_number} • ${exactAdv.customer_name}`);
+        navigate(`/advertising/${exactAdv.id}`);
+        return;
+      }
+    }
+
+    try {
+      const data = await api<{ orders: Order[]; exact: boolean }>(`/api/orders/scan?code=${encodeURIComponent(rawScan)}`);
+      if (data.exact && data.orders[0]) {
+        const order = data.orders[0];
+        playScanBeep('success');
+        toast.success('Nota ditemukan', `${order.no_nota} • ${order.customer_name}`);
+        navigate(role === 'operator_cetak' ? `/operator/orders/${order.id}` : `/orders/${order.id}`);
+        return;
+      }
+      if (data.orders.length > 0) {
+        playScanBeep('success');
+      } else {
+        playScanBeep('error');
+      }
+      setScanInitialQuery(rawScan);
+      setScanOpen(true);
+    } catch {
+      setScanInitialQuery(rawScan);
+      setScanOpen(true);
+    }
+  }, [advOrders, canAdvertising, navigate, role, toast]);
+
   useEffect(() => {
-    if (!canGlobalSearch) return;
     const onKey = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      if (canGlobalSearch && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         setSearchOpen((v) => !v);
+        return;
+      }
+
+      if (event.key === 'F2' || (event.altKey && event.key.toLowerCase() === 's')) {
+        event.preventDefault();
+        setScanInitialQuery('');
+        setScanOpen((v) => !v);
+        return;
+      }
+
+      // Always-ready cashier HID barcode scanner listener when not typing in a form field or modal
+      if (scanOpen || searchOpen || passwordOpen) return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      const inEditable = tag === 'input' || tag === 'textarea' || tag === 'select' || Boolean(target?.isContentEditable);
+      if (inEditable || event.ctrlKey || event.metaKey || event.altKey) return;
+
+      const now = Date.now();
+      const buf = hidBufferRef.current;
+
+      if (event.key === 'Enter') {
+        if (buf.chars.length >= 5 && now - buf.lastAt < 90) {
+          event.preventDefault();
+          const scanned = buf.chars;
+          hidBufferRef.current = { chars: '', lastAt: 0 };
+          void handleGlobalScan(scanned);
+          return;
+        }
+        hidBufferRef.current = { chars: '', lastAt: 0 };
+        return;
+      }
+
+      if (event.key.length === 1) {
+        if (now - buf.lastAt < 65) {
+          buf.chars += event.key;
+        } else {
+          buf.chars = event.key;
+        }
+        buf.lastAt = now;
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [canGlobalSearch]);
+  }, [canGlobalSearch, handleGlobalScan, passwordOpen, scanOpen, searchOpen]);
 
   useEffect(() => {
     const handler = (event: MouseEvent) => {
@@ -321,17 +407,15 @@ export default function AppShell() {
                 <kbd><Command size={11} />K</kbd>
               </button>
             )}
-            {canGlobalSearch && (
-              <button
-                type="button"
-                className="icon-btn scan-btn"
-                onClick={() => setScanOpen(true)}
-                title="Scan / cari nota (barcode scanner atau ketik nomor nota)"
-                aria-label="Scan Nota"
-              >
-                <ScanLine size={19} />
-              </button>
-            )}
+            <button
+              type="button"
+              className="icon-btn scan-btn"
+              onClick={() => { setScanInitialQuery(''); setScanOpen(true); }}
+              title="Scan Nota via kamera, alat scanner kasir, atau nomor nota (F2)"
+              aria-label="Scan Nota"
+            >
+              <ScanLine size={19} />
+            </button>
             <div className={`live-pill ${live ? 'on' : ''}`} title="Koneksi realtime">
               <Wifi size={13} /><span>Realtime</span>
             </div>
@@ -390,7 +474,7 @@ export default function AppShell() {
         </main>
       </div>
       <PasswordModal open={passwordOpen} onClose={() => setPasswordOpen(false)} />
-      <ScanNotaModal open={scanOpen} onClose={() => setScanOpen(false)} />
+      <ScanNotaModal open={scanOpen} onClose={() => { setScanOpen(false); setScanInitialQuery(''); }} initialQuery={scanInitialQuery} />
       {canGlobalSearch && <QuickSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />}
     </div>
   );
@@ -543,86 +627,3 @@ function QuickSearchModal({ open, onClose }: { open: boolean; onClose: () => voi
   );
 }
 
-
-function ScanNotaModal({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const navigate = useNavigate();
-  const toast = useToast();
-  const [code, setCode] = useState('');
-  const [results, setResults] = useState<Order[]>([]);
-  const [loading, setLoading] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    setCode('');
-    setResults([]);
-    setLoading(false);
-    const timer = setTimeout(() => inputRef.current?.focus(), 80);
-    return () => clearTimeout(timer);
-  }, [open]);
-
-  const jump = (order: Order) => {
-    onClose();
-    navigate(`/orders/${order.id}`);
-  };
-
-  const run = async (raw?: string) => {
-    const value = (raw ?? code).trim();
-    if (!value) return;
-    setLoading(true);
-    try {
-      const data = await api<{ orders: Order[] }>(`/api/orders?limit=20&q=${encodeURIComponent(value)}`);
-      const exact = data.orders.find((order) => order.no_nota.toLowerCase() === value.toLowerCase());
-      if (exact) return jump(exact);
-      if (data.orders.length === 1) return jump(data.orders[0]);
-      setResults(data.orders);
-      if (!data.orders.length) toast.warning('Nota tidak ditemukan', `Tidak ada order dengan kata kunci "${value}".`);
-    } catch (error) {
-      toast.error('Gagal mencari nota', (error as Error).message);
-    } finally { setLoading(false); }
-  };
-
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title="Scan Nota"
-      subtitle="Arahkan barcode scanner ke kolom di bawah, atau ketik nomor nota lalu Enter."
-      size="sm"
-      footer={<><Button variant="secondary" onClick={onClose}>Tutup</Button><Button loading={loading} onClick={() => run()}>Cari Nota</Button></>}
-    >
-      <div className="stack">
-        <div className="scan-input-wrap">
-          <ScanLine size={18} />
-          <input
-            ref={inputRef}
-            className="input"
-            value={code}
-            onChange={(event) => setCode(event.target.value)}
-            onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); run(); } }}
-            placeholder="Contoh: INV-2026-0001"
-            autoComplete="off"
-          />
-        </div>
-        <p className="muted small">Barcode scanner USB bekerja seperti keyboard. Setelah scan, nomor nota otomatis dicari.</p>
-        {results.length > 0 && (
-          <div className="scan-results">
-            <span className="muted small">{results.length} hasil ditemukan — pilih order:</span>
-            {results.map((order) => (
-              <button key={order.id} className="scan-result-item" onClick={() => jump(order)}>
-                <div>
-                  <strong>{order.no_nota}</strong>
-                  <span>{order.customer_name}{order.customer_company ? ` • ${order.customer_company}` : ''}</span>
-                </div>
-                <div className="scan-result-meta">
-                  <OrderStatusBadge status={order.status} />
-                  <b>{rp(order.total)}</b>
-                </div>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-    </Modal>
-  );
-}
