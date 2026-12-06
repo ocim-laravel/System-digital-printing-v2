@@ -18,7 +18,11 @@ export const distDir = path.join(rootDir, 'dist');
 fs.mkdirSync(uploadsDir, { recursive: true });
 
 export const app = express();
+app.set('trust proxy', 1);
 export const JWT_SECRET = process.env.JWT_SECRET || 'reffo-dev-secret';
+if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
+  console.warn('[SECURITY] JWT_SECRET belum diset di .env! Segera atur JWT_SECRET untuk keamanan produksi.');
+}
 const PORT = Number(process.env.PORT || 3000);
 
 app.disable('x-powered-by');
