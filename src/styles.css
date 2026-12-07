@@ -199,8 +199,9 @@ a.btn { display: inline-flex; }
   min-width: 0;
 }
 .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 15px; }
-.card-head h3 { display: flex; align-items: center; gap: 7px; font-weight: 700; }
-.card-head h3 svg { color: var(--teal); }
+.card-head > div:first-child { flex: 1 1 200px; min-width: 0; }
+.card-head h3 { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-weight: 700; }
+.card-head h3 svg { color: var(--teal); flex-shrink: 0; }
 .card-head p { color: var(--muted); font-size: 12.5px; margin-top: 3px; }
 .card-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 
@@ -1956,14 +1957,15 @@ select.input.select-sm, .select-sm { width: auto; padding: 6px 28px 6px 8px; fon
 /* ==========================================================================
    WhatsApp CRM, QR Pairing & Otomasi Jatuh Tempo
    ========================================================================== */
-.wa-conn-card { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-.wa-conn-info { display: flex; align-items: center; gap: 13px; min-width: 0; flex: 1; }
+.wa-conn-card { display: flex; align-items: center; justify-content: space-between; gap: 14px 16px; flex-wrap: wrap; }
+.wa-conn-info { display: flex; align-items: flex-start; gap: 13px; min-width: 0; flex: 1 1 320px; }
+.wa-conn-info > div { min-width: 0; flex: 1; }
 .wa-conn-badge { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; flex-shrink: 0; background: var(--surface-3); color: var(--muted); }
 .wa-conn-badge.connected { background: var(--green-soft); color: var(--green); }
 .wa-conn-badge.qr, .wa-conn-badge.connecting { background: var(--amber-soft); color: var(--amber); }
-.wa-conn-info h3 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.wa-conn-info p { margin: 3px 0 0; font-size: 12.5px; color: var(--muted); }
-.wa-conn-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wa-conn-info h3 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; line-height: 1.35; }
+.wa-conn-info p { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
+.wa-conn-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex-shrink: 0; }
 
 .wa-qr-panel { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; align-items: center; margin-top: 14px; padding: 16px; border: 1px dashed var(--border-strong); border-radius: 12px; background: var(--surface-2); }
 .wa-qr-box { width: 220px; height: 220px; border-radius: 12px; background: #fff; border: 1px solid var(--border); display: grid; place-items: center; padding: 10px; box-shadow: var(--shadow-xs); }
@@ -2046,9 +2048,16 @@ select.input.select-sm, .select-sm { width: auto; padding: 6px 28px 6px 8px; fon
   .wa-crm-side { grid-column: 1 / -1; border-left: none; border-top: 1px solid var(--border); max-height: 320px; }
 }
 @media (max-width: 780px) {
+  .wa-conn-card { flex-direction: column; align-items: stretch; gap: 12px; }
+  .wa-conn-info { flex: 1 1 auto; width: 100%; }
+  .wa-conn-actions { width: 100%; }
+  .wa-conn-actions .btn { flex: 1 1 auto; }
   .wa-qr-panel { grid-template-columns: 1fr; justify-items: center; text-align: center; }
+  .wa-qr-box { width: min(220px, 100%); height: auto; aspect-ratio: 1; }
   .wa-qr-steps ol { text-align: left; }
-  .wa-inline-actions { justify-content: center; }
+  .wa-inline-actions { width: 100%; justify-content: center; }
+  .wa-inline-actions .btn { flex: 1 1 auto; }
+  .wa-thread-head .wa-inline-actions { width: 100%; justify-content: flex-start; }
   .wa-crm-grid { grid-template-columns: 1fr; height: auto; }
   .wa-chat-sidebar { max-height: 260px; border-right: none; border-bottom: 1px solid var(--border); }
   .wa-chat-thread { min-height: 420px; max-height: 520px; }
@@ -2058,6 +2067,10 @@ select.input.select-sm, .select-sm { width: auto; padding: 6px 28px 6px 8px; fon
   .wa-history-filters { flex-wrap: wrap; }
   .wa-history-filters .search-box,
   .wa-history-filters select.input.select-sm { width: 100%; }
+  .wa-composer-row { flex-wrap: wrap; }
+  .wa-composer-row textarea { min-width: 0; flex: 1 1 180px; }
+  .wa-crm-order-actions .btn { flex: 1 1 auto; }
+  .wa-actions .btn { flex: 1 1 auto; }
   .wa-auto-actions { justify-content: stretch; }
   .wa-auto-actions .btn { flex: 1; }
 }
