@@ -761,7 +761,7 @@ router.get('/reports/summary', auth, allow('owner', 'admin'), ah(async (req, res
   });
 }));
 
-router.get('/production/board', auth, allow('admin', 'owner', 'desainer', 'operator_cetak', 'finishing', 'advertising'), ah(async (req, res) => {
+router.get('/production/board', auth, allow('admin', 'owner', 'desainer', 'operator_cetak', 'finishing'), ah(async (req, res) => {
   const canFinance = ['admin', 'owner', 'super_admin'].includes(req.user.role);
   const rows = await query(
     `SELECT o.id FROM orders o WHERE o.status NOT IN ('selesai','dibatalkan') ORDER BY FIELD(o.priority,'express','normal'), o.deadline ASC, o.created_at ASC LIMIT 50`,

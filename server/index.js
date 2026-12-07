@@ -8,6 +8,7 @@ import ordersRouter from './routes-orders.js';
 import designRouter from './routes-design.js';
 import productionRouter from './routes-production.js';
 import waRouter from './routes-wa.js';
+import advertisingRouter from './routes-advertising.js';
 import { onWaIncomingMessage, restoreWaSessionIfExists } from './wa-client.js';
 import { handleIncomingWaMessage, startWaScheduler } from './wa-crm.js';
 
@@ -15,6 +16,7 @@ app.use('/api', ordersRouter);
 app.use('/api', designRouter);
 app.use('/api', productionRouter);
 app.use('/api', waRouter);
+app.use('/api', advertisingRouter);
 
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Endpoint API tidak ditemukan.' }));
 

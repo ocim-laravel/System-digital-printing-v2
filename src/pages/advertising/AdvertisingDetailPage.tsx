@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft, CalendarClock, Camera, CheckCircle2, Clock, Compass, ExternalLink,
-  FileText, History, Lock, MapPin, Pencil, Plus, Ruler, ShoppingBag, Trash2, Upload, Users,
+  FileText, History, Lock, MapPin, MessageCircle, Navigation, Pencil, Plus, Ruler, ShoppingBag, Trash2, Upload, Users,
 } from 'lucide-react';
 import { useAdvertising } from '../../context/AdvertisingContext';
 import { useAuth } from '../../context/AuthContext';
@@ -14,7 +14,8 @@ import {
   Badge, Button, Empty, Field, Modal, PageHeader, Tabs,
 } from '../../components/ui';
 import {
-  ADV_SERVICE_LABELS, ADV_STATUS_META, AdvSourceBadge, AdvStatusBadge, AdvTeam, fmtDim,
+  ADV_SERVICE_LABELS, ADV_STATUS_META, AdvSourceBadge, AdvStatusBadge, AdvTeam,
+  buildOwnerWaUrl, captureGpsUrl, fmtDim,
 } from './shared';
 
 export default function AdvertisingDetailPage() {
@@ -22,6 +23,7 @@ export default function AdvertisingDetailPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const { user } = useAuth();
+  const isOwner = ['super_admin', 'owner'].includes(user?.role || '');
   const canCreatePrintOrder = ['super_admin', 'owner', 'admin'].includes(user?.role || '');
   const {
     getOrder,
@@ -83,6 +85,14 @@ export default function AdvertisingDetailPage() {
   const [pinMapsUrl, setPinMapsUrl] = useState('');
   const [pinNotes, setPinNotes] = useState('');
   const [selectedPinId, setSelectedPinId] = useState('');
+  const [savingSurvey, setSavingSurvey] = useState(false);
+  const [savingRevision, setSavingRevision] = useState(false);
+  const [savingItem, setSavingItem] = useState(false);
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const [completing, setCompleting] = useState(false);
+  const [addingPin, setAddingPin] = useState(false);
+  const [gpsLoading, setGpsLoading] = useState(false);
+  const [pinGpsLoading, setPinGpsLoading] = useState(false);
 
   useEffect(() => {
     if (!order) return;
@@ -114,6 +124,16 @@ export default function AdvertisingDetailPage() {
   const pinPhotos = order.photos.filter((p) => p.kind === 'pin');
   const sketchPhotos = order.photos.filter((p) => p.kind === 'sketch');
   const hasBeforePhoto = beforePhotos.length > 0;
+  const hasValidCompletionDocs = () => {
+    if (order.mode === 'multi_pin') return order.photos.length > 0;
+    return beforePhotos.length > 0 && afterPhotos.length > 0;
+  };
+  const ownerWaUrl = isOwner
+    ? buildOwnerWaUrl(
+        order.customer_phone,
+        `Halo ${order.customer_name}, kami dari Reffo mengenai pekerjaan ${order.spk_number} (${order.customer_company || order.location_address}). Status saat ini: ${ADV_STATUS_META[order.status]?.label || order.status}.`,
+      )
+    : null;
 
   const openSurveyEdit = () => {
     setSurveyForm({
@@ -126,20 +146,57 @@ export default function AdvertisingDetailPage() {
     setSurveyOpen(true);
   };
 
-  const saveSurveyEdit = (e: React.FormEvent) => {
+  const handleCaptureSurveyGps = async () => {
+    setGpsLoading(true);
+    try {
+      const url = await captureGpsUrl();
+      setSurveyForm((prev) => ({ ...prev, maps_url: url }));
+      toast.success('Koordinat GPS diambil', 'Tautan Google Maps terisi otomatis.');
+    } catch (error) {
+      toast.warning('Gagal mengambil GPS', (error as Error).message);
+    } finally {
+      setGpsLoading(false);
+    }
+  };
+
+  const handleCapturePinGps = async () => {
+    setPinGpsLoading(true);
+    try {
+      const url = await captureGpsUrl();
+      setPinMapsUrl(url);
+      toast.success('Koordinat GPS pin diambil');
+    } catch (error) {
+      toast.warning('Gagal mengambil GPS', (error as Error).message);
+    } finally {
+      setPinGpsLoading(false);
+    }
+  };
+
+  const saveSurveyEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!surveyForm.location_address.trim()) {
+    if (isOwner && !surveyForm.location_address.trim()) {
       return toast.warning('Alamat lokasi wajib diisi');
     }
-    updateSurvey(order.id, {
-      location_address: surveyForm.location_address.trim(),
-      maps_url: surveyForm.maps_url.trim() || undefined,
-      pic_name: surveyForm.pic_name.trim(),
-      pic_phone: surveyForm.pic_phone.trim(),
-      survey_notes: surveyForm.survey_notes.trim() || undefined,
-    });
-    toast.success('Info lokasi & survei diperbarui');
-    setSurveyOpen(false);
+    setSavingSurvey(true);
+    try {
+      await updateSurvey(order.id, {
+        ...(isOwner
+          ? {
+              location_address: surveyForm.location_address.trim(),
+              pic_name: surveyForm.pic_name.trim(),
+              pic_phone: surveyForm.pic_phone.trim(),
+            }
+          : {}),
+        maps_url: surveyForm.maps_url.trim() || undefined,
+        survey_notes: surveyForm.survey_notes.trim() || undefined,
+      });
+      toast.success(isOwner ? 'Info lokasi & survei diperbarui' : 'GPS & catatan lapangan diperbarui');
+      setSurveyOpen(false);
+    } catch (error) {
+      toast.error('Gagal memperbarui data lokasi', (error as Error).message);
+    } finally {
+      setSavingSurvey(false);
+    }
   };
 
   const openRevisionModal = (item: AdvertisingItem) => {
@@ -149,7 +206,7 @@ export default function AdvertisingDetailPage() {
     setRevReason('');
   };
 
-  const submitSizeRevision = (e: React.FormEvent) => {
+  const submitSizeRevision = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!revTarget) return;
     if (Number(revWidth) <= 0 || Number(revHeight) <= 0) {
@@ -158,54 +215,75 @@ export default function AdvertisingDetailPage() {
     if (Number(revWidth) === Number(revTarget.width_m) && Number(revHeight) === Number(revTarget.height_m)) {
       return toast.warning('Ukuran belum berubah', 'Ubah panjang atau lebar agar tercatat di log revisi.');
     }
-    updateItemSize(
-      order.id,
-      revTarget.id,
-      Number(revWidth),
-      Number(revHeight),
-      revReason,
-      user?.name || 'Tim Lapangan',
-    );
-    toast.success('Ukuran diperbarui & dicatat', 'Tersimpan otomatis untuk repeat order.');
-    setRevTarget(null);
+    setSavingRevision(true);
+    try {
+      await updateItemSize(
+        order.id,
+        revTarget.id,
+        Number(revWidth),
+        Number(revHeight),
+        revReason,
+        user?.name || 'Tim Lapangan',
+      );
+      toast.success('Ukuran diperbarui & dicatat', 'Tersimpan otomatis untuk repeat order.');
+      setRevTarget(null);
+    } catch (error) {
+      toast.error('Gagal menyimpan revisi ukuran', (error as Error).message);
+    } finally {
+      setSavingRevision(false);
+    }
   };
 
-  const handleAddItem = (e: React.FormEvent) => {
+  const handleAddItem = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newItem.name.trim() || Number(newItem.width_m) <= 0 || Number(newItem.height_m) <= 0) {
       return toast.warning('Lengkapi nama item dan ukuran');
     }
-    addItem(order.id, {
-      name: newItem.name.trim(),
-      width_m: Number(newItem.width_m),
-      height_m: Number(newItem.height_m),
-      qty: Math.max(1, Number(newItem.qty)),
-      material: newItem.material.trim() || undefined,
-      frame_production: newItem.frame_production,
-      notes: newItem.notes.trim() || undefined,
-    });
-    toast.success('Item ditambahkan', newItem.name);
-    setAddItemOpen(false);
-    setNewItem({
-      name: '',
-      width_m: 2,
-      height_m: 1,
-      qty: 1,
-      material: 'Flexi Korea 440gr',
-      frame_production: order.frame_production,
-      notes: '',
-    });
+    setSavingItem(true);
+    try {
+      await addItem(order.id, {
+        name: newItem.name.trim(),
+        width_m: Number(newItem.width_m),
+        height_m: Number(newItem.height_m),
+        qty: Math.max(1, Number(newItem.qty)),
+        material: newItem.material.trim() || undefined,
+        frame_production: newItem.frame_production,
+        notes: newItem.notes.trim() || undefined,
+      });
+      toast.success('Item ditambahkan', newItem.name);
+      setAddItemOpen(false);
+      setNewItem({
+        name: '',
+        width_m: 2,
+        height_m: 1,
+        qty: 1,
+        material: 'Flexi Korea 440gr',
+        frame_production: order.frame_production,
+        notes: '',
+      });
+    } catch (error) {
+      toast.error('Gagal menambah item', (error as Error).message);
+    } finally {
+      setSavingItem(false);
+    }
   };
 
-  const saveSchedule = (e: React.FormEvent) => {
+  const saveSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
-    updateSchedule(order.id, {
-      install_date: installDate || undefined,
-      install_time: installTime || undefined,
-      notes: scheduleNotes.trim() || undefined,
-      team_ids: teamIds,
-    });
-    toast.success('Jadwal & tim lapangan disimpan');
+    setSavingSchedule(true);
+    try {
+      await updateSchedule(order.id, {
+        install_date: installDate || undefined,
+        install_time: installTime || undefined,
+        notes: scheduleNotes.trim() || undefined,
+        team_ids: teamIds,
+      });
+      toast.success('Jadwal & tim lapangan disimpan');
+    } catch (error) {
+      toast.error('Gagal menyimpan jadwal', (error as Error).message);
+    } finally {
+      setSavingSchedule(false);
+    }
   };
 
   const handleUploadPhotos = async (
@@ -232,7 +310,7 @@ export default function AdvertisingDetailPage() {
           uploaded_by: user?.name || 'Tim Lapangan',
         });
       }
-      addPhoto(order.id, compressed);
+      await addPhoto(order.id, compressed);
       setPhotoCaption('');
       toast.success('Dokumentasi terunggah', `${compressed.length} foto dikompresi & disimpan.`);
     } catch (error) {
@@ -242,21 +320,49 @@ export default function AdvertisingDetailPage() {
     }
   };
 
-  const handleAddPin = (e: React.FormEvent) => {
+  const handleAddPin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!pinLabel.trim()) return toast.warning('Nama pin titik lokasi wajib diisi');
-    const created = addPin(order.id, {
-      label: pinLabel.trim(),
-      address: pinAddress.trim() || undefined,
-      maps_url: pinMapsUrl.trim() || undefined,
-      notes: pinNotes.trim() || undefined,
-    });
-    setSelectedPinId(created.id);
-    setPinLabel('');
-    setPinAddress('');
-    setPinMapsUrl('');
-    setPinNotes('');
-    toast.success('Pin lokasi ditambahkan', created.label);
+    setAddingPin(true);
+    try {
+      const created = await addPin(order.id, {
+        label: pinLabel.trim(),
+        address: pinAddress.trim() || undefined,
+        maps_url: pinMapsUrl.trim() || undefined,
+        notes: pinNotes.trim() || undefined,
+      });
+      setSelectedPinId(created.id);
+      setPinLabel('');
+      setPinAddress('');
+      setPinMapsUrl('');
+      setPinNotes('');
+      toast.success('Pin lokasi ditambahkan', created.label);
+    } catch (error) {
+      toast.error('Gagal menambah pin lokasi', (error as Error).message);
+    } finally {
+      setAddingPin(false);
+    }
+  };
+
+  const handleCompleteOrder = async () => {
+    if (!hasValidCompletionDocs()) {
+      setTab('docs');
+      return toast.warning(
+        'Dokumentasi belum lengkap',
+        order.mode === 'multi_pin'
+          ? 'Unggah minimal 1 foto dokumentasi titik pasang terlebih dahulu.'
+          : 'Unggah minimal 1 foto Before dan 1 foto After sebelum menyelesaikan SPK.',
+      );
+    }
+    setCompleting(true);
+    try {
+      await completeOrder(order.id);
+      toast.success('SPK ditandai selesai', 'Laporan selesai dikirim ke Owner untuk ditinjau.');
+    } catch (error) {
+      toast.error('Gagal menyelesaikan SPK', (error as Error).message);
+    } finally {
+      setCompleting(false);
+    }
   };
 
   return (
@@ -271,12 +377,17 @@ export default function AdvertisingDetailPage() {
               Daftar SPK
             </Button>
             <Button variant="secondary" size="sm" icon={<Pencil size={15} />} onClick={openSurveyEdit}>
-              Edit Lokasi / Survei
+              {isOwner ? 'Edit Lokasi / Survei' : 'Update GPS / Catatan'}
             </Button>
             {canCreatePrintOrder && (
               <Button variant="soft" size="sm" icon={<ShoppingBag size={15} />} onClick={() => navigate(`/orders/new?from_survey=${order.id}`)}>
                 Buat Order Cetak
               </Button>
+            )}
+            {ownerWaUrl && (
+              <a className="btn btn-soft btn-sm" href={ownerWaUrl} target="_blank" rel="noreferrer">
+                <MessageCircle size={15} /> Hubungi Pelanggan (Owner)
+              </a>
             )}
             <Link className="btn btn-secondary btn-sm" to={`/advertising/${order.id}/surat-jalan`}>
               <FileText size={15} /> Surat Jalan
@@ -284,11 +395,9 @@ export default function AdvertisingDetailPage() {
             {order.status !== 'selesai' && (
               <Button
                 size="sm"
+                loading={completing}
                 icon={<CheckCircle2 size={15} />}
-                onClick={() => {
-                  completeOrder(order.id);
-                  toast.success('SPK ditandai selesai', order.spk_number);
-                }}
+                onClick={handleCompleteOrder}
               >
                 Selesaikan SPK
               </Button>
@@ -336,10 +445,28 @@ export default function AdvertisingDetailPage() {
               id="adv-status-select"
               className="input select-sm"
               value={order.status}
-              onChange={(e) => {
+              onChange={async (e) => {
                 const next = e.target.value as AdvertisingStatus;
-                updateStatus(order.id, next);
-                toast.success('Status diperbarui', ADV_STATUS_META[next].label);
+                if (next === 'selesai' && !hasValidCompletionDocs()) {
+                  setTab('docs');
+                  return toast.warning(
+                    'Dokumentasi belum lengkap',
+                    order.mode === 'multi_pin'
+                      ? 'Unggah minimal 1 foto dokumentasi titik pasang sebelum menyelesaikan SPK.'
+                      : 'Unggah minimal 1 foto Before dan 1 foto After sebelum menyelesaikan SPK.',
+                  );
+                }
+                try {
+                  await updateStatus(order.id, next);
+                  toast.success(
+                    'Status diperbarui',
+                    next === 'selesai'
+                      ? 'SPK selesai & laporan dikirim ke Owner.'
+                      : ADV_STATUS_META[next].label,
+                  );
+                } catch (error) {
+                  toast.error('Gagal memperbarui status', (error as Error).message);
+                }
               }}
             >
               {Object.entries(ADV_STATUS_META).map(([value, meta]) => (
@@ -368,9 +495,11 @@ export default function AdvertisingDetailPage() {
               <h3><Ruler size={17} /> Item Pekerjaan & Koreksi Ukuran</h3>
               <p>Jika ukuran aktual lapangan berbeda, lakukan revisi agar otomatis tersimpan untuk repeat order berikutnya.</p>
             </div>
-            <Button size="sm" variant="soft" icon={<Plus size={15} />} onClick={() => setAddItemOpen(true)}>
-              Tambah Item
-            </Button>
+            {isOwner && (
+              <Button size="sm" variant="soft" icon={<Plus size={15} />} onClick={() => setAddItemOpen(true)}>
+                Tambah Item
+              </Button>
+            )}
           </div>
 
           <div className="stack-sm">
@@ -411,14 +540,18 @@ export default function AdvertisingDetailPage() {
                   <Button size="sm" variant="secondary" icon={<Ruler size={14} />} onClick={() => openRevisionModal(item)}>
                     Revisi Ukuran
                   </Button>
-                  {order.items.length > 1 && (
+                  {isOwner && order.items.length > 1 && (
                     <button
                       type="button"
                       className="icon-btn danger"
                       title="Hapus item"
-                      onClick={() => {
-                        removeItem(order.id, item.id);
-                        toast.info('Item dihapus', item.name);
+                      onClick={async () => {
+                        try {
+                          await removeItem(order.id, item.id);
+                          toast.info('Item dihapus', item.name);
+                        } catch (error) {
+                          toast.error('Gagal menghapus item', (error as Error).message);
+                        }
                       }}
                     >
                       <Trash2 size={15} />
@@ -436,66 +569,98 @@ export default function AdvertisingDetailPage() {
           <div className="card-head">
             <div>
               <h3><CalendarClock size={17} /> Jadwal Pemasangan & Penugasan Tim</h3>
-              <p>Pilih tanggal pelaksanaan, tim dari 6 pegawai Advertising, lalu cetak Surat Jalan.</p>
+              <p>
+                {isOwner
+                  ? 'Pilih tanggal pelaksanaan, tugaskan tim Advertising, lalu cetak Surat Jalan.'
+                  : 'Jadwal pemasangan dan penugasan tim lapangan ditetapkan oleh Owner.'}
+              </p>
             </div>
             <Link className="btn btn-soft btn-sm" to={`/advertising/${order.id}/surat-jalan`}>
               <FileText size={15} /> Buka Surat Jalan ({order.schedule.sj_number || 'SJ'})
             </Link>
           </div>
 
-          <form className="stack" onSubmit={saveSchedule}>
-            <div className="form-grid g-3">
-              <Field label="Tanggal Pasang">
-                <input className="input" type="date" value={installDate} onChange={(e) => setInstallDate(e.target.value)} />
-              </Field>
-              <Field label="Jam Pelaksanaan">
-                <input className="input" type="time" value={installTime} onChange={(e) => setInstallTime(e.target.value)} />
-              </Field>
-              <Field label="Nomor Surat Jalan">
-                <input className="input" value={order.schedule.sj_number || 'Otomatis'} readOnly />
-              </Field>
-            </div>
-
-            <Field label={`Assign Tim Lapangan (${teamIds.length} dari ${staff.length} pegawai)`}>
-              <div className="adv-staff-grid">
-                {staff.map((member) => {
-                  const active = teamIds.includes(member.id);
-                  return (
-                    <button
-                      type="button"
-                      key={member.id}
-                      className={`adv-staff-card ${active ? 'selected' : ''}`}
-                      onClick={() =>
-                        setTeamIds((prev) => (prev.includes(member.id) ? prev.filter((x) => x !== member.id) : [...prev, member.id]))
-                      }
-                    >
-                      <div className="row-between">
-                        <strong>{member.name}</strong>
-                        {active && <CheckCircle2 size={16} />}
-                      </div>
-                      <span>{member.role_title}</span>
-                      <small className="muted">{member.specialty}</small>
-                    </button>
-                  );
-                })}
+          {!isOwner ? (
+            <div className="stack">
+              <div className="alert alert-indigo">
+                <Lock size={16} />
+                <span>Jadwal pemasangan & penugasan tim hanya dapat diubah oleh Owner. Silakan hubungi Owner jika ada kendala jadwal di lapangan.</span>
               </div>
-            </Field>
-
-            <Field label="Catatan Peralatan / Mobilisasi">
-              <textarea
-                className="input textarea"
-                rows={2}
-                value={scheduleNotes}
-                onChange={(e) => setScheduleNotes(e.target.value)}
-                placeholder="Contoh: Bawa tangga 4m, mesin las portable, kabel rol..."
-              />
-            </Field>
-
-            <div className="row-gap" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-              <AdvTeam teamIds={teamIds} staff={staff} />
-              <Button type="submit">Simpan Jadwal & Tim</Button>
+              <div className="form-grid g-3">
+                <Field label="Tanggal Pasang">
+                  <input className="input" value={order.schedule.install_date ? fmtDate(order.schedule.install_date) : 'Belum dijadwalkan'} readOnly />
+                </Field>
+                <Field label="Jam Pelaksanaan">
+                  <input className="input" value={order.schedule.install_time || '-'} readOnly />
+                </Field>
+                <Field label="Nomor Surat Jalan">
+                  <input className="input" value={order.schedule.sj_number || '-'} readOnly />
+                </Field>
+              </div>
+              <Field label="Tim Lapangan Ditugaskan">
+                <AdvTeam teamIds={order.schedule.team_ids} staff={staff} />
+              </Field>
+              {order.schedule.notes && (
+                <Field label="Catatan Peralatan / Mobilisasi">
+                  <textarea className="input textarea" rows={2} value={order.schedule.notes} readOnly />
+                </Field>
+              )}
             </div>
-          </form>
+          ) : (
+            <form className="stack" onSubmit={saveSchedule}>
+              <div className="form-grid g-3">
+                <Field label="Tanggal Pasang">
+                  <input className="input" type="date" value={installDate} onChange={(e) => setInstallDate(e.target.value)} />
+                </Field>
+                <Field label="Jam Pelaksanaan">
+                  <input className="input" type="time" value={installTime} onChange={(e) => setInstallTime(e.target.value)} />
+                </Field>
+                <Field label="Nomor Surat Jalan">
+                  <input className="input" value={order.schedule.sj_number || 'Otomatis'} readOnly />
+                </Field>
+              </div>
+
+              <Field label={`Assign Tim Lapangan (${teamIds.length} dari ${staff.length} pegawai)`}>
+                <div className="adv-staff-grid">
+                  {staff.map((member) => {
+                    const active = teamIds.includes(member.id);
+                    return (
+                      <button
+                        type="button"
+                        key={member.id}
+                        className={`adv-staff-card ${active ? 'selected' : ''}`}
+                        onClick={() =>
+                          setTeamIds((prev) => (prev.includes(member.id) ? prev.filter((x) => x !== member.id) : [...prev, member.id]))
+                        }
+                      >
+                        <div className="row-between">
+                          <strong>{member.name}</strong>
+                          {active && <CheckCircle2 size={16} />}
+                        </div>
+                        <span>{member.role_title}</span>
+                        <small className="muted">{member.specialty}</small>
+                      </button>
+                    );
+                  })}
+                </div>
+              </Field>
+
+              <Field label="Catatan Peralatan / Mobilisasi">
+                <textarea
+                  className="input textarea"
+                  rows={2}
+                  value={scheduleNotes}
+                  onChange={(e) => setScheduleNotes(e.target.value)}
+                  placeholder="Contoh: Bawa tangga 4m, mesin las portable, kabel rol..."
+                />
+              </Field>
+
+              <div className="row-gap" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                <AdvTeam teamIds={teamIds} staff={staff} />
+                <Button type="submit" loading={savingSchedule}>Simpan Jadwal & Tim</Button>
+              </div>
+            </form>
+          )}
         </section>
       )}
 
@@ -551,17 +716,23 @@ export default function AdvertisingDetailPage() {
                               <span className="small">{ph.caption || 'Before'}</span>
                               <small className="muted" style={{ display: 'block' }}>{ph.uploaded_by}</small>
                             </div>
-                            <button
-                              type="button"
-                              className="icon-btn danger"
-                              title="Hapus foto"
-                              onClick={() => {
-                                removePhoto(order.id, ph.id);
-                                toast.info('Foto dihapus');
-                              }}
-                            >
-                              <Trash2 size={13} />
-                            </button>
+                            {isOwner && (
+                              <button
+                                type="button"
+                                className="icon-btn danger"
+                                title="Hapus foto"
+                                onClick={async () => {
+                                  try {
+                                    await removePhoto(order.id, ph.id);
+                                    toast.info('Foto dihapus');
+                                  } catch (error) {
+                                    toast.error('Gagal menghapus foto', (error as Error).message);
+                                  }
+                                }}
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            )}
                           </div>
                         </div>
                       ))}
@@ -604,17 +775,23 @@ export default function AdvertisingDetailPage() {
                               <span className="small">{ph.caption || 'After'}</span>
                               <small className="muted" style={{ display: 'block' }}>{ph.uploaded_by}</small>
                             </div>
-                            <button
-                              type="button"
-                              className="icon-btn danger"
-                              title="Hapus foto"
-                              onClick={() => {
-                                removePhoto(order.id, ph.id);
-                                toast.info('Foto dihapus');
-                              }}
-                            >
-                              <Trash2 size={13} />
-                            </button>
+                            {isOwner && (
+                              <button
+                                type="button"
+                                className="icon-btn danger"
+                                title="Hapus foto"
+                                onClick={async () => {
+                                  try {
+                                    await removePhoto(order.id, ph.id);
+                                    toast.info('Foto dihapus');
+                                  } catch (error) {
+                                    toast.error('Gagal menghapus foto', (error as Error).message);
+                                  }
+                                }}
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            )}
                           </div>
                         </div>
                       ))}
@@ -642,10 +819,15 @@ export default function AdvertisingDetailPage() {
                     <input className="input" value={pinAddress} onChange={(e) => setPinAddress(e.target.value)} placeholder="Jl. Danau Toba..." />
                   </Field>
                   <Field label="Link Google Maps">
-                    <input className="input" value={pinMapsUrl} onChange={(e) => setPinMapsUrl(e.target.value)} placeholder="https://maps.google.com/..." />
+                    <div className="gps-input-row">
+                      <input className="input" value={pinMapsUrl} onChange={(e) => setPinMapsUrl(e.target.value)} placeholder="https://maps.google.com/..." />
+                      <Button type="button" size="sm" variant="soft" loading={pinGpsLoading} icon={<Navigation size={13} />} onClick={handleCapturePinGps}>
+                        GPS
+                      </Button>
+                    </div>
                   </Field>
                   <div style={{ display: 'flex', alignItems: 'flex-end' }}>
-                    <Button type="submit" icon={<Plus size={15} />} className="full">Tambah Pin</Button>
+                    <Button type="submit" loading={addingPin} icon={<Plus size={15} />} className="full">Tambah Pin</Button>
                   </div>
                 </form>
               </section>
@@ -723,17 +905,23 @@ export default function AdvertisingDetailPage() {
                                       <span className="small">{ph.caption || pin.label}</span>
                                       <small className="muted" style={{ display: 'block' }}>{ph.uploaded_by}</small>
                                     </div>
-                                    <button
-                                      type="button"
-                                      className="icon-btn danger"
-                                      title="Hapus foto"
-                                      onClick={() => {
-                                        removePhoto(order.id, ph.id);
-                                        toast.info('Foto dihapus');
-                                      }}
-                                    >
-                                      <Trash2 size={13} />
-                                    </button>
+                                    {isOwner && (
+                                      <button
+                                        type="button"
+                                        className="icon-btn danger"
+                                        title="Hapus foto"
+                                        onClick={async () => {
+                                          try {
+                                            await removePhoto(order.id, ph.id);
+                                            toast.info('Foto dihapus');
+                                          } catch (error) {
+                                            toast.error('Gagal menghapus foto', (error as Error).message);
+                                          }
+                                        }}
+                                      >
+                                        <Trash2 size={13} />
+                                      </button>
+                                    )}
                                   </div>
                                 </div>
                               ))}
@@ -761,17 +949,23 @@ export default function AdvertisingDetailPage() {
                                 <span className="small">{ph.caption || 'Dokumentasi Area'}</span>
                                 <small className="muted" style={{ display: 'block' }}>{ph.uploaded_by}</small>
                               </div>
-                              <button
-                                type="button"
-                                className="icon-btn danger"
-                                title="Hapus foto"
-                                onClick={() => {
-                                  removePhoto(order.id, ph.id);
-                                  toast.info('Foto dihapus');
-                                }}
-                              >
-                                <Trash2 size={13} />
-                              </button>
+                              {isOwner && (
+                                <button
+                                  type="button"
+                                  className="icon-btn danger"
+                                  title="Hapus foto"
+                                  onClick={async () => {
+                                    try {
+                                      await removePhoto(order.id, ph.id);
+                                      toast.info('Foto dihapus');
+                                    } catch (error) {
+                                      toast.error('Gagal menghapus foto', (error as Error).message);
+                                    }
+                                  }}
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              )}
                             </div>
                           </div>
                         ))}
@@ -802,17 +996,23 @@ export default function AdvertisingDetailPage() {
                           {sk.caption || sk.uploaded_by}
                         </small>
                       </div>
-                      <button
-                        type="button"
-                        className="icon-btn danger"
-                        title="Hapus sketsa"
-                        onClick={() => {
-                          removePhoto(order.id, sk.id);
-                          toast.info('Sketsa dihapus');
-                        }}
-                      >
-                        <Trash2 size={13} />
-                      </button>
+                      {isOwner && (
+                        <button
+                          type="button"
+                          className="icon-btn danger"
+                          title="Hapus sketsa"
+                          onClick={async () => {
+                            try {
+                              await removePhoto(order.id, sk.id);
+                              toast.info('Sketsa dihapus');
+                            } catch (error) {
+                              toast.error('Gagal menghapus sketsa', (error as Error).message);
+                            }
+                          }}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -869,29 +1069,68 @@ export default function AdvertisingDetailPage() {
       <Modal
         open={surveyOpen}
         onClose={() => setSurveyOpen(false)}
-        title="Edit Info Lokasi, PIC & Hasil Survei"
+        title={isOwner ? 'Edit Info Lokasi, PIC & Hasil Survei' : 'Update GPS & Catatan Survei Lapangan'}
         size="md"
         footer={(
           <>
             <Button variant="secondary" onClick={() => setSurveyOpen(false)}>Batal</Button>
-            <Button onClick={saveSurveyEdit}>Simpan Perubahan</Button>
+            <Button loading={savingSurvey} onClick={saveSurveyEdit}>Simpan Perubahan</Button>
           </>
         )}
       >
         <form className="stack" onSubmit={saveSurveyEdit}>
-          <Field label="Alamat Lokasi Pemasangan" required>
-            <textarea className="input textarea" rows={2} value={surveyForm.location_address} onChange={(e) => setSurveyForm({ ...surveyForm, location_address: e.target.value })} />
+          {!isOwner && (
+            <div className="alert alert-indigo">
+              <Lock size={15} />
+              <span>Alamat lokasi & data PIC dikelola Owner; tim lapangan dapat memperbarui link GPS dan catatan survei.</span>
+            </div>
+          )}
+          <Field label="Alamat Lokasi Pemasangan" required={isOwner}>
+            <textarea
+              className="input textarea"
+              rows={2}
+              value={surveyForm.location_address}
+              disabled={!isOwner}
+              onChange={(e) => setSurveyForm({ ...surveyForm, location_address: e.target.value })}
+            />
           </Field>
           <div className="form-grid g-2">
             <Field label="Nama PIC Lapangan">
-              <input className="input" value={surveyForm.pic_name} onChange={(e) => setSurveyForm({ ...surveyForm, pic_name: e.target.value })} />
+              <input
+                className="input"
+                value={surveyForm.pic_name}
+                disabled={!isOwner}
+                onChange={(e) => setSurveyForm({ ...surveyForm, pic_name: e.target.value })}
+              />
             </Field>
             <Field label="No. HP PIC">
-              <input className="input" value={surveyForm.pic_phone} onChange={(e) => setSurveyForm({ ...surveyForm, pic_phone: e.target.value })} />
+              <input
+                className="input"
+                value={surveyForm.pic_phone}
+                disabled={!isOwner}
+                onChange={(e) => setSurveyForm({ ...surveyForm, pic_phone: e.target.value })}
+              />
             </Field>
           </div>
           <Field label="Link Google Maps">
-            <input className="input" value={surveyForm.maps_url} onChange={(e) => setSurveyForm({ ...surveyForm, maps_url: e.target.value })} />
+            <div className="gps-input-row">
+              <input
+                className="input"
+                value={surveyForm.maps_url}
+                onChange={(e) => setSurveyForm({ ...surveyForm, maps_url: e.target.value })}
+                placeholder="https://maps.google.com/?q=..."
+              />
+              <Button
+                type="button"
+                variant="soft"
+                size="sm"
+                loading={gpsLoading}
+                icon={<Navigation size={14} />}
+                onClick={handleCaptureSurveyGps}
+              >
+                Ambil GPS
+              </Button>
+            </div>
           </Field>
           <Field label="Catatan Survei / Kondisi Lapangan">
             <textarea className="input textarea" rows={3} value={surveyForm.survey_notes} onChange={(e) => setSurveyForm({ ...surveyForm, survey_notes: e.target.value })} />
@@ -908,7 +1147,7 @@ export default function AdvertisingDetailPage() {
         footer={(
           <>
             <Button variant="secondary" onClick={() => setRevTarget(null)}>Batal</Button>
-            <Button onClick={submitSizeRevision}>Simpan Revisi Ukuran</Button>
+            <Button loading={savingRevision} onClick={submitSizeRevision}>Simpan Revisi Ukuran</Button>
           </>
         )}
       >
@@ -939,7 +1178,7 @@ export default function AdvertisingDetailPage() {
         footer={(
           <>
             <Button variant="secondary" onClick={() => setAddItemOpen(false)}>Batal</Button>
-            <Button onClick={handleAddItem}>Tambahkan Item</Button>
+            <Button loading={savingItem} onClick={handleAddItem}>Tambahkan Item</Button>
           </>
         )}
       >

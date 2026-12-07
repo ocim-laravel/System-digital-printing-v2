@@ -119,3 +119,39 @@ export function fmtDim(widthM: number, heightM: number) {
   const h = Number(heightM || 0);
   return `${w.toFixed(2).replace(/\.00$/, '')} × ${h.toFixed(2).replace(/\.00$/, '')} m`;
 }
+
+export function captureGpsUrl(): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) {
+      reject(new Error('Perangkat atau browser ini tidak mendukung GPS.'));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = pos.coords.latitude.toFixed(6);
+        const lng = pos.coords.longitude.toFixed(6);
+        resolve(`https://maps.google.com/?q=${lat},${lng}`);
+      },
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) {
+          reject(new Error('Izin lokasi/GPS ditolak browser. Aktifkan izin lokasi lalu coba lagi.'));
+        } else {
+          reject(new Error('Gagal mengambil titik koordinat GPS. Pastikan GPS aktif.'));
+        }
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
+    );
+  });
+}
+
+export function buildOwnerWaUrl(phone: string, text: string): string | null {
+  const digits = String(phone || '').replace(/[^\d]/g, '');
+  if (!digits) return null;
+  const normalized = digits.startsWith('0')
+    ? `62${digits.slice(1)}`
+    : digits.startsWith('8')
+      ? `62${digits}`
+      : digits;
+  return `https://wa.me/${normalized}?text=${encodeURIComponent(text)}`;
+}
+

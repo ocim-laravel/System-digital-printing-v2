@@ -58,6 +58,7 @@ export default function DashboardPage() {
 
   if (loading || !data) return <PageLoader label="Menyiapkan dashboard..." />;
   const role = user?.role || 'admin';
+  const isAdvOnly = role === 'advertising';
   const canFinance = ['super_admin', 'owner', 'admin'].includes(role);
   const s = data.stats;
   const chartData = data.chart.map((item) => ({
@@ -71,7 +72,14 @@ export default function DashboardPage() {
   const advTodayInstall = advOrders.filter((o) => o.schedule.install_date === today && o.status !== 'selesai').length;
   const advFrameQueue = advOrders.filter((o) => o.status === 'produksi_rangka').length;
   const advRevisualQueue = advOrders.filter((o) => o.is_revisual && o.status !== 'selesai').length;
-  const advScheduled = advOrders.filter((o) => ['terjadwal', 'dalam_pemasangan'].includes(o.status)).length;
+  const advScheduled = advOrders.filter((o) => ['terjadwal', 'pasang'].includes(o.status)).length;
+  const advPipeline = [
+    { key: 'survei', label: 'Survei', total: advOrders.filter((o) => o.status === 'survei').length },
+    { key: 'produksi_rangka', label: 'Produksi Rangka', total: advOrders.filter((o) => o.status === 'produksi_rangka').length },
+    { key: 'terjadwal', label: 'Terjadwal', total: advOrders.filter((o) => o.status === 'terjadwal').length },
+    { key: 'pasang', label: 'Sedang Pasang', total: advOrders.filter((o) => o.status === 'pasang').length },
+    { key: 'revisual_antrean', label: 'Antrean Revisual', total: advOrders.filter((o) => o.status === 'revisual_antrean').length },
+  ].filter((item) => item.total > 0);
 
   const kpis = role === 'owner'
     ? [
@@ -120,7 +128,7 @@ export default function DashboardPage() {
     { show: ['super_admin', 'operator_cetak', 'owner'].includes(role), label: 'Antrean cetak', count: s.print_queue, desc: 'Item siap / proses cetak', icon: <Printer size={19} />, tone: 'blue', to: '/operator' },
     { show: ['super_admin', 'finishing', 'owner'].includes(role), label: 'Finishing', count: s.finishing_queue, desc: 'Cek, finishing & packing', icon: <PackageCheck size={19} />, tone: 'indigo', to: '/finishing' },
     { show: role === 'advertising', label: 'Survei & tugas tim', count: advSurveyActive, desc: 'Perlu ukur / proses lapangan', icon: <Compass size={19} />, tone: 'teal', to: '/advertising/tasks' },
-    { show: ['super_admin', 'owner', 'admin', 'advertising'].includes(role), label: 'Hasil survei siap proses', count: advSurveySubmitted, desc: 'Menunggu konversi SPK / cetak', icon: <Ruler size={19} />, tone: 'amber', to: '/advertising/tasks' },
+    { show: ['super_admin', 'owner', 'admin', 'advertising'].includes(role), label: 'Hasil survei siap proses', count: advSurveySubmitted, desc: isAdvOnly ? 'Menunggu Owner buat Order / SPK' : 'Menunggu konversi SPK / cetak', icon: <Ruler size={19} />, tone: 'amber', to: '/advertising/tasks' },
     { show: role === 'advertising', label: 'SPK siap / terjadwal', count: advScheduled, desc: 'Jadwal pemasangan & Surat Jalan', icon: <Wrench size={19} />, tone: 'indigo', to: '/advertising' },
     { show: ['super_admin', 'admin', 'owner'].includes(role), label: 'Siap diambil', count: s.ready_pickup, desc: 'Serah terima pelanggan', icon: <CheckCircle2 size={19} />, tone: 'green', to: '/orders?status=siap_diambil' },
     { show: ['super_admin', 'owner'].includes(role), label: 'Approval payroll', count: s.pending_payroll, desc: 'Menunggu persetujuan owner', icon: <BadgeCheck size={19} />, tone: 'amber', to: '/approvals' },
@@ -142,35 +150,59 @@ export default function DashboardPage() {
                 : role === 'finishing'
                   ? 'Cek kualitas, jumlah, lalu packing pesanan dengan bukti foto.'
                   : role === 'advertising'
-                    ? 'Kelola survei lokasi, produksi rangka, jadwal pemasangan lapangan, revisi ukuran, hingga dokumentasi Before/After.'
+                    ? 'Fokus survei lokasi, pengerjaan rangka, pemasangan & dokumentasi lapangan. Proses cetak, pembuatan SPK & komunikasi pelanggan ditangani Owner.'
                     : 'Kelola order, pelanggan, tagihan, dan produksi hari ini dengan cepat.'}</p>
           <div className="welcome-actions">
             {['admin', 'super_admin', 'owner'].includes(role) && <Button variant="dark" icon={<Plus size={16} />} onClick={() => navigate('/orders/new')}>Buat Order Baru</Button>}
-            {role === 'advertising' && (
+            {isAdvOnly ? (
               <>
                 <Button variant="dark" icon={<Wrench size={16} />} onClick={() => navigate('/advertising')}>SPK Advertising</Button>
                 <Button variant="ghost" icon={<Compass size={16} />} onClick={() => navigate('/advertising/tasks')}>Survei & Tugas Tim</Button>
               </>
+            ) : (
+              <Button variant="ghost" icon={<ScrollIcon />} onClick={() => navigate('/orders')}>Lihat Semua Order</Button>
             )}
-            <Button variant="ghost" icon={<ScrollIcon />} onClick={() => navigate('/orders')}>Lihat Semua Order</Button>
           </div>
         </div>
         <div className="welcome-poster">
-          <div className="poster-tag">PIPELINE</div>
+          <div className="poster-tag">{isAdvOnly ? 'ADVERTISING' : 'PIPELINE'}</div>
           <div className="poster-stages">
-            {data.pipeline.filter((p) => !['selesai', 'dibatalkan'].includes(p.status)).slice(0, 5).map((p) => (
-              <div className="poster-row" key={p.status}>
-                <span>{ORDER_STATUS[p.status]?.label || p.status}</span>
-                <b>{p.total}</b>
-              </div>
-            ))}
-            {data.pipeline.length === 0 && <span className="poster-empty">Belum ada produksi aktif</span>}
+            {isAdvOnly ? (
+              <>
+                {advPipeline.map((item) => (
+                  <div className="poster-row" key={item.key}>
+                    <span>{item.label}</span>
+                    <b>{item.total}</b>
+                  </div>
+                ))}
+                {advPipeline.length === 0 && <span className="poster-empty">Belum ada SPK lapangan aktif</span>}
+              </>
+            ) : (
+              <>
+                {data.pipeline.filter((p) => !['selesai', 'dibatalkan'].includes(p.status)).slice(0, 5).map((p) => (
+                  <div className="poster-row" key={p.status}>
+                    <span>{ORDER_STATUS[p.status]?.label || p.status}</span>
+                    <b>{p.total}</b>
+                  </div>
+                ))}
+                {data.pipeline.length === 0 && <span className="poster-empty">Belum ada produksi aktif</span>}
+              </>
+            )}
           </div>
           <div className="poster-foot"><Activity size={14} /> Update realtime</div>
         </div>
       </section>
 
-      {(s.overdue_deadline > 0 || s.due_soon > 0 || s.stuck_orders > 0) && (
+      {isAdvOnly && (
+        <div className="alert alert-indigo">
+          <Compass size={18} />
+          <div>
+            <strong>Ruang Kerja Advertising:</strong> Role Advertising berfokus pada survei ukuran, pengerjaan rangka, pemasangan di lokasi &amp; dokumentasi Before/After. Akses proses cetak, pembuatan SPK baru, dan notifikasi langsung ke pelanggan dikelola oleh Owner.
+          </div>
+        </div>
+      )}
+
+      {!isAdvOnly && (s.overdue_deadline > 0 || s.due_soon > 0 || s.stuck_orders > 0) && (
         <section className="deadline-alerts">
           <button className={`deadline-chip ${s.overdue_deadline > 0 ? 'danger' : ''}`} onClick={() => navigate('/orders?overdue=1')}>
             <AlertTriangle size={18} />
@@ -190,7 +222,7 @@ export default function DashboardPage() {
         </section>
       )}
 
-      {data.overdue_orders?.length > 0 && (
+      {!isAdvOnly && data.overdue_orders?.length > 0 && (
         <section className="card overdue-card">
           <div className="card-head">
             <div><h3><AlertTriangle size={17} /> Perlu tindakan — lewat deadline</h3><p>Order aktif yang sudah melewati tanggal deadline.</p></div>
@@ -242,99 +274,100 @@ export default function DashboardPage() {
         </div>
       )}
 
-      <div className="dashboard-grid">
-        <section className="card">
-          <div className="card-head">
-            <div><h3>Order terbaru</h3><p>8 order terakhir masuk ke sistem.</p></div>
-            <Button variant="ghost" size="sm" onClick={() => navigate('/orders')}>Semua order <ArrowRight size={14} /></Button>
-          </div>
-          <div className="table-wrap">
-            <table className="table table-compact">
-              <thead>
-                <tr><th>Nota</th><th>Pelanggan</th><th>Status</th>{canFinance && <th>Total</th>}<th>Masuk</th></tr>
-              </thead>
-              <tbody>
-                {data.recent_orders.map((order) => (
-                  <tr key={order.id} className="clickable" onClick={() => navigate(`/orders/${order.id}`)}>
-                    <td>
-                      <div className="nota-cell">
-                        <strong>{order.no_nota}</strong>
-                        <span>{order.item_count} item</span>
-                      </div>
-                    </td>
-                    <td>
-                      <div className="customer-cell"><strong>{order.customer_name}</strong><span>{order.customer_company || '—'}</span></div>
-                    </td>
-                    <td><OrderStatusBadge status={order.status} /></td>
-                    {canFinance && <td className="money">{rp(order.total)}</td>}
-                    <td className="muted-cell">{relativeTime(order.created_at)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {data.recent_orders.length === 0 && <Empty title="Belum ada order" message="Buat order pertama Anda." />}
-          </div>
-        </section>
+      {isAdvOnly ? (
+        <div className="dashboard-grid">
+          <section className="card">
+            <div className="card-head">
+              <div><h3>SPK Advertising Aktif</h3><p>Fokus pengerjaan rangka, pemasangan &amp; Surat Jalan.</p></div>
+              <Button variant="ghost" size="sm" onClick={() => navigate('/advertising')}>Semua SPK <ArrowRight size={14} /></Button>
+            </div>
+            <div className="rank-list">
+              {advOrders.filter((o) => o.status !== 'selesai').slice(0, 6).map((adv) => (
+                <button
+                  type="button"
+                  key={adv.id}
+                  className="rank-item clickable"
+                  style={{ width: '100%', textAlign: 'left', background: 'transparent', border: 'none', cursor: 'pointer' }}
+                  onClick={() => navigate(`/advertising/${adv.id}`)}
+                >
+                  <span className="rank-no">{adv.items.length}</span>
+                  <div>
+                    <strong>{adv.spk_number} • {adv.customer_company || adv.customer_name}</strong>
+                    <span>{adv.schedule.install_date ? `Pasang ${fmtDate(adv.schedule.install_date)}` : adv.location_address}</span>
+                  </div>
+                  <AdvStatusBadge status={adv.status} />
+                </button>
+              ))}
+              {advOrders.filter((o) => o.status !== 'selesai').length === 0 && (
+                <Empty title="Tidak ada SPK aktif" message="SPK baru dibuat dan dijadwalkan oleh Owner." />
+              )}
+            </div>
+          </section>
 
-        <div className="stack">
-          {role === 'advertising' ? (
-            <>
-              <section className="card">
-                <div className="card-head">
-                  <div><h3>SPK Advertising Aktif</h3><p>Pekerjaan lapangan & pemasangan.</p></div>
-                  <Button variant="ghost" size="sm" onClick={() => navigate('/advertising')}>Semua SPK <ArrowRight size={14} /></Button>
-                </div>
-                <div className="rank-list">
-                  {advOrders.filter((o) => o.status !== 'selesai').slice(0, 5).map((adv) => (
-                    <button
-                      type="button"
-                      key={adv.id}
-                      className="rank-item clickable"
-                      style={{ width: '100%', textAlign: 'left', background: 'transparent', border: 'none', cursor: 'pointer' }}
-                      onClick={() => navigate(`/advertising/${adv.id}`)}
-                    >
-                      <span className="rank-no">{adv.items.length}</span>
-                      <div>
-                        <strong>{adv.spk_number} • {adv.customer_company || adv.customer_name}</strong>
-                        <span>{adv.schedule.install_date ? `Pasang ${fmtDate(adv.schedule.install_date)}` : adv.location_address}</span>
-                      </div>
-                      <AdvStatusBadge status={adv.status} />
-                    </button>
-                  ))}
-                  {advOrders.filter((o) => o.status !== 'selesai').length === 0 && (
-                    <Empty title="Tidak ada SPK aktif" message="Buat SPK baru untuk memulai pekerjaan lapangan." />
-                  )}
-                </div>
-              </section>
-              <section className="card">
-                <div className="card-head">
-                  <div><h3>Tugas & Survei Tim</h3><p>Agenda surveyor dan tim pasang.</p></div>
-                  <Button variant="ghost" size="sm" onClick={() => navigate('/advertising/tasks')}>Lihat tugas <ArrowRight size={14} /></Button>
-                </div>
-                <div className="rank-list">
-                  {advTasks.filter((t) => !['completed', 'converted_to_order'].includes(t.status)).slice(0, 4).map((t) => (
-                    <button
-                      type="button"
-                      key={t.id}
-                      className="rank-item clickable"
-                      style={{ width: '100%', textAlign: 'left', background: 'transparent', border: 'none', cursor: 'pointer' }}
-                      onClick={() => navigate('/advertising/tasks')}
-                    >
-                      <span className="rank-no"><Compass size={13} /></span>
-                      <div>
-                        <strong>{t.code} • {t.title}</strong>
-                        <span>{t.customer_company || t.customer_name} • {fmtDate(t.scheduled_date)}</span>
-                      </div>
-                    </button>
-                  ))}
-                  {advTasks.filter((t) => !['completed', 'converted_to_order'].includes(t.status)).length === 0 && (
-                    <Empty title="Semua tugas selesai" message="Belum ada survei atau tugas aktif." />
-                  )}
-                </div>
-              </section>
-            </>
-          ) : (
-            <>
+          <section className="card">
+            <div className="card-head">
+              <div><h3>Tugas & Survei Tim</h3><p>Agenda survei ukuran dan pekerjaan lapangan.</p></div>
+              <Button variant="ghost" size="sm" onClick={() => navigate('/advertising/tasks')}>Lihat tugas <ArrowRight size={14} /></Button>
+            </div>
+            <div className="rank-list">
+              {advTasks.filter((t) => !['completed', 'converted_to_order'].includes(t.status)).slice(0, 6).map((t) => (
+                <button
+                  type="button"
+                  key={t.id}
+                  className="rank-item clickable"
+                  style={{ width: '100%', textAlign: 'left', background: 'transparent', border: 'none', cursor: 'pointer' }}
+                  onClick={() => navigate('/advertising/tasks')}
+                >
+                  <span className="rank-no"><Compass size={13} /></span>
+                  <div>
+                    <strong>{t.code} • {t.title}</strong>
+                    <span>{t.customer_company || t.customer_name} • {fmtDate(t.scheduled_date)}</span>
+                  </div>
+                </button>
+              ))}
+              {advTasks.filter((t) => !['completed', 'converted_to_order'].includes(t.status)).length === 0 && (
+                <Empty title="Semua tugas selesai" message="Belum ada survei atau tugas aktif." />
+              )}
+            </div>
+          </section>
+        </div>
+      ) : (
+        <>
+          <div className="dashboard-grid">
+            <section className="card">
+              <div className="card-head">
+                <div><h3>Order terbaru</h3><p>8 order terakhir masuk ke sistem.</p></div>
+                <Button variant="ghost" size="sm" onClick={() => navigate('/orders')}>Semua order <ArrowRight size={14} /></Button>
+              </div>
+              <div className="table-wrap">
+                <table className="table table-compact">
+                  <thead>
+                    <tr><th>Nota</th><th>Pelanggan</th><th>Status</th>{canFinance && <th>Total</th>}<th>Masuk</th></tr>
+                  </thead>
+                  <tbody>
+                    {data.recent_orders.map((order) => (
+                      <tr key={order.id} className="clickable" onClick={() => navigate(`/orders/${order.id}`)}>
+                        <td>
+                          <div className="nota-cell">
+                            <strong>{order.no_nota}</strong>
+                            <span>{order.item_count} item</span>
+                          </div>
+                        </td>
+                        <td>
+                          <div className="customer-cell"><strong>{order.customer_name}</strong><span>{order.customer_company || '—'}</span></div>
+                        </td>
+                        <td><OrderStatusBadge status={order.status} /></td>
+                        {canFinance && <td className="money">{rp(order.total)}</td>}
+                        <td className="muted-cell">{relativeTime(order.created_at)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {data.recent_orders.length === 0 && <Empty title="Belum ada order" message="Buat order pertama Anda." />}
+              </div>
+            </section>
+
+            <div className="stack">
               {canFinance && (
                 <section className="card">
                   <div className="card-head">
@@ -357,33 +390,33 @@ export default function DashboardPage() {
                   {data.top_products.length === 0 && <Empty title="Belum ada data produk" />}
                 </div>
               </section>
-            </>
-          )}
-        </div>
-      </div>
+            </div>
+          </div>
 
-      <section className="card">
-        <div className="card-head">
-          <div><h3>Progress produksi aktif</h3><p>Ringkasan order yang sedang berjalan.</p></div>
-          <Button variant="ghost" size="sm" onClick={() => navigate('/production')}>Monitoring <ArrowRight size={14} /></Button>
-        </div>
-        <div className="order-mini-grid">
-          {data.recent_orders.filter((order) => !['selesai', 'dibatalkan'].includes(order.status)).slice(0, 4).map((order) => (
-            <button key={order.id} className="order-mini" onClick={() => navigate(`/orders/${order.id}`)}>
-              <div className="order-mini-top">
-                <strong>{order.no_nota}</strong>
-                <OrderStatusBadge status={order.status} />
-              </div>
-              <span>{order.customer_name} • {order.customer_company}</span>
-              <ProgressBar value={orderProgress(order)} />
-              <div className="order-mini-foot">
-                <span><Clock size={13} /> {order.deadline ? fmtDate(order.deadline) : 'Tanpa deadline'}</span>
-                {canFinance ? <b>{rp(order.total)}</b> : <span>{order.item_count} item</span>}
-              </div>
-            </button>
-          ))}
-        </div>
-      </section>
+          <section className="card">
+            <div className="card-head">
+              <div><h3>Progress produksi aktif</h3><p>Ringkasan order yang sedang berjalan.</p></div>
+              <Button variant="ghost" size="sm" onClick={() => navigate('/production')}>Monitoring <ArrowRight size={14} /></Button>
+            </div>
+            <div className="order-mini-grid">
+              {data.recent_orders.filter((order) => !['selesai', 'dibatalkan'].includes(order.status)).slice(0, 4).map((order) => (
+                <button key={order.id} className="order-mini" onClick={() => navigate(`/orders/${order.id}`)}>
+                  <div className="order-mini-top">
+                    <strong>{order.no_nota}</strong>
+                    <OrderStatusBadge status={order.status} />
+                  </div>
+                  <span>{order.customer_name} • {order.customer_company}</span>
+                  <ProgressBar value={orderProgress(order)} />
+                  <div className="order-mini-foot">
+                    <span><Clock size={13} /> {order.deadline ? fmtDate(order.deadline) : 'Tanpa deadline'}</span>
+                    {canFinance ? <b>{rp(order.total)}</b> : <span>{order.item_count} item</span>}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </section>
+        </>
+      )}
     </div>
   );
 }

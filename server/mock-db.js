@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
+import { buildAdvertisingSeed } from './advertising-seed.js';
 
 const hash = (value) => bcrypt.hashSync(value, 10);
 const token = (prefix = '') => prefix + crypto.randomBytes(18).toString('hex');
@@ -58,6 +59,8 @@ function createInitialState() {
     payrolls: [],
     settings: [],
     audit_logs: [],
+    advertising_orders: [],
+    advertising_tasks: [],
   };
 
   const seq = {};
@@ -498,6 +501,76 @@ function createInitialState() {
     order.payment_status = payment_status;
   }
 
+  const advSeed = buildAdvertisingSeed();
+  for (const o of advSeed.orders) {
+    tables.advertising_orders.push({
+      id: o.id,
+      spk_number: o.spk_number,
+      source: o.source,
+      printing_order_id: o.printing_order_id ?? null,
+      printing_no_nota: o.printing_no_nota ?? null,
+      survey_task_id: o.survey_task_id ?? null,
+      customer_id: o.customer_id ?? null,
+      customer_name: o.customer_name,
+      customer_company: o.customer_company ?? null,
+      customer_phone: o.customer_phone ?? null,
+      location_address: o.location_address,
+      maps_url: o.maps_url ?? null,
+      pic_name: o.pic_name ?? null,
+      pic_phone: o.pic_phone ?? null,
+      service_type: o.service_type,
+      mode: o.mode,
+      status: o.status,
+      frame_production: o.frame_production ? 1 : 0,
+      is_revisual: o.is_revisual ? 1 : 0,
+      survey_notes: o.survey_notes ?? null,
+      deadline: o.deadline ?? null,
+      repeat_saved: o.repeat_saved ? 1 : 0,
+      payload_json: JSON.stringify({
+        items: o.items || [],
+        schedule: o.schedule || { team_ids: [] },
+        revision_logs: o.revision_logs || [],
+        photos: o.photos || [],
+        pins: o.pins || [],
+      }),
+      created_by: null,
+      completed_at: o.completed_at ?? null,
+      created_at: o.created_at,
+      updated_at: o.updated_at,
+    });
+  }
+  for (const t of advSeed.tasks) {
+    tables.advertising_tasks.push({
+      id: t.id,
+      code: t.code,
+      type: t.type,
+      status: t.status,
+      title: t.title,
+      customer_id: t.customer_id ?? null,
+      customer_name: t.customer_name,
+      customer_company: t.customer_company ?? null,
+      customer_phone: t.customer_phone ?? null,
+      location_address: t.location_address,
+      maps_url: t.maps_url ?? null,
+      pic_name: t.pic_name ?? null,
+      pic_phone: t.pic_phone ?? null,
+      assigned_staff_id: t.assigned_staff_id ?? null,
+      scheduled_date: t.scheduled_date,
+      notes: t.notes ?? null,
+      survey_notes: t.survey_notes ?? null,
+      linked_adv_id: t.linked_adv_id ?? null,
+      linked_printing_order_id: t.linked_printing_order_id ?? null,
+      created_by: t.created_by ?? null,
+      payload_json: JSON.stringify({
+        measured_items: t.measured_items || [],
+        photos: t.photos || [],
+        sketches: t.sketches || [],
+      }),
+      created_at: t.created_at,
+      updated_at: t.updated_at,
+    });
+  }
+
   return { tables, seq, nextId, push };
 }
 
@@ -561,6 +634,12 @@ export async function mockQuery(rawSql, params = []) {
       .filter((u) => Number(u.active) === 1 && u.role !== 'owner' && u.role !== 'super_admin')
       .sort((a, b) => fieldRank(a.role, order) - fieldRank(b.role, order) || a.name.localeCompare(b.name))
       .map(({ id, name, role, phone, base_salary }) => ({ id, name, role, phone, base_salary }));
+  }
+  if (low === "select id,name,role,phone,active from users where role='advertising' and active=1 order by name") {
+    return tables.users
+      .filter((u) => u.role === 'advertising' && Number(u.active) === 1)
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map(({ id, name, role, phone, active }) => ({ id, name, role, phone, active }));
   }
   if (low === 'select id from users where email=?') {
     return tables.users.filter((u) => u.email === params[0]).map((u) => ({ id: u.id }));
@@ -1063,6 +1142,7 @@ export async function mockQuery(rawSql, params = []) {
         customer_name: c?.name || '',
         customer_company: c?.company || null,
         customer_phone: c?.phone || '',
+        customer_address: c?.address || null,
         customer_category: c?.category || 'umum',
         designer_name: byId(tables.users, o.designer_id)?.name || null,
         operator_name: byId(tables.users, o.operator_id)?.name || null,
@@ -2169,6 +2249,190 @@ export async function mockQuery(rawSql, params = []) {
     return tables.print_groups
       .filter((g) => groupIds.has(g.id))
       .map((g) => ({ ...g, material_name: byId(tables.materials, g.material_id)?.name || null }));
+  }
+
+  // ── ADVERTISING ORDERS & TASKS ─────────────────────────────────────────────
+  if (low === 'select * from advertising_orders order by updated_at desc, created_at desc') {
+    return [...tables.advertising_orders]
+      .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)) || String(b.created_at).localeCompare(String(a.created_at)))
+      .map((o) => ({ ...o }));
+  }
+  if (low === 'select * from advertising_orders where id=?') {
+    return tables.advertising_orders.filter((o) => String(o.id) === String(params[0])).map((o) => ({ ...o }));
+  }
+  if (low === 'select count(*) as total from advertising_orders') {
+    return [{ total: tables.advertising_orders.length }];
+  }
+  if (low.startsWith('insert into advertising_orders ') || low.startsWith('insert ignore into advertising_orders ')) {
+    const exists = tables.advertising_orders.find((o) => String(o.id) === String(params[0]) || o.spk_number === params[1]);
+    if (exists && low.startsWith('insert ignore')) return { affectedRows: 0 };
+    const row = {
+      id: params[0],
+      spk_number: params[1],
+      source: params[2],
+      printing_order_id: params[3] ?? null,
+      printing_no_nota: params[4] ?? null,
+      survey_task_id: params[5] ?? null,
+      customer_id: params[6] ?? null,
+      customer_name: params[7],
+      customer_company: params[8] ?? null,
+      customer_phone: params[9] ?? null,
+      location_address: params[10],
+      maps_url: params[11] ?? null,
+      pic_name: params[12] ?? null,
+      pic_phone: params[13] ?? null,
+      service_type: params[14],
+      mode: params[15],
+      status: params[16],
+      frame_production: Number(params[17] ? 1 : 0),
+      is_revisual: Number(params[18] ? 1 : 0),
+      survey_notes: params[19] ?? null,
+      deadline: params[20] ?? null,
+      repeat_saved: Number(params[21] ? 1 : 0),
+      payload_json: params[22],
+      created_by: params[23] ?? null,
+      completed_at: params[24] ?? null,
+      created_at: params[25],
+      updated_at: params[26],
+    };
+    tables.advertising_orders.push(row);
+    return { affectedRows: 1 };
+  }
+  if (low.startsWith('update advertising_orders set spk_number=?,source=?,printing_order_id=?')) {
+    const o = tables.advertising_orders.find((x) => String(x.id) === String(params[24]));
+    if (o) {
+      Object.assign(o, {
+        spk_number: params[0],
+        source: params[1],
+        printing_order_id: params[2] ?? null,
+        printing_no_nota: params[3] ?? null,
+        survey_task_id: params[4] ?? null,
+        customer_id: params[5] ?? null,
+        customer_name: params[6],
+        customer_company: params[7] ?? null,
+        customer_phone: params[8] ?? null,
+        location_address: params[9],
+        maps_url: params[10] ?? null,
+        pic_name: params[11] ?? null,
+        pic_phone: params[12] ?? null,
+        service_type: params[13],
+        mode: params[14],
+        status: params[15],
+        frame_production: Number(params[16] ? 1 : 0),
+        is_revisual: Number(params[17] ? 1 : 0),
+        survey_notes: params[18] ?? null,
+        deadline: params[19] ?? null,
+        repeat_saved: Number(params[20] ? 1 : 0),
+        payload_json: params[21],
+        completed_at: params[22] ?? null,
+        updated_at: params[23],
+      });
+    }
+    return { affectedRows: o ? 1 : 0 };
+  }
+  if (low === 'delete from advertising_orders where id=?') {
+    const before = tables.advertising_orders.length;
+    tables.advertising_orders = tables.advertising_orders.filter((o) => String(o.id) !== String(params[0]));
+    return { affectedRows: before - tables.advertising_orders.length };
+  }
+  if (low === 'delete from advertising_orders') {
+    const before = tables.advertising_orders.length;
+    tables.advertising_orders = [];
+    return { affectedRows: before };
+  }
+
+  if (low === 'select id,name,width_m,height_m,qty,notes from order_items where order_id=? order by id asc') {
+    return tables.order_items
+      .filter((i) => i.order_id === Number(params[0]))
+      .sort((a, b) => a.id - b.id)
+      .map((i) => ({
+        id: i.id,
+        name: i.name,
+        width_m: i.width_m,
+        height_m: i.height_m,
+        qty: i.qty,
+        notes: i.notes ?? null,
+      }));
+  }
+
+  if (low === 'select * from advertising_tasks order by updated_at desc, created_at desc') {
+    return [...tables.advertising_tasks]
+      .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)) || String(b.created_at).localeCompare(String(a.created_at)))
+      .map((t) => ({ ...t }));
+  }
+  if (low === 'select * from advertising_tasks where id=?' || low === 'select id, code from advertising_tasks where id=?') {
+    return tables.advertising_tasks.filter((t) => String(t.id) === String(params[0])).map((t) => ({ ...t }));
+  }
+  if (low === 'select count(*) as total from advertising_tasks') {
+    return [{ total: tables.advertising_tasks.length }];
+  }
+  if (low.startsWith('insert into advertising_tasks ') || low.startsWith('insert ignore into advertising_tasks ')) {
+    const exists = tables.advertising_tasks.find((t) => String(t.id) === String(params[0]) || t.code === params[1]);
+    if (exists && low.startsWith('insert ignore')) return { affectedRows: 0 };
+    const row = {
+      id: params[0],
+      code: params[1],
+      type: params[2],
+      status: params[3],
+      title: params[4],
+      customer_id: params[5] ?? null,
+      customer_name: params[6],
+      customer_company: params[7] ?? null,
+      customer_phone: params[8] ?? null,
+      location_address: params[9],
+      maps_url: params[10] ?? null,
+      pic_name: params[11] ?? null,
+      pic_phone: params[12] ?? null,
+      assigned_staff_id: params[13] ?? null,
+      scheduled_date: params[14],
+      notes: params[15] ?? null,
+      survey_notes: params[16] ?? null,
+      linked_adv_id: params[17] ?? null,
+      linked_printing_order_id: params[18] ?? null,
+      created_by: params[19] ?? null,
+      payload_json: params[20],
+      created_at: params[21],
+      updated_at: params[22],
+    };
+    tables.advertising_tasks.push(row);
+    return { affectedRows: 1 };
+  }
+  if (low.startsWith('update advertising_tasks set type=?,status=?,title=?')) {
+    const t = tables.advertising_tasks.find((x) => String(x.id) === String(params[19]));
+    if (t) {
+      Object.assign(t, {
+        type: params[0],
+        status: params[1],
+        title: params[2],
+        customer_id: params[3] ?? null,
+        customer_name: params[4],
+        customer_company: params[5] ?? null,
+        customer_phone: params[6] ?? null,
+        location_address: params[7],
+        maps_url: params[8] ?? null,
+        pic_name: params[9] ?? null,
+        pic_phone: params[10] ?? null,
+        assigned_staff_id: params[11] ?? null,
+        scheduled_date: params[12],
+        notes: params[13] ?? null,
+        survey_notes: params[14] ?? null,
+        linked_adv_id: params[15] ?? null,
+        linked_printing_order_id: params[16] ?? null,
+        payload_json: params[17],
+        updated_at: params[18],
+      });
+    }
+    return { affectedRows: t ? 1 : 0 };
+  }
+  if (low === 'delete from advertising_tasks where id=?') {
+    const before = tables.advertising_tasks.length;
+    tables.advertising_tasks = tables.advertising_tasks.filter((t) => String(t.id) !== String(params[0]));
+    return { affectedRows: before - tables.advertising_tasks.length };
+  }
+  if (low === 'delete from advertising_tasks') {
+    const before = tables.advertising_tasks.length;
+    tables.advertising_tasks = [];
+    return { affectedRows: before };
   }
 
   console.warn('[AI Studio Mock DB] Unhandled SQL query:', sql);

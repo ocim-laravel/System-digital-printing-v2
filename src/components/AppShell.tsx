@@ -26,7 +26,7 @@ const NAV: NavGroup[] = [
     title: 'Utama',
     items: [
       { to: '/', label: 'Dashboard', icon: <LayoutDashboard size={18} />, roles: ALL, end: true },
-      { to: '/orders', label: 'Manajemen Order', icon: <ShoppingBag size={18} />, roles: ['super_admin', 'owner', 'admin', 'operator_cetak', 'finishing', 'advertising'] },
+      { to: '/orders', label: 'Manajemen Order', icon: <ShoppingBag size={18} />, roles: ['super_admin', 'owner', 'admin', 'operator_cetak', 'finishing'] },
       { to: '/customers', label: 'Pelanggan', icon: <Users size={18} />, roles: ['super_admin', 'owner', 'admin'] },
       { to: '/billing', label: 'Tagihan & Nota', icon: <ReceiptText size={18} />, roles: ['super_admin', 'owner', 'admin'] },
     ],
@@ -37,7 +37,7 @@ const NAV: NavGroup[] = [
       { to: '/design', label: 'Workspace Desain', icon: <Palette size={18} />, roles: ['super_admin', 'desainer', 'owner'], badge: 'design' },
       { to: '/operator', label: 'Operator Cetak', icon: <Printer size={18} />, roles: ['super_admin', 'operator_cetak', 'owner'], badge: 'operator' },
       { to: '/finishing', label: 'Finishing & Packing', icon: <PackageCheck size={18} />, roles: ['super_admin', 'finishing', 'owner'], badge: 'finishing' },
-      { to: '/production', label: 'Monitoring Produksi', icon: <Activity size={18} />, roles: ['super_admin', 'owner', 'admin', 'desainer', 'operator_cetak', 'finishing', 'advertising'] },
+      { to: '/production', label: 'Monitoring Produksi', icon: <Activity size={18} />, roles: ['super_admin', 'owner', 'admin', 'desainer', 'operator_cetak', 'finishing'] },
     ],
   },
   {
@@ -45,7 +45,7 @@ const NAV: NavGroup[] = [
     items: [
       { to: '/advertising', label: 'SPK Advertising', icon: <Wrench size={18} />, roles: ['super_admin', 'owner', 'admin', 'advertising'], end: true },
       { to: '/advertising/tasks', label: 'Survei & Tugas Tim', icon: <ClipboardList size={18} />, roles: ['super_admin', 'owner', 'admin', 'advertising'] },
-      { to: '/advertising/create', label: 'Buat SPK Lapangan', icon: <Compass size={18} />, roles: ['super_admin', 'owner', 'admin', 'advertising'] },
+      { to: '/advertising/create', label: 'Buat SPK Lapangan', icon: <Compass size={18} />, roles: ['super_admin', 'owner'] },
     ],
   },
   {
@@ -232,6 +232,13 @@ export default function AppShell() {
       }
     }
 
+    if (role === 'advertising') {
+      playScanBeep('error');
+      setScanInitialQuery(rawScan);
+      setScanOpen(true);
+      return;
+    }
+
     try {
       const data = await api<{ orders: Order[]; exact: boolean }>(`/api/orders/scan?code=${encodeURIComponent(rawScan)}`);
       if (data.exact && data.orders[0]) {
@@ -411,8 +418,8 @@ export default function AppShell() {
               type="button"
               className="icon-btn scan-btn"
               onClick={() => { setScanInitialQuery(''); setScanOpen(true); }}
-              title="Scan Nota via kamera, alat scanner kasir, atau nomor nota (F2)"
-              aria-label="Scan Nota"
+              title={role === 'advertising' ? 'Scan SPK / Surat Jalan Advertising (F2)' : 'Scan Nota via kamera, alat scanner kasir, atau nomor nota (F2)'}
+              aria-label={role === 'advertising' ? 'Scan SPK Advertising' : 'Scan Nota'}
             >
               <ScanLine size={19} />
             </button>
@@ -446,7 +453,15 @@ export default function AppShell() {
                       </button>
                     ))}
                   </div>
-                  <button className="popover-foot" onClick={() => { setBellOpen(false); navigate('/orders'); }}>Lihat semua order</button>
+                  <button
+                    className="popover-foot"
+                    onClick={() => {
+                      setBellOpen(false);
+                      navigate(role === 'advertising' ? '/advertising' : '/orders');
+                    }}
+                  >
+                    {role === 'advertising' ? 'Lihat semua SPK Advertising' : 'Lihat semua order'}
+                  </button>
                 </div>
               )}
             </div>

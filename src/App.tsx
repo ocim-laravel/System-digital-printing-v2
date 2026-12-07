@@ -82,9 +82,9 @@ export default function App() {
 
         <Route path="/" element={<Protected><AppShell /></Protected>}>
           <Route index element={<DashboardPage />} />
-          <Route path="orders" element={<OrdersPage />} />
+          <Route path="orders" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'desainer', 'operator_cetak', 'finishing']}><OrdersPage /></RoleRoute>} />
           <Route path="orders/new" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><CreateOrderPage /></RoleRoute>} />
-          <Route path="orders/:id" element={<OrderDetailPage />} />
+          <Route path="orders/:id" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'desainer', 'operator_cetak', 'finishing']}><OrderDetailPage /></RoleRoute>} />
           <Route path="nota/:id" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><NotaPage /></RoleRoute>} />
           <Route path="customers" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><CustomersPage /></RoleRoute>} />
           <Route path="billing" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><BillingPage /></RoleRoute>} />
@@ -92,9 +92,9 @@ export default function App() {
           <Route path="operator" element={<RoleRoute roles={['super_admin', 'owner', 'operator_cetak']}><OperatorPage /></RoleRoute>} />
           <Route path="operator/orders/:id" element={<RoleRoute roles={['super_admin', 'owner', 'operator_cetak']}><OperatorOrderPage /></RoleRoute>} />
           <Route path="finishing" element={<RoleRoute roles={['super_admin', 'owner', 'finishing']}><FinishingPage /></RoleRoute>} />
-          <Route path="production" element={<ProductionPage />} />
+          <Route path="production" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'desainer', 'operator_cetak', 'finishing']}><ProductionPage /></RoleRoute>} />
           <Route path="advertising" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'advertising']}><AdvertisingOrdersPage /></RoleRoute>} />
-          <Route path="advertising/create" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'advertising']}><CreateAdvertisingOrderPage /></RoleRoute>} />
+          <Route path="advertising/create" element={<RoleRoute roles={['super_admin', 'owner']}><CreateAdvertisingOrderPage /></RoleRoute>} />
           <Route path="advertising/tasks" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'advertising']}><AdvertisingTasksPage /></RoleRoute>} />
           <Route path="advertising/:id" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'advertising']}><AdvertisingDetailPage /></RoleRoute>} />
           <Route path="advertising/:id/surat-jalan" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'advertising']}><SuratJalanPage /></RoleRoute>} />

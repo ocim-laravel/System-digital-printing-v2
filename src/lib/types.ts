@@ -449,6 +449,7 @@ export type AdvertisingMode = 'single_outlet' | 'multi_pin';
 
 export interface AdvertisingStaff {
   id: string;
+  user_id?: number;
   name: string;
   role_title: string;
   phone: string;

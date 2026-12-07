@@ -1,4 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { useAuth } from './AuthContext';
+import { api } from '../lib/api';
+import { useRealtime } from '../lib/realtime';
 import type {
   AdvertisingDocPhoto,
   AdvertisingDocPin,
@@ -11,19 +14,6 @@ import type {
   AdvertisingTask,
   AdvertisingTaskStatus,
 } from '../lib/types';
-import {
-  ADV_STAFF,
-  MOCK_ADV_ORDERS,
-  MOCK_ADV_TASKS,
-  MOCK_PRINTING_ORDERS,
-} from '../lib/mockAdvertisingData';
-
-const STORAGE_KEY = 'reffo_advertising_state_v1';
-
-interface StoredState {
-  orders: AdvertisingOrder[];
-  tasks: AdvertisingTask[];
-}
 
 export interface AddAdvertisingOrderInput
   extends Omit<
@@ -49,21 +39,30 @@ export interface UpdateSurveyPayload {
   survey_notes?: string;
 }
 
+interface AdvertisingStatePayload {
+  orders: AdvertisingOrder[];
+  tasks: AdvertisingTask[];
+  staff: AdvertisingStaff[];
+  printingOrders: AdvertisingPrintingOrder[];
+}
+
 interface AdvertisingContextValue {
   orders: AdvertisingOrder[];
   tasks: AdvertisingTask[];
   staff: AdvertisingStaff[];
   printingOrders: AdvertisingPrintingOrder[];
+  loading: boolean;
+  refresh: () => Promise<void>;
   getOrder: (id: string) => AdvertisingOrder | undefined;
   getTask: (id: string) => AdvertisingTask | undefined;
-  addOrder: (input: AddAdvertisingOrderInput) => AdvertisingOrder;
-  addTask: (input: AddAdvertisingTaskInput) => AdvertisingTask;
-  updateTask: (id: string, patch: Partial<AdvertisingTask>) => void;
-  updateTaskStatus: (id: string, status: AdvertisingTaskStatus) => void;
-  deleteTask: (id: string) => void;
-  updateStatus: (id: string, status: AdvertisingStatus) => void;
-  updateSchedule: (id: string, schedule: Partial<AdvertisingSchedule>) => void;
-  updateSurvey: (id: string, payload: UpdateSurveyPayload) => void;
+  addOrder: (input: AddAdvertisingOrderInput) => Promise<AdvertisingOrder>;
+  addTask: (input: AddAdvertisingTaskInput) => Promise<AdvertisingTask>;
+  updateTask: (id: string, patch: Partial<AdvertisingTask>) => Promise<AdvertisingTask>;
+  updateTaskStatus: (id: string, status: AdvertisingTaskStatus, linkedPrintingOrderId?: number) => Promise<AdvertisingTask>;
+  deleteTask: (id: string) => Promise<void>;
+  updateStatus: (id: string, status: AdvertisingStatus) => Promise<AdvertisingOrder>;
+  updateSchedule: (id: string, schedule: Partial<AdvertisingSchedule>) => Promise<AdvertisingOrder>;
+  updateSurvey: (id: string, payload: UpdateSurveyPayload) => Promise<AdvertisingOrder>;
   updateItemSize: (
     orderId: string,
     itemId: string,
@@ -71,57 +70,90 @@ interface AdvertisingContextValue {
     newHeightM: number,
     reason: string,
     updatedBy?: string,
-  ) => void;
-  addItem: (orderId: string, item: Omit<AdvertisingItem, 'id'>) => void;
-  removeItem: (orderId: string, itemId: string) => void;
+  ) => Promise<AdvertisingOrder>;
+  addItem: (orderId: string, item: Omit<AdvertisingItem, 'id'>) => Promise<AdvertisingOrder>;
+  removeItem: (orderId: string, itemId: string) => Promise<AdvertisingOrder>;
   addPhoto: (
     orderId: string,
     photo: Omit<AdvertisingDocPhoto, 'id' | 'created_at'> | Array<Omit<AdvertisingDocPhoto, 'id' | 'created_at'>>,
-  ) => void;
-  removePhoto: (orderId: string, photoId: string) => void;
-  addPin: (orderId: string, pin: Omit<AdvertisingDocPin, 'id' | 'created_at'>) => AdvertisingDocPin;
-  completeOrder: (orderId: string, note?: string) => void;
-  resetDemo: () => void;
+  ) => Promise<AdvertisingOrder>;
+  removePhoto: (orderId: string, photoId: string) => Promise<AdvertisingOrder>;
+  addPin: (orderId: string, pin: Omit<AdvertisingDocPin, 'id' | 'created_at'>) => Promise<AdvertisingDocPin>;
+  completeOrder: (orderId: string, note?: string) => Promise<AdvertisingOrder>;
+  resetDemo: () => Promise<void>;
 }
 
 const AdvertisingContext = createContext<AdvertisingContextValue | null>(null);
 
-const nowTimestamp = () => {
-  const d = new Date();
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-};
-
-const uid = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-
-function loadInitial(): StoredState {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<StoredState>;
-      if (Array.isArray(parsed.orders) && Array.isArray(parsed.tasks)) {
-        return { orders: parsed.orders, tasks: parsed.tasks };
-      }
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return {
-    orders: structuredClone(MOCK_ADV_ORDERS),
-    tasks: structuredClone(MOCK_ADV_TASKS),
-  };
-}
+const ALLOWED_ROLES = new Set(['super_admin', 'owner', 'admin', 'advertising']);
 
 export function AdvertisingProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<StoredState>(loadInitial);
+  const { user } = useAuth();
+  const [state, setState] = useState<AdvertisingStatePayload>({
+    orders: [],
+    tasks: [],
+    staff: [],
+    printingOrders: [],
+  });
+  const [loading, setLoading] = useState(false);
+
+  const canAccess = Boolean(user && ALLOWED_ROLES.has(user.role));
+
+  const refresh = useCallback(async () => {
+    if (!canAccess) {
+      setState({ orders: [], tasks: [], staff: [], printingOrders: [] });
+      return;
+    }
+    setLoading(true);
+    try {
+      const data = await api<AdvertisingStatePayload>('/api/advertising/state');
+      setState({
+        orders: Array.isArray(data.orders) ? data.orders : [],
+        tasks: Array.isArray(data.tasks) ? data.tasks : [],
+        staff: Array.isArray(data.staff) ? data.staff : [],
+        printingOrders: Array.isArray(data.printingOrders) ? data.printingOrders : [],
+      });
+    } catch {
+      // ignore background refresh error
+    } finally {
+      setLoading(false);
+    }
+  }, [canAccess]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // ignore quota exceeded
+    void refresh();
+  }, [refresh, user?.id, user?.role]);
+
+  useRealtime((event) => {
+    if (!canAccess) return;
+    if (event.type === 'advertising:changed') {
+      void refresh();
     }
-  }, [state]);
+  }, [canAccess, refresh]);
+
+  const upsertOrder = useCallback((order: AdvertisingOrder) => {
+    setState((prev) => {
+      const exists = prev.orders.some((o) => o.id === order.id);
+      return {
+        ...prev,
+        orders: exists
+          ? prev.orders.map((o) => (o.id === order.id ? order : o))
+          : [order, ...prev.orders],
+      };
+    });
+  }, []);
+
+  const upsertTask = useCallback((task: AdvertisingTask) => {
+    setState((prev) => {
+      const exists = prev.tasks.some((t) => t.id === task.id);
+      return {
+        ...prev,
+        tasks: exists
+          ? prev.tasks.map((t) => (t.id === task.id ? task : t))
+          : [task, ...prev.tasks],
+      };
+    });
+  }, []);
 
   const getOrder = useCallback(
     (id: string) => state.orders.find((o) => o.id === id || o.spk_number === id),
@@ -133,315 +165,188 @@ export function AdvertisingProvider({ children }: { children: React.ReactNode })
     [state.tasks],
   );
 
-  const addOrder = useCallback((input: AddAdvertisingOrderInput): AdvertisingOrder => {
-    const ts = nowTimestamp();
-    const id = uid('adv');
-    let createdOrder!: AdvertisingOrder;
-
-    setState((prev) => {
-      const seqNum = prev.orders.length + 1;
-      const spkNumber = input.spk_number || `SPK-ADV-${String(seqNum).padStart(3, '0')}`;
-      const sjNumber = input.schedule?.sj_number || `SJ-ADV-202612-${String(seqNum).padStart(3, '0')}`;
-      const isRevisual =
-        typeof input.is_revisual === 'boolean'
-          ? input.is_revisual
-          : input.source === 'printing' && !input.frame_production;
-
-      createdOrder = {
-        ...input,
-        id,
-        spk_number: spkNumber,
-        is_revisual: isRevisual,
-        schedule: {
-          ...input.schedule,
-          team_ids: input.schedule?.team_ids || [],
-          sj_number: sjNumber,
-        },
-        revision_logs: [],
-        photos: input.photos || [],
-        pins: input.pins || [],
-        created_at: ts,
-        updated_at: ts,
-      };
-
-      const nextTasks = input.survey_task_id
-        ? prev.tasks.map((t) =>
-            t.id === input.survey_task_id
-              ? { ...t, status: 'converted_to_order' as AdvertisingTaskStatus, linked_adv_id: id, updated_at: ts }
-              : t,
-          )
-        : prev.tasks;
-
-      return {
-        orders: [createdOrder, ...prev.orders],
-        tasks: nextTasks,
-      };
+  const addOrder = useCallback(async (input: AddAdvertisingOrderInput): Promise<AdvertisingOrder> => {
+    const res = await api<{ order: AdvertisingOrder }>('/api/advertising/orders', {
+      method: 'POST',
+      body: JSON.stringify(input),
     });
+    upsertOrder(res.order);
+    if (input.survey_task_id) {
+      void refresh();
+    }
+    return res.order;
+  }, [refresh, upsertOrder]);
 
-    return createdOrder;
-  }, []);
-
-  const addTask = useCallback((input: AddAdvertisingTaskInput): AdvertisingTask => {
-    const ts = nowTimestamp();
-    const id = uid('task');
-    let createdTask!: AdvertisingTask;
-
-    setState((prev) => {
-      const seq = String(prev.tasks.length + 1).padStart(3, '0');
-      const prefix = input.type === 'survei' ? 'SRV' : 'TSK';
-      const code = input.code || `${prefix}-202612-${seq}`;
-      createdTask = {
-        ...input,
-        id,
-        code,
-        measured_items: input.measured_items || [],
-        photos: input.photos || [],
-        sketches: input.sketches || [],
-        created_at: ts,
-        updated_at: ts,
-      };
-      return {
-        ...prev,
-        tasks: [createdTask, ...prev.tasks],
-      };
+  const addTask = useCallback(async (input: AddAdvertisingTaskInput): Promise<AdvertisingTask> => {
+    const res = await api<{ task: AdvertisingTask }>('/api/advertising/tasks', {
+      method: 'POST',
+      body: JSON.stringify(input),
     });
+    upsertTask(res.task);
+    return res.task;
+  }, [upsertTask]);
 
-    return createdTask;
-  }, []);
+  const updateTask = useCallback(async (id: string, patch: Partial<AdvertisingTask>): Promise<AdvertisingTask> => {
+    const res = await api<{ task: AdvertisingTask }>(`/api/advertising/tasks/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+    upsertTask(res.task);
+    return res.task;
+  }, [upsertTask]);
 
-  const updateTask = useCallback((id: string, patch: Partial<AdvertisingTask>) => {
-    const ts = nowTimestamp();
-    setState((prev) => ({
-      ...prev,
-      tasks: prev.tasks.map((t) => (t.id === id ? { ...t, ...patch, updated_at: ts } : t)),
-    }));
-  }, []);
+  const updateTaskStatus = useCallback(
+    async (id: string, status: AdvertisingTaskStatus, linkedPrintingOrderId?: number): Promise<AdvertisingTask> => {
+      const res = await api<{ task: AdvertisingTask }>(`/api/advertising/tasks/${encodeURIComponent(id)}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          status,
+          ...(linkedPrintingOrderId ? { linked_printing_order_id: linkedPrintingOrderId } : {}),
+        }),
+      });
+      upsertTask(res.task);
+      return res.task;
+    },
+    [upsertTask],
+  );
 
-  const updateTaskStatus = useCallback((id: string, status: AdvertisingTaskStatus) => {
-    const ts = nowTimestamp();
-    setState((prev) => ({
-      ...prev,
-      tasks: prev.tasks.map((t) => (t.id === id ? { ...t, status, updated_at: ts } : t)),
-    }));
-  }, []);
-
-  const deleteTask = useCallback((id: string) => {
+  const deleteTask = useCallback(async (id: string): Promise<void> => {
+    await api<{ ok: boolean }>(`/api/advertising/tasks/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
     setState((prev) => ({
       ...prev,
       tasks: prev.tasks.filter((t) => t.id !== id),
     }));
   }, []);
 
-  const updateStatus = useCallback((id: string, status: AdvertisingStatus) => {
-    const ts = nowTimestamp();
-    setState((prev) => ({
-      ...prev,
-      orders: prev.orders.map((o) =>
-        o.id === id
-          ? {
-              ...o,
-              status,
-              completed_at: status === 'selesai' ? o.completed_at || ts : o.completed_at,
-              updated_at: ts,
-            }
-          : o,
-      ),
-    }));
-  }, []);
+  const updateStatus = useCallback(async (id: string, status: AdvertisingStatus): Promise<AdvertisingOrder> => {
+    const res = await api<{ order: AdvertisingOrder }>(`/api/advertising/orders/${encodeURIComponent(id)}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    });
+    upsertOrder(res.order);
+    return res.order;
+  }, [upsertOrder]);
 
-  const updateSchedule = useCallback((id: string, schedule: Partial<AdvertisingSchedule>) => {
-    const ts = nowTimestamp();
-    setState((prev) => ({
-      ...prev,
-      orders: prev.orders.map((o) => {
-        if (o.id !== id) return o;
-        const nextSchedule: AdvertisingSchedule = { ...o.schedule, ...schedule };
-        const shouldMoveToTerjadwal =
-          Boolean(nextSchedule.install_date) &&
-          ['siap_pasang', 'produksi_rangka', 'survei', 'revisual_antrean'].includes(o.status);
-        return {
-          ...o,
-          schedule: nextSchedule,
-          status: shouldMoveToTerjadwal ? 'terjadwal' : o.status,
-          updated_at: ts,
-        };
-      }),
-    }));
-  }, []);
+  const updateSchedule = useCallback(async (id: string, schedule: Partial<AdvertisingSchedule>): Promise<AdvertisingOrder> => {
+    const res = await api<{ order: AdvertisingOrder }>(`/api/advertising/orders/${encodeURIComponent(id)}/schedule`, {
+      method: 'PATCH',
+      body: JSON.stringify(schedule),
+    });
+    upsertOrder(res.order);
+    return res.order;
+  }, [upsertOrder]);
 
-  const updateSurvey = useCallback((id: string, payload: UpdateSurveyPayload) => {
-    const ts = nowTimestamp();
-    setState((prev) => ({
-      ...prev,
-      orders: prev.orders.map((o) => (o.id === id ? { ...o, ...payload, updated_at: ts } : o)),
-    }));
-  }, []);
+  const updateSurvey = useCallback(async (id: string, payload: UpdateSurveyPayload): Promise<AdvertisingOrder> => {
+    const res = await api<{ order: AdvertisingOrder }>(`/api/advertising/orders/${encodeURIComponent(id)}/survey`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+    upsertOrder(res.order);
+    return res.order;
+  }, [upsertOrder]);
 
   const updateItemSize = useCallback(
-    (
+    async (
       orderId: string,
       itemId: string,
       newWidthM: number,
       newHeightM: number,
       reason: string,
-      updatedBy = 'Tim Lapangan',
-    ) => {
-      const ts = nowTimestamp();
-      setState((prev) => ({
-        ...prev,
-        orders: prev.orders.map((o) => {
-          if (o.id !== orderId) return o;
-          const target = o.items.find((it) => it.id === itemId);
-          if (!target) return o;
-
-          const logEntry = {
-            id: uid('rev'),
-            item_id: itemId,
-            item_name: target.name,
-            old_width_m: Number(target.width_m),
-            old_height_m: Number(target.height_m),
-            new_width_m: Number(newWidthM),
-            new_height_m: Number(newHeightM),
-            reason: reason.trim() || 'Penyesuaian ukuran hasil cek lapangan',
-            updated_by: updatedBy,
-            created_at: ts,
-          };
-
-          const nextItems = o.items.map((it) =>
-            it.id === itemId
-              ? {
-                  ...it,
-                  original_width_m: it.original_width_m ?? it.width_m,
-                  original_height_m: it.original_height_m ?? it.height_m,
-                  width_m: Number(newWidthM),
-                  height_m: Number(newHeightM),
-                  saved_for_repeat: true,
-                }
-              : it,
-          );
-
-          return {
-            ...o,
-            items: nextItems,
-            repeat_saved: true,
-            revision_logs: [...o.revision_logs, logEntry],
-            updated_at: ts,
-          };
-        }),
-      }));
+      updatedBy?: string,
+    ): Promise<AdvertisingOrder> => {
+      const res = await api<{ order: AdvertisingOrder }>(`/api/advertising/orders/${encodeURIComponent(orderId)}/revisions`, {
+        method: 'POST',
+        body: JSON.stringify({ itemId, newWidthM, newHeightM, reason, updatedBy }),
+      });
+      upsertOrder(res.order);
+      return res.order;
     },
-    [],
+    [upsertOrder],
   );
 
-  const addItem = useCallback((orderId: string, item: Omit<AdvertisingItem, 'id'>) => {
-    const ts = nowTimestamp();
-    const newItem: AdvertisingItem = { ...item, id: uid('item') };
-    setState((prev) => ({
-      ...prev,
-      orders: prev.orders.map((o) =>
-        o.id === orderId ? { ...o, items: [...o.items, newItem], updated_at: ts } : o,
-      ),
-    }));
-  }, []);
+  const addItem = useCallback(async (orderId: string, item: Omit<AdvertisingItem, 'id'>): Promise<AdvertisingOrder> => {
+    const res = await api<{ order: AdvertisingOrder }>(`/api/advertising/orders/${encodeURIComponent(orderId)}/items`, {
+      method: 'POST',
+      body: JSON.stringify(item),
+    });
+    upsertOrder(res.order);
+    return res.order;
+  }, [upsertOrder]);
 
-  const removeItem = useCallback((orderId: string, itemId: string) => {
-    const ts = nowTimestamp();
-    setState((prev) => ({
-      ...prev,
-      orders: prev.orders.map((o) =>
-        o.id === orderId
-          ? { ...o, items: o.items.filter((it) => it.id !== itemId), updated_at: ts }
-          : o,
-      ),
-    }));
-  }, []);
+  const removeItem = useCallback(async (orderId: string, itemId: string): Promise<AdvertisingOrder> => {
+    const res = await api<{ order: AdvertisingOrder }>(
+      `/api/advertising/orders/${encodeURIComponent(orderId)}/items/${encodeURIComponent(itemId)}`,
+      { method: 'DELETE' },
+    );
+    upsertOrder(res.order);
+    return res.order;
+  }, [upsertOrder]);
 
   const addPhoto = useCallback(
-    (
+    async (
       orderId: string,
       photo: Omit<AdvertisingDocPhoto, 'id' | 'created_at'> | Array<Omit<AdvertisingDocPhoto, 'id' | 'created_at'>>,
-    ) => {
-      const ts = nowTimestamp();
-      const entries = (Array.isArray(photo) ? photo : [photo]).map((p) => ({
-        ...p,
-        id: uid('ph'),
-        created_at: ts,
-      }));
-      setState((prev) => ({
-        ...prev,
-        orders: prev.orders.map((o) =>
-          o.id === orderId ? { ...o, photos: [...o.photos, ...entries], updated_at: ts } : o,
-        ),
-      }));
+    ): Promise<AdvertisingOrder> => {
+      const photos = Array.isArray(photo) ? photo : [photo];
+      const res = await api<{ order: AdvertisingOrder }>(`/api/advertising/orders/${encodeURIComponent(orderId)}/photos`, {
+        method: 'POST',
+        body: JSON.stringify({ photos }),
+      });
+      upsertOrder(res.order);
+      return res.order;
     },
-    [],
+    [upsertOrder],
   );
 
-  const removePhoto = useCallback((orderId: string, photoId: string) => {
-    const ts = nowTimestamp();
-    setState((prev) => ({
-      ...prev,
-      orders: prev.orders.map((o) =>
-        o.id === orderId
-          ? { ...o, photos: o.photos.filter((p) => p.id !== photoId), updated_at: ts }
-          : o,
-      ),
-    }));
-  }, []);
+  const removePhoto = useCallback(async (orderId: string, photoId: string): Promise<AdvertisingOrder> => {
+    const res = await api<{ order: AdvertisingOrder }>(
+      `/api/advertising/orders/${encodeURIComponent(orderId)}/photos/${encodeURIComponent(photoId)}`,
+      { method: 'DELETE' },
+    );
+    upsertOrder(res.order);
+    return res.order;
+  }, [upsertOrder]);
 
   const addPin = useCallback(
-    (orderId: string, pin: Omit<AdvertisingDocPin, 'id' | 'created_at'>): AdvertisingDocPin => {
-      const ts = nowTimestamp();
-      const created: AdvertisingDocPin = { ...pin, id: uid('pin'), created_at: ts };
-      setState((prev) => ({
-        ...prev,
-        orders: prev.orders.map((o) =>
-          o.id === orderId ? { ...o, pins: [...o.pins, created], updated_at: ts } : o,
-        ),
-      }));
-      return created;
+    async (orderId: string, pin: Omit<AdvertisingDocPin, 'id' | 'created_at'>): Promise<AdvertisingDocPin> => {
+      const res = await api<{ order: AdvertisingOrder; pin: AdvertisingDocPin }>(
+        `/api/advertising/orders/${encodeURIComponent(orderId)}/pins`,
+        {
+          method: 'POST',
+          body: JSON.stringify(pin),
+        },
+      );
+      upsertOrder(res.order);
+      return res.pin;
     },
-    [],
+    [upsertOrder],
   );
 
-  const completeOrder = useCallback((orderId: string, note?: string) => {
-    const ts = nowTimestamp();
-    setState((prev) => ({
-      ...prev,
-      orders: prev.orders.map((o) =>
-        o.id === orderId
-          ? {
-              ...o,
-              status: 'selesai',
-              completed_at: ts,
-              updated_at: ts,
-              survey_notes: note ? `${o.survey_notes ? `${o.survey_notes}\n` : ''}[Selesai] ${note}` : o.survey_notes,
-            }
-          : o,
-      ),
-    }));
-  }, []);
+  const completeOrder = useCallback(async (orderId: string, note?: string): Promise<AdvertisingOrder> => {
+    const res = await api<{ order: AdvertisingOrder }>(`/api/advertising/orders/${encodeURIComponent(orderId)}/complete`, {
+      method: 'POST',
+      body: JSON.stringify({ note }),
+    });
+    upsertOrder(res.order);
+    return res.order;
+  }, [upsertOrder]);
 
-  const resetDemo = useCallback(() => {
-    const fresh: StoredState = {
-      orders: structuredClone(MOCK_ADV_ORDERS),
-      tasks: structuredClone(MOCK_ADV_TASKS),
-    };
-    setState(fresh);
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
-    } catch {
-      // ignore
-    }
-  }, []);
+  const resetDemo = useCallback(async (): Promise<void> => {
+    await api<{ ok: boolean }>('/api/advertising/reset-demo', { method: 'POST' });
+    await refresh();
+  }, [refresh]);
 
   return (
     <AdvertisingContext.Provider
       value={{
         orders: state.orders,
         tasks: state.tasks,
-        staff: ADV_STAFF,
-        printingOrders: MOCK_PRINTING_ORDERS,
+        staff: state.staff,
+        printingOrders: state.printingOrders,
+        loading,
+        refresh,
         getOrder,
         getTask,
         addOrder,

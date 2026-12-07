@@ -5,6 +5,7 @@ import {
   RefreshCw, RotateCcw, Wrench,
 } from 'lucide-react';
 import { useAdvertising } from '../../context/AdvertisingContext';
+import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { fmtDate, todayISO } from '../../lib/format';
 import {
@@ -16,10 +17,13 @@ import {
 
 export default function AdvertisingOrdersPage() {
   const { orders, tasks, staff, resetDemo } = useAdvertising();
+  const { user } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
   const [tab, setTab] = useState('semua');
   const [q, setQ] = useState('');
+  const isOwner = ['owner', 'super_admin'].includes(user?.role || '');
+  const isSuperAdmin = user?.role === 'super_admin';
 
   const today = todayISO();
 
@@ -55,9 +59,13 @@ export default function AdvertisingOrdersPage() {
     });
   }, [orders, tab, q]);
 
-  const handleReset = () => {
-    resetDemo();
-    toast.info('Data demo Advertising direset', 'Seluruh SPK dan tugas survei dikembalikan ke kondisi awal.');
+  const handleReset = async () => {
+    try {
+      await resetDemo();
+      toast.info('Data demo Advertising direset', 'Seluruh SPK dan tugas survei dikembalikan ke kondisi awal.');
+    } catch (error) {
+      toast.error('Gagal mereset data', (error as Error).message);
+    }
   };
 
   return (
@@ -65,19 +73,32 @@ export default function AdvertisingOrdersPage() {
       <PageHeader
         eyebrow="Divisi Advertising"
         title="SPK & Pekerjaan Lapangan"
-        subtitle="Kelola survei lokasi, produksi rangka, pemasangan outlet, revisual, hingga dokumentasi serah terima."
+        subtitle="Fokus pada survei lokasi, pengerjaan rangka, pemasangan outlet, revisi ukuran lapangan & dokumentasi serah terima."
         actions={(
           <>
-            <Button variant="ghost" size="sm" icon={<RotateCcw size={15} />} onClick={handleReset}>Reset Demo</Button>
+            {isSuperAdmin && (
+              <Button variant="ghost" size="sm" icon={<RotateCcw size={15} />} onClick={handleReset}>Reset Demo</Button>
+            )}
             <Button variant="secondary" icon={<ClipboardList size={16} />} onClick={() => navigate('/advertising/tasks')}>
               Survei & Tugas Tim
             </Button>
-            <Button icon={<Plus size={16} />} onClick={() => navigate('/advertising/create')}>
-              Buat SPK Advertising
-            </Button>
+            {isOwner && (
+              <Button icon={<Plus size={16} />} onClick={() => navigate('/advertising/create')}>
+                Buat SPK Advertising
+              </Button>
+            )}
           </>
         )}
       />
+
+      {!isOwner && (
+        <div className="alert alert-indigo">
+          <Compass size={18} />
+          <div>
+            <strong>Role Advertising:</strong> Fokus pada survei lapangan, pengerjaan rangka, pemasangan &amp; dokumentasi Before/After/Surat Jalan. Akses proses cetak, pembuatan SPK baru, dan notifikasi langsung ke pelanggan dikelola oleh Owner.
+          </div>
+        </div>
+      )}
 
       <div className="stat-grid">
         <StatCard
@@ -135,8 +156,10 @@ export default function AdvertisingOrdersPage() {
           <Empty
             icon={<Wrench size={26} />}
             title="Belum ada SPK Advertising"
-            message="Buat SPK baru dari order printing, hasil survei lapangan, atau input mandiri."
-            action={<Button icon={<Plus size={16} />} onClick={() => navigate('/advertising/create')}>Buat SPK Advertising</Button>}
+            message={isOwner
+              ? 'Buat SPK baru dari order printing, hasil survei lapangan, atau input mandiri.'
+              : 'Belum ada SPK Advertising yang perlu dikerjakan. Owner akan membuat SPK dari hasil survei atau order.'}
+            action={isOwner ? <Button icon={<Plus size={16} />} onClick={() => navigate('/advertising/create')}>Buat SPK Advertising</Button> : undefined}
           />
         ) : (
           <div className="table-wrap">

@@ -112,7 +112,10 @@ async function listOrders(req) {
   return { orders, total: Number(total.total), page, limit };
 }
 
-router.get('/orders', auth, ah(async (req, res) => res.json(await listOrders(req))));
+router.get('/orders', auth, ah(async (req, res) => {
+  if (req.user.role === 'advertising') throw bad('Role Advertising tidak memiliki akses ke daftar order printing.', 403);
+  res.json(await listOrders(req));
+}));
 
 router.get('/orders/export.csv', auth, allow('admin', 'owner', 'super_admin'), ah(async (req, res) => {
   const where = [];
@@ -191,7 +194,7 @@ router.get('/orders/import-references', auth, allow('admin'), ah(async (_req, re
   });
 }));
 
-router.post('/orders/upload-design', auth, allow('admin'), designUpload.single('file'), ah(async (req, res) => {
+router.post('/orders/upload-design', auth, allow('admin', 'owner'), designUpload.single('file'), ah(async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'File tidak ditemukan.' });
   const settings = await getSettings();
   const maxMb = Math.max(1, num(settings.max_design_file_mb, 50));
@@ -346,6 +349,7 @@ router.post('/orders/bulk-import', auth, allow('admin'), ah(async (req, res) => 
 }));
 
 router.get('/orders/scan', auth, ah(async (req, res) => {
+  if (req.user.role === 'advertising') throw bad('Role Advertising tidak memiliki akses ke scan order printing.', 403);
   const raw = String(req.query.code ?? req.query.q ?? '').replace(/[\r\n\t\u0000-\u001f]+/g, '').trim();
   if (!raw) return res.json({ orders: [], exact: false, matched_by: 'empty', normalized_query: '' });
 
@@ -456,6 +460,7 @@ router.get('/orders/scan', auth, ah(async (req, res) => {
 }));
 
 router.get('/orders/:id', auth, ah(async (req, res) => {
+  if (req.user.role === 'advertising') throw bad('Role Advertising tidak memiliki akses ke detail order printing.', 403);
   const order = await getOrderDetail(Number(req.params.id));
   if (!order) return res.status(404).json({ error: 'Order tidak ditemukan.' });
   res.json({ order: sanitizeForRole(order, req.user.role) });
@@ -1039,6 +1044,21 @@ router.post('/wa-messages/:id/send', auth, allow('admin', 'owner'), ah(async (re
 }));
 
 router.get('/dashboard', auth, ah(async (req, res) => {
+  if (req.user.role === 'advertising') {
+    return res.json({
+      stats: {
+        orders_today: 0, active_orders: 0, revenue_month: 0, outstanding: 0,
+        design_queue: 0, print_queue: 0, finishing_queue: 0, ready_pickup: 0,
+        low_stock: 0, pending_payroll: 0, wa_pending: 0,
+        overdue_deadline: 0, due_soon: 0, stuck_orders: 0, waiting_acc_count: 0,
+      },
+      recent_orders: [],
+      chart: [],
+      pipeline: [],
+      top_products: [],
+      overdue_orders: [],
+    });
+  }
   const settings = await getSettings();
   const lowStockLimit = num(settings.low_stock_m, 5);
   const [

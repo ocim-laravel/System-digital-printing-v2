@@ -123,7 +123,7 @@ export const ROLE_DESC: Record<string, string> = {
   desainer: 'Desain, revisi, ACC, hingga file cetak',
   operator_cetak: 'Penerimaan, grup, cetak & bahan',
   finishing: 'Cek item, finishing, dan packing',
-  advertising: 'Survei lokasi, produksi rangka & pasang lapangan',
+  advertising: 'Fokus survei, pengerjaan rangka & pemasangan (tanpa akses proses cetak & pembuatan SPK)',
 };
 
 export const STAGES = [

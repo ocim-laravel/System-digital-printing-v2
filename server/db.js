@@ -3,6 +3,7 @@ import mysql from 'mysql2/promise';
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import { mockQuery, mockTx } from './mock-db.js';
+import { buildAdvertisingSeed } from './advertising-seed.js';
 
 const DB_NAME = process.env.DB_NAME || 'DB-reffo_digital_printing';
 const config = {
@@ -488,6 +489,64 @@ const schema = [
     detail TEXT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+
+  `CREATE TABLE IF NOT EXISTS advertising_orders (
+    id VARCHAR(64) PRIMARY KEY,
+    spk_number VARCHAR(40) NOT NULL UNIQUE,
+    source VARCHAR(20) NOT NULL DEFAULT 'manual',
+    printing_order_id INT NULL,
+    printing_no_nota VARCHAR(60) NULL,
+    survey_task_id VARCHAR(64) NULL,
+    customer_id INT NULL,
+    customer_name VARCHAR(150) NOT NULL,
+    customer_company VARCHAR(150) NULL,
+    customer_phone VARCHAR(40) NULL,
+    location_address TEXT NOT NULL,
+    maps_url TEXT NULL,
+    pic_name VARCHAR(150) NULL,
+    pic_phone VARCHAR(40) NULL,
+    service_type VARCHAR(40) NOT NULL DEFAULT 'branding_outlet',
+    mode VARCHAR(20) NOT NULL DEFAULT 'single_outlet',
+    status VARCHAR(30) NOT NULL DEFAULT 'survei',
+    frame_production TINYINT(1) NOT NULL DEFAULT 0,
+    is_revisual TINYINT(1) NOT NULL DEFAULT 0,
+    survey_notes TEXT NULL,
+    deadline VARCHAR(20) NULL,
+    repeat_saved TINYINT(1) NOT NULL DEFAULT 0,
+    payload_json LONGTEXT NOT NULL,
+    created_by INT NULL,
+    completed_at VARCHAR(30) NULL,
+    created_at VARCHAR(30) NOT NULL,
+    updated_at VARCHAR(30) NOT NULL,
+    INDEX idx_adv_orders_status (status)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+
+  `CREATE TABLE IF NOT EXISTS advertising_tasks (
+    id VARCHAR(64) PRIMARY KEY,
+    code VARCHAR(40) NOT NULL UNIQUE,
+    type VARCHAR(30) NOT NULL DEFAULT 'survei',
+    status VARCHAR(30) NOT NULL DEFAULT 'pending_survey',
+    title VARCHAR(200) NOT NULL,
+    customer_id INT NULL,
+    customer_name VARCHAR(150) NOT NULL,
+    customer_company VARCHAR(150) NULL,
+    customer_phone VARCHAR(40) NULL,
+    location_address TEXT NOT NULL,
+    maps_url TEXT NULL,
+    pic_name VARCHAR(150) NULL,
+    pic_phone VARCHAR(40) NULL,
+    assigned_staff_id VARCHAR(64) NULL,
+    scheduled_date VARCHAR(20) NOT NULL,
+    notes TEXT NULL,
+    survey_notes TEXT NULL,
+    linked_adv_id VARCHAR(64) NULL,
+    linked_printing_order_id INT NULL,
+    created_by VARCHAR(120) NULL,
+    payload_json LONGTEXT NOT NULL,
+    created_at VARCHAR(30) NOT NULL,
+    updated_at VARCHAR(30) NOT NULL,
+    INDEX idx_adv_tasks_status (status)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 ];
 
 export async function initDatabase() {
@@ -504,6 +563,8 @@ export async function initDatabase() {
     }
     const [countRows] = await p.query('SELECT COUNT(*) AS total FROM users');
     if (Number(countRows[0].total) === 0) await seedDatabase();
+    const [advCountRows] = await p.query('SELECT COUNT(*) AS total FROM advertising_orders');
+    if (Number(advCountRows[0].total) === 0) await seedAdvertisingTables(p);
     return { database: DB_NAME };
   } catch (error) {
     console.warn(`[AI Studio] MySQL not connected (${error.code || error.message}) — using in-memory demo database`);
@@ -901,5 +962,51 @@ async function seedDatabase() {
     const total = subtotal - Number(order.discount);
     const status = paid >= total && total > 0 ? 'lunas' : paid > 0 ? 'dp' : 'belum_lunas';
     await p.execute('UPDATE orders SET subtotal=?, total=?, paid=?, payment_status=? WHERE id=?', [subtotal, total, paid, status, order.id]);
+  }
+
+  await seedAdvertisingTables(p);
+}
+
+export async function seedAdvertisingTables(p = null) {
+  const exec = p ? (sql, params) => p.execute(sql, params) : (sql, params) => query(sql, params);
+  const { orders, tasks } = buildAdvertisingSeed();
+  for (const o of orders) {
+    const payloadJson = JSON.stringify({
+      items: o.items || [],
+      schedule: o.schedule || { team_ids: [] },
+      revision_logs: o.revision_logs || [],
+      photos: o.photos || [],
+      pins: o.pins || [],
+    });
+    await exec(
+      `INSERT IGNORE INTO advertising_orders (id,spk_number,source,printing_order_id,printing_no_nota,survey_task_id,customer_id,customer_name,customer_company,customer_phone,location_address,maps_url,pic_name,pic_phone,service_type,mode,status,frame_production,is_revisual,survey_notes,deadline,repeat_saved,payload_json,created_by,completed_at,created_at,updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [
+        o.id, o.spk_number, o.source, o.printing_order_id ?? null, o.printing_no_nota ?? null,
+        o.survey_task_id ?? null, o.customer_id ?? null, o.customer_name, o.customer_company ?? null,
+        o.customer_phone ?? null, o.location_address, o.maps_url ?? null, o.pic_name ?? null,
+        o.pic_phone ?? null, o.service_type, o.mode, o.status, o.frame_production ? 1 : 0,
+        o.is_revisual ? 1 : 0, o.survey_notes ?? null, o.deadline ?? null, o.repeat_saved ? 1 : 0,
+        payloadJson, null, o.completed_at ?? null, o.created_at, o.updated_at,
+      ],
+    );
+  }
+  for (const t of tasks) {
+    const payloadJson = JSON.stringify({
+      measured_items: t.measured_items || [],
+      photos: t.photos || [],
+      sketches: t.sketches || [],
+    });
+    await exec(
+      `INSERT IGNORE INTO advertising_tasks (id,code,type,status,title,customer_id,customer_name,customer_company,customer_phone,location_address,maps_url,pic_name,pic_phone,assigned_staff_id,scheduled_date,notes,survey_notes,linked_adv_id,linked_printing_order_id,created_by,payload_json,created_at,updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [
+        t.id, t.code, t.type, t.status, t.title, t.customer_id ?? null, t.customer_name,
+        t.customer_company ?? null, t.customer_phone ?? null, t.location_address, t.maps_url ?? null,
+        t.pic_name ?? null, t.pic_phone ?? null, t.assigned_staff_id ?? null, t.scheduled_date,
+        t.notes ?? null, t.survey_notes ?? null, t.linked_adv_id ?? null, t.linked_printing_order_id ?? null,
+        t.created_by ?? null, payloadJson, t.created_at, t.updated_at,
+      ],
+    );
   }
 }

@@ -66,6 +66,7 @@ export default function CreateOrderPage() {
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [fileNote, setFileNote] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [uploadingSurveyFiles, setUploadingSurveyFiles] = useState(false);
   const [customerModal, setCustomerModal] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [newCustomer, setNewCustomer] = useState({ name: '', phone: '', company: '', category: 'umum', address: '' });
@@ -169,7 +170,7 @@ export default function CreateOrderPage() {
 
     setBrief(`Hasil survei ${sourceCode} (${sourceCompany || sourceCustomerName}) — Lokasi: ${sourceAddress}`);
     setNotes(sourceNotes ? `[Ref ${sourceCode}] ${sourceNotes}` : `[Ref ${sourceCode}] Data ukuran diambil dari survei Advertising.`);
-    if (sourcePhotos.length > 0 || sourceSketches.length > 0) {
+    if (sourcePhotos.length > 0 || sourceSketches.length > 0 || sourceItems.some((it) => Boolean(it.photo_url))) {
       setFileNote(`Terdapat ${sourcePhotos.length} foto dokumentasi & ${sourceSketches.length} sketsa media survei pada ${sourceCode} (PIC: ${task?.pic_name || advOrder?.pic_name || '-'}).`);
     }
     setSurveyBanner({
@@ -177,6 +178,78 @@ export default function CreateOrderPage() {
       label: task ? `Hasil Survei ${task.code}` : `SPK Advertising ${advOrder?.spk_number}`,
       customerHint: !matchedCustomer ? `${sourceCustomerName}${sourceCompany ? ` (${sourceCompany})` : ''} belum ada di daftar pelanggan — klik "Pelanggan Baru" bila ingin mendaftarkan.` : undefined,
     });
+
+    // Konversi otomatis foto & sketsa survei ke lampiran file order cetak
+    const candidates: Array<{ url: string; label: string }> = [];
+    const seenUrls = new Set<string>();
+    const pushCandidate = (url: string | undefined, label: string) => {
+      if (!url || seenUrls.has(url)) return;
+      seenUrls.add(url);
+      candidates.push({ url, label });
+    };
+
+    sourceItems.forEach((it, idx) => {
+      pushCandidate(it.photo_url, `Item-${idx + 1}-${it.name || 'Survei'}`);
+    });
+    sourcePhotos.forEach((ph, idx) => {
+      pushCandidate(ph.data_url, ph.caption || ph.pin_label || `Foto-Survei-${idx + 1}`);
+    });
+    sourceSketches.forEach((sk, idx) => {
+      pushCandidate(sk.data_url, sk.item_label || sk.caption || `Sketsa-Survei-${idx + 1}`);
+    });
+
+    if (candidates.length > 0) {
+      setUploadingSurveyFiles(true);
+      void (async () => {
+        const uploadedList: Attachment[] = [];
+        const extMap: Record<string, string> = {
+          'image/png': '.png',
+          'image/webp': '.webp',
+          'image/gif': '.gif',
+          'image/svg+xml': '.svg',
+          'image/jpeg': '.jpg',
+          'image/jpg': '.jpg',
+        };
+        for (const item of candidates.slice(0, 12)) {
+          try {
+            if (item.url.startsWith('/uploads/')) {
+              uploadedList.push({ url: item.url, name: item.label });
+              continue;
+            }
+            const res = await fetch(item.url);
+            const blob = await res.blob();
+            const mime = blob.type || 'image/jpeg';
+            const ext = extMap[mime.toLowerCase()] || '.jpg';
+            const safeLabel = item.label.replace(/[^\w.-]+/g, '-').slice(0, 50) || 'survei';
+            const fileName = safeLabel.toLowerCase().endsWith(ext) ? safeLabel : `${safeLabel}${ext}`;
+            const file = new File([blob], fileName, { type: mime });
+            const form = new FormData();
+            form.append('file', file);
+            form.append('customer_name', sourceCustomerName || 'Survei');
+            const uploaded = await api<{ attachment: Attachment }>('/api/orders/upload-design', {
+              method: 'POST',
+              body: form,
+            });
+            if (uploaded?.attachment?.url) {
+              uploadedList.push(uploaded.attachment);
+            }
+          } catch {
+            // Lewati gambar yang gagal diproses tanpa memblokir pembuatan order
+          }
+        }
+        if (uploadedList.length > 0) {
+          setAttachments((prev) => {
+            const existing = new Set(prev.map((a) => a.url));
+            const merged = [...prev];
+            for (const att of uploadedList) {
+              if (!existing.has(att.url)) merged.push(att);
+            }
+            return merged.slice(0, 20);
+          });
+        }
+        setUploadingSurveyFiles(false);
+      })();
+    }
   }, [loading, fromSurveyId, getTask, getAdvOrder, customers, products]);
 
   const updateItem = (uid: number, patch: Partial<DraftItem>) => {
@@ -294,7 +367,11 @@ export default function CreateOrderPage() {
         }),
       });
       if (fromSurveyId && getTask(fromSurveyId)) {
-        updateTaskStatus(fromSurveyId, 'converted_to_order');
+        try {
+          await updateTaskStatus(fromSurveyId, 'converted_to_order', data.order.id);
+        } catch {
+          // Abaikan error sinkron status tugas agar navigasi ke order tetap berjalan
+        }
       }
       toast.success('Order berhasil dibuat', `Nota ${data.order.no_nota} dikirim ke antrean desain.`);
       navigate(`/orders/${data.order.id}`);
@@ -323,9 +400,14 @@ export default function CreateOrderPage() {
       {surveyBanner && (
         <div className="alert alert-indigo">
           <Compass size={18} />
-          <div>
+          <div style={{ flex: 1 }}>
             <strong>Data ditarik dari {surveyBanner.label}</strong> — Item ukuran dan catatan lapangan sudah terisi otomatis.
             {surveyBanner.customerHint && <p style={{ margin: '2px 0 0' }}>{surveyBanner.customerHint}</p>}
+            {uploadingSurveyFiles && (
+              <p className="small" style={{ margin: '4px 0 0', fontWeight: 600 }}>
+                Sedang mengunggah foto & sketsa hasil survei ke lampiran file order…
+              </p>
+            )}
           </div>
           {surveyBanner.customerHint && !customerId && (
             <div className="alert-actions">

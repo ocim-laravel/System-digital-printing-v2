@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  ArrowLeft, CheckCircle2, Compass, FileText, Hammer, Plus, RefreshCw, ShoppingBag, Trash2, Users,
+  ArrowLeft, CheckCircle2, Compass, FileText, Hammer, Navigation, Plus, RefreshCw, ShoppingBag, Trash2, Users,
 } from 'lucide-react';
 import { useAdvertising } from '../../context/AdvertisingContext';
 import { useToast } from '../../context/ToastContext';
@@ -17,7 +17,7 @@ import type {
   Order,
 } from '../../lib/types';
 import { Badge, Button, Field, PageHeader } from '../../components/ui';
-import { ADV_SERVICE_LABELS, fmtDim } from './shared';
+import { ADV_SERVICE_LABELS, captureGpsUrl, fmtDim } from './shared';
 
 const makeDraftItem = (idx = 1): AdvertisingItem => ({
   id: `draft-${Date.now()}-${idx}`,
@@ -75,6 +75,8 @@ export default function CreateAdvertisingOrderPage() {
   const [surveyNotes, setSurveyNotes] = useState('');
   const [teamIds, setTeamIds] = useState<string[]>(['staff-1', 'staff-3']);
   const [items, setItems] = useState<AdvertisingItem[]>([makeDraftItem(1)]);
+  const [submitting, setSubmitting] = useState(false);
+  const [gpsLoading, setGpsLoading] = useState(false);
 
   const surveyTasks = useMemo(
     () => tasks.filter((t) => t.type === 'survei'),
@@ -227,7 +229,7 @@ export default function CreateAdvertisingOrderPage() {
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!customerName.trim() || !locationAddress.trim()) {
       return toast.warning('Data belum lengkap', 'Nama pelanggan dan alamat pemasangan wajib diisi.');
@@ -248,40 +250,47 @@ export default function CreateAdvertisingOrderPage() {
           ? 'terjadwal'
           : 'siap_pasang';
 
-    const created = addOrder({
-      source,
-      printing_order_id: po?.id,
-      printing_no_nota: po?.no_nota,
-      survey_task_id: surveyTask?.id,
-      customer_name: customerName.trim(),
-      customer_company: customerCompany.trim() || undefined,
-      customer_phone: customerPhone.trim() || '-',
-      location_address: locationAddress.trim(),
-      maps_url: mapsUrl.trim() || undefined,
-      pic_name: picName.trim() || customerName.trim(),
-      pic_phone: picPhone.trim() || customerPhone.trim() || '-',
-      service_type: isRevisual ? 'revisual' : serviceType,
-      mode,
-      status: initialStatus,
-      frame_production: frameProduction,
-      is_revisual: isRevisual,
-      items: validItems.map((it) => ({ ...it, frame_production: frameProduction })),
-      schedule: {
-        install_date: installDate || undefined,
-        install_time: installTime || undefined,
-        team_ids: teamIds,
-        notes: scheduleNotes.trim() || undefined,
-      },
-      survey_notes: surveyNotes.trim() || undefined,
-      deadline: deadline || undefined,
-      photos: [
-        ...(surveyTask?.photos ? structuredClone(surveyTask.photos) : []),
-        ...(surveyTask?.sketches ? structuredClone(surveyTask.sketches) : []),
-      ],
-    });
+    setSubmitting(true);
+    try {
+      const created = await addOrder({
+        source,
+        printing_order_id: po?.id,
+        printing_no_nota: po?.no_nota,
+        survey_task_id: surveyTask?.id,
+        customer_name: customerName.trim(),
+        customer_company: customerCompany.trim() || undefined,
+        customer_phone: customerPhone.trim() || '-',
+        location_address: locationAddress.trim(),
+        maps_url: mapsUrl.trim() || undefined,
+        pic_name: picName.trim() || customerName.trim(),
+        pic_phone: picPhone.trim() || customerPhone.trim() || '-',
+        service_type: isRevisual ? 'revisual' : serviceType,
+        mode,
+        status: initialStatus,
+        frame_production: frameProduction,
+        is_revisual: isRevisual,
+        items: validItems.map((it) => ({ ...it, frame_production: frameProduction })),
+        schedule: {
+          install_date: installDate || undefined,
+          install_time: installTime || undefined,
+          team_ids: teamIds,
+          notes: scheduleNotes.trim() || undefined,
+        },
+        survey_notes: surveyNotes.trim() || undefined,
+        deadline: deadline || undefined,
+        photos: [
+          ...(surveyTask?.photos ? structuredClone(surveyTask.photos) : []),
+          ...(surveyTask?.sketches ? structuredClone(surveyTask.sketches) : []),
+        ],
+      });
 
-    toast.success('SPK Advertising berhasil dibuat', `${created.spk_number}${created.is_revisual ? ' (Mode REVISUAL)' : ''}`);
-    navigate(`/advertising/${created.id}`);
+      toast.success('SPK Advertising berhasil dibuat', `${created.spk_number}${created.is_revisual ? ' (Mode REVISUAL)' : ''}`);
+      navigate(`/advertising/${created.id}`);
+    } catch (error) {
+      toast.error('Gagal membuat SPK Advertising', (error as Error).message);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -420,7 +429,30 @@ export default function CreateAdvertisingOrderPage() {
                   <input className="input" value={picPhone} onChange={(e) => setPicPhone(e.target.value)} />
                 </Field>
                 <Field label="Link Google Maps">
-                  <input className="input" value={mapsUrl} onChange={(e) => setMapsUrl(e.target.value)} placeholder="https://maps.google.com/?q=..." />
+                  <div className="gps-input-row">
+                    <input className="input" value={mapsUrl} onChange={(e) => setMapsUrl(e.target.value)} placeholder="https://maps.google.com/?q=..." />
+                    <Button
+                      type="button"
+                      variant="soft"
+                      size="sm"
+                      loading={gpsLoading}
+                      icon={<Navigation size={14} />}
+                      onClick={async () => {
+                        setGpsLoading(true);
+                        try {
+                          const url = await captureGpsUrl();
+                          setMapsUrl(url);
+                          toast.success('Koordinat GPS diambil');
+                        } catch (error) {
+                          toast.warning('Gagal mengambil GPS', (error as Error).message);
+                        } finally {
+                          setGpsLoading(false);
+                        }
+                      }}
+                    >
+                      GPS
+                    </Button>
+                  </div>
                 </Field>
               </div>
 
@@ -591,7 +623,7 @@ export default function CreateAdvertisingOrderPage() {
             </div>
 
             <div className="stack-sm">
-              <Button type="submit" size="lg" className="full">Simpan SPK Advertising</Button>
+              <Button type="submit" size="lg" loading={submitting} className="full">Simpan SPK Advertising</Button>
               <Button type="button" variant="ghost" className="full" onClick={() => navigate('/advertising')}>Batal</Button>
             </div>
           </div>

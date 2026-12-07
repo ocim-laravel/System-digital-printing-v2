@@ -87,6 +87,7 @@ export default function ScanNotaModal({ open, onClose, initialQuery = '' }: Scan
   const toast = useToast();
 
   const role = user?.role || 'admin';
+  const isAdvOnly = role === 'advertising';
   const canFinance = ['super_admin', 'owner', 'admin'].includes(role);
   const canAdvertising = ['super_admin', 'owner', 'admin', 'advertising'].includes(role);
 
@@ -231,6 +232,28 @@ export default function ScanNotaModal({ open, onClose, initialQuery = '' }: Scan
         return;
       }
 
+      if (isAdvOnly) {
+        if (matchedAdv.length > 0) {
+          if (soundOn) playScanBeep('success');
+          if (matchedAdv.length === 1 && autoOpen) {
+            toast.success('SPK ditemukan', `${matchedAdv[0].spk_number} • ${matchedAdv[0].customer_name}`);
+            return jumpAdv(matchedAdv[0]);
+          }
+          setResults([]);
+          setAdvResults(matchedAdv);
+          if (viaCamera) {
+            await stopCamera();
+            setMode('scanner');
+          }
+        } else {
+          if (soundOn) playScanBeep('error');
+          setResults([]);
+          setAdvResults([]);
+          toast.warning('SPK tidak ditemukan', `Tidak ada SPK atau Surat Jalan dengan kode "${query}".`);
+        }
+        return;
+      }
+
       const data = await api<ScanApiResponse>(`/api/orders/scan?code=${encodeURIComponent(raw)}`);
       const orders = data.orders || [];
 
@@ -263,7 +286,7 @@ export default function ScanNotaModal({ open, onClose, initialQuery = '' }: Scan
     } finally {
       setLoading(false);
     }
-  }, [advOrders, autoOpen, canAdvertising, code, jumpAdv, jumpOrder, soundOn, stopCamera, toast]);
+  }, [advOrders, autoOpen, canAdvertising, code, isAdvOnly, jumpAdv, jumpOrder, soundOn, stopCamera, toast]);
 
   useEffect(() => {
     runLookupRef.current = runLookup;
@@ -481,21 +504,26 @@ export default function ScanNotaModal({ open, onClose, initialQuery = '' }: Scan
     }
   };
 
+  const visibleRecentScans = isAdvOnly
+    ? recentScans.filter((item) => item.kind === 'advertising')
+    : recentScans;
   const totalMatches = results.length + advResults.length;
 
   return (
     <Modal
       open={open}
       onClose={() => { void stopCamera(); onClose(); }}
-      title="Scan Nota & Barcode"
-      subtitle="Bisa pakai kamera HP/webcam, alat barcode scanner kasir, atau ketik nomor nota."
+      title={isAdvOnly ? 'Scan SPK & Surat Jalan' : 'Scan Nota & Barcode'}
+      subtitle={isAdvOnly
+        ? 'Scan QR/Barcode Surat Jalan atau ketik nomor SPK Advertising.'
+        : 'Bisa pakai kamera HP/webcam, alat barcode scanner kasir, atau ketik nomor nota.'}
       size="md"
       footer={(
         <>
           <Button variant="secondary" onClick={() => { void stopCamera(); onClose(); }}>Tutup</Button>
           {mode === 'scanner' && (
             <Button loading={loading} icon={<ScanLine size={15} />} onClick={() => runLookup()}>
-              Cari Nota
+              {isAdvOnly ? 'Cari SPK' : 'Cari Nota'}
             </Button>
           )}
         </>
@@ -552,7 +580,9 @@ export default function ScanNotaModal({ open, onClose, initialQuery = '' }: Scan
                     void runLookup();
                   }
                 }}
-                placeholder="Scan QR/Barcode nota atau ketik misal INV-260201-001"
+                placeholder={isAdvOnly
+                  ? 'Scan QR Surat Jalan atau ketik misal SPK-ADV-001'
+                  : 'Scan QR/Barcode nota atau ketik misal INV-260201-001'}
                 autoComplete="off"
                 autoCapitalize="characters"
               />
@@ -764,11 +794,11 @@ export default function ScanNotaModal({ open, onClose, initialQuery = '' }: Scan
           </div>
         )}
 
-        {totalMatches === 0 && recentScans.length > 0 && (
+        {totalMatches === 0 && visibleRecentScans.length > 0 && (
           <div className="scan-recent">
             <span className="scan-recent-title"><History size={13} /> Terakhir discan</span>
             <div className="scan-recent-list">
-              {recentScans.map((item) => (
+              {visibleRecentScans.map((item) => (
                 <button
                   key={`${item.kind}-${item.id}`}
                   type="button"

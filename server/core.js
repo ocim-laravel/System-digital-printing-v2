@@ -26,8 +26,8 @@ if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
 const PORT = Number(process.env.PORT || 3000);
 
 app.disable('x-powered-by');
-app.use(express.json({ limit: '3mb' }));
-app.use(express.urlencoded({ extended: true, limit: '3mb' }));
+app.use(express.json({ limit: '15mb' }));
+app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 app.use((req, res, next) => {
   const origin = req.headers.origin;
   if (origin) {

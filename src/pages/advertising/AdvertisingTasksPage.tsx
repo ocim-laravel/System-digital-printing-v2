@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, ArrowRight, Camera, CheckCircle2, ClipboardCheck, Compass, ExternalLink, Image as ImageIcon,
-  MapPin, Pencil, PenTool, Plus, Ruler, Save, ShoppingBag, Trash2, Upload, UserCheck, Wrench,
+  LocateFixed, MapPin, MessageCircle, Pencil, PenTool, Plus, Ruler, Save, ShoppingBag, Trash2, Upload, UserCheck, Wrench,
 } from 'lucide-react';
 import { useAdvertising } from '../../context/AdvertisingContext';
 import { useAuth } from '../../context/AuthContext';
@@ -20,7 +20,9 @@ import {
   Badge, Button, Empty, Field, Modal, PageHeader, SearchBox, Tabs,
 } from '../../components/ui';
 import SketchPad from '../../components/SketchPad';
-import { AdvTaskStatusBadge, AdvTaskTypeBadge, fmtDim } from './shared';
+import {
+  AdvTaskStatusBadge, AdvTaskTypeBadge, buildOwnerWaUrl, captureGpsUrl, fmtDim,
+} from './shared';
 
 interface TaskFormState {
   type: AdvertisingTaskType;
@@ -57,16 +59,20 @@ export default function AdvertisingTasksPage() {
   const { user } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
+  const isOwner = ['super_admin', 'owner'].includes(user?.role || '');
   const canCreatePrintOrder = ['super_admin', 'owner', 'admin'].includes(user?.role || '');
 
-  const [tab, setTab] = useState('semua');
+  const [tab, setTab] = useState(user?.role === 'advertising' ? 'saya' : 'semua');
   const [q, setQ] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
+  const [creatingTask, setCreatingTask] = useState(false);
+  const [gettingGps, setGettingGps] = useState(false);
   const [form, setForm] = useState<TaskFormState>(() => emptyTaskForm(staff[0]?.id || 'staff-1'));
 
   const [surveyModalTask, setSurveyModalTask] = useState<AdvertisingTask | null>(null);
   const [surveyStep, setSurveyStep] = useState<'items' | 'sketch'>('items');
   const [surveyNotes, setSurveyNotes] = useState('');
+  const [surveyMapsUrl, setSurveyMapsUrl] = useState('');
   const [measuredItems, setMeasuredItems] = useState<AdvertisingItem[]>([]);
   const [surveyPhotos, setSurveyPhotos] = useState<AdvertisingDocPhoto[]>([]);
   const [surveySketches, setSurveySketches] = useState<AdvertisingDocPhoto[]>([]);
@@ -74,10 +80,21 @@ export default function AdvertisingTasksPage() {
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [uploadingItemId, setUploadingItemId] = useState<string | null>(null);
   const [uploadingSketch, setUploadingSketch] = useState(false);
+  const [savingSurvey, setSavingSurvey] = useState(false);
+
+  const isMyTask = (t: AdvertisingTask) => {
+    if (!user) return false;
+    if (t.assigned_staff_id === `user-${user.id}`) return true;
+    const assigned = staff.find((s) => s.id === t.assigned_staff_id);
+    return Boolean(assigned && assigned.name.toLowerCase() === user.name.toLowerCase());
+  };
+
+  const myTasksCount = useMemo(() => tasks.filter(isMyTask).length, [tasks, staff, user?.id, user?.name]);
 
   const filtered = useMemo(() => {
     const keyword = q.trim().toLowerCase();
     return tasks.filter((t) => {
+      if (tab === 'saya' && !isMyTask(t)) return false;
       if (tab === 'survei' && t.type !== 'survei') return false;
       if (tab === 'owner_review' && t.status !== 'submitted_to_owner') return false;
       if (tab === 'operasional' && t.type === 'survei') return false;
@@ -87,32 +104,65 @@ export default function AdvertisingTasksPage() {
         .filter(Boolean)
         .some((v) => String(v).toLowerCase().includes(keyword));
     });
-  }, [tasks, tab, q]);
+  }, [tasks, tab, q, staff, user?.id, user?.name]);
 
-  const handleCreateTask = (e: React.FormEvent) => {
+  const handleCaptureGpsForForm = async () => {
+    setGettingGps(true);
+    try {
+      const url = await captureGpsUrl();
+      setForm((prev) => ({ ...prev, maps_url: url }));
+      toast.success('Titik GPS berhasil diambil');
+    } catch (error) {
+      toast.warning('GPS tidak tersedia', (error as Error).message);
+    } finally {
+      setGettingGps(false);
+    }
+  };
+
+  const handleCaptureGpsForSurvey = async () => {
+    setGettingGps(true);
+    try {
+      const url = await captureGpsUrl();
+      setSurveyMapsUrl(url);
+      toast.success('Titik GPS lokasi survei tersimpan');
+    } catch (error) {
+      toast.warning('GPS tidak tersedia', (error as Error).message);
+    } finally {
+      setGettingGps(false);
+    }
+  };
+
+  const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.title.trim() || !form.customer_name.trim() || !form.location_address.trim()) {
       return toast.warning('Data belum lengkap', 'Judul tugas, nama pelanggan, dan alamat wajib diisi.');
     }
-    const created = addTask({
-      type: form.type,
-      status: form.type === 'survei' ? 'pending_survey' : 'in_progress',
-      title: form.title.trim(),
-      customer_name: form.customer_name.trim(),
-      customer_company: form.customer_company.trim() || undefined,
-      customer_phone: form.customer_phone.trim() || '-',
-      location_address: form.location_address.trim(),
-      maps_url: form.maps_url.trim() || undefined,
-      pic_name: form.pic_name.trim() || form.customer_name.trim(),
-      pic_phone: form.pic_phone.trim() || form.customer_phone.trim() || '-',
-      assigned_staff_id: form.assigned_staff_id,
-      scheduled_date: form.scheduled_date,
-      notes: form.notes.trim() || undefined,
-      created_by: user?.name || 'Owner',
-    });
-    toast.success('Tugas berhasil dibuat', `${created.code} ditugaskan ke tim lapangan.`);
-    setCreateOpen(false);
-    setForm(emptyTaskForm(staff[0]?.id || 'staff-1'));
+    setCreatingTask(true);
+    try {
+      const created = await addTask({
+        type: form.type,
+        status: form.type === 'survei' ? 'pending_survey' : 'in_progress',
+        title: form.title.trim(),
+        customer_name: form.customer_name.trim(),
+        customer_company: form.customer_company.trim() || undefined,
+        customer_phone: form.customer_phone.trim() || '-',
+        location_address: form.location_address.trim(),
+        maps_url: form.maps_url.trim() || undefined,
+        pic_name: form.pic_name.trim() || form.customer_name.trim(),
+        pic_phone: form.pic_phone.trim() || form.customer_phone.trim() || '-',
+        assigned_staff_id: form.assigned_staff_id,
+        scheduled_date: form.scheduled_date,
+        notes: form.notes.trim() || undefined,
+        created_by: user?.name || 'Owner',
+      });
+      toast.success('Tugas berhasil dibuat', `${created.code} ditugaskan ke tim lapangan.`);
+      setCreateOpen(false);
+      setForm(emptyTaskForm(staff[0]?.id || 'staff-1'));
+    } catch (error) {
+      toast.error('Gagal membuat tugas', (error as Error).message);
+    } finally {
+      setCreatingTask(false);
+    }
   };
 
   const makeEmptySurveyItem = (seq = 1): AdvertisingItem => ({
@@ -135,6 +185,7 @@ export default function AdvertisingTasksPage() {
     setSurveyModalTask(task);
     setSurveyStep(startStep);
     setSurveyNotes(task.survey_notes || '');
+    setSurveyMapsUrl(task.maps_url || '');
     setMeasuredItems(initialItems);
     setSurveyPhotos(task.photos ? structuredClone(task.photos) : []);
     setSurveySketches(task.sketches ? structuredClone(task.sketches) : []);
@@ -237,7 +288,7 @@ export default function AdvertisingTasksPage() {
     toast.success('Coretan sketsa disimpan', targetLabel);
   };
 
-  const validateAndSaveItemsStep = (goToSketch: boolean) => {
+  const validateAndSaveItemsStep = async (goToSketch: boolean) => {
     if (!surveyModalTask) return;
     if (measuredItems.length === 0) {
       return toast.warning('Belum ada item ukur', 'Tambahkan minimal 1 item hasil pengukuran.');
@@ -272,42 +323,51 @@ export default function AdvertisingTasksPage() {
     const nextStatus: AdvertisingTaskStatus =
       surveyModalTask.status === 'submitted_to_owner' ? 'submitted_to_owner' : 'in_progress';
 
-    updateTask(surveyModalTask.id, {
-      survey_notes: surveyNotes.trim(),
-      measured_items: measuredItems,
-      photos: syncedPhotos,
-      sketches: surveySketches,
-      status: nextStatus,
-    });
-    setSurveyPhotos(syncedPhotos);
-    setSurveyModalTask((prev) =>
-      prev
-        ? {
-            ...prev,
-            survey_notes: surveyNotes.trim(),
-            measured_items: measuredItems,
-            photos: syncedPhotos,
-            sketches: surveySketches,
-            status: nextStatus,
-          }
-        : null,
-    );
-
-    if (goToSketch) {
-      if (!selectedSketchMediaId || (selectedSketchMediaId !== 'general' && !measuredItems.some((m) => m.id === selectedSketchMediaId))) {
-        setSelectedSketchMediaId(measuredItems[0]?.id || 'general');
-      }
-      setSurveyStep('sketch');
-      toast.success(
-        'Item survei berhasil disimpan!',
-        'Silakan lanjut upload sketsa / buat coretan sesuai media di lokasi.',
+    setSavingSurvey(true);
+    try {
+      await updateTask(surveyModalTask.id, {
+        maps_url: surveyMapsUrl.trim() || undefined,
+        survey_notes: surveyNotes.trim(),
+        measured_items: measuredItems,
+        photos: syncedPhotos,
+        sketches: surveySketches,
+        status: nextStatus,
+      });
+      setSurveyPhotos(syncedPhotos);
+      setSurveyModalTask((prev) =>
+        prev
+          ? {
+              ...prev,
+              maps_url: surveyMapsUrl.trim() || undefined,
+              survey_notes: surveyNotes.trim(),
+              measured_items: measuredItems,
+              photos: syncedPhotos,
+              sketches: surveySketches,
+              status: nextStatus,
+            }
+          : null,
       );
-    } else {
-      toast.success('Hasil item survei disimpan', surveyModalTask.code);
+
+      if (goToSketch) {
+        if (!selectedSketchMediaId || (selectedSketchMediaId !== 'general' && !measuredItems.some((m) => m.id === selectedSketchMediaId))) {
+          setSelectedSketchMediaId(measuredItems[0]?.id || 'general');
+        }
+        setSurveyStep('sketch');
+        toast.success(
+          'Item survei berhasil disimpan!',
+          'Silakan lanjut upload sketsa / buat coretan sesuai media di lokasi.',
+        );
+      } else {
+        toast.success('Hasil item survei disimpan', surveyModalTask.code);
+      }
+    } catch (error) {
+      toast.error('Gagal menyimpan survei', (error as Error).message);
+    } finally {
+      setSavingSurvey(false);
     }
   };
 
-  const saveSurveyFinal = (submitToOwner: boolean) => {
+  const saveSurveyFinal = async (submitToOwner: boolean) => {
     if (!surveyModalTask) return;
     const validItems = measuredItems.filter((it) => it.name.trim() && Number(it.width_m) > 0 && Number(it.height_m) > 0);
     if (submitToOwner && validItems.length === 0) {
@@ -318,18 +378,28 @@ export default function AdvertisingTasksPage() {
       return toast.warning('Foto setiap item wajib diunggah', 'Lengkapi foto item pada Langkah 1 terlebih dahulu.');
     }
     const nextStatus: AdvertisingTaskStatus = submitToOwner ? 'submitted_to_owner' : 'in_progress';
-    updateTask(surveyModalTask.id, {
-      survey_notes: surveyNotes.trim(),
-      measured_items: validItems,
-      photos: surveyPhotos,
-      sketches: surveySketches,
-      status: nextStatus,
-    });
-    toast.success(
-      submitToOwner ? 'Survei & sketsa dilaporkan ke Owner' : 'Draft survei & sketsa disimpan',
-      `${surveyModalTask.code} (${validItems.length} item, ${surveySketches.length} sketsa).`,
-    );
-    setSurveyModalTask(null);
+    setSavingSurvey(true);
+    try {
+      await updateTask(surveyModalTask.id, {
+        maps_url: surveyMapsUrl.trim() || undefined,
+        survey_notes: surveyNotes.trim(),
+        measured_items: validItems,
+        photos: surveyPhotos,
+        sketches: surveySketches,
+        status: nextStatus,
+      });
+      toast.success(
+        submitToOwner ? 'Survei & sketsa dilaporkan ke Owner' : 'Draft survei & sketsa disimpan',
+        submitToOwner
+          ? `${surveyModalTask.code} dikirim ke Owner (${validItems.length} item, ${surveySketches.length} sketsa). Tidak mengirim pesan otomatis ke pelanggan.`
+          : `${surveyModalTask.code} (${validItems.length} item, ${surveySketches.length} sketsa).`,
+      );
+      setSurveyModalTask(null);
+    } catch (error) {
+      toast.error('Gagal menyimpan survei', (error as Error).message);
+    } finally {
+      setSavingSurvey(false);
+    }
   };
 
   return (
@@ -337,15 +407,17 @@ export default function AdvertisingTasksPage() {
       <PageHeader
         eyebrow="Divisi Advertising"
         title="Survei Outlet & Tugas Tim"
-        subtitle="Alur perintah Owner ke karyawan survei, input ukuran lapangan, hingga konversi langsung ke Order Cetak atau SPK Advertising."
+        subtitle="Tim Advertising berfokus pada survei ukuran, pengerjaan rangka & pemasangan lapangan. Pembuatan SPK dan notifikasi ke pelanggan ditangani oleh Owner."
         actions={(
           <>
             <Button variant="secondary" icon={<ArrowLeft size={16} />} onClick={() => navigate('/advertising')}>
               Daftar SPK
             </Button>
-            <Button icon={<Plus size={16} />} onClick={() => setCreateOpen(true)}>
-              Buat Tugas / Survei
-            </Button>
+            {isOwner && (
+              <Button icon={<Plus size={16} />} onClick={() => setCreateOpen(true)}>
+                Buat Tugas / Survei
+              </Button>
+            )}
           </>
         )}
       />
@@ -353,7 +425,7 @@ export default function AdvertisingTasksPage() {
       <div className="alert alert-teal">
         <Compass size={18} />
         <div>
-          <strong>Alur Survei Terintegrasi:</strong> Owner membuat perintah survei → Karyawan input hasil ukur & foto terkompresi → Status <b>Dilaporkan ke Owner</b> → 1 klik kirim ke <b>Buat Order Printing</b> (<code>?from_survey=ID</code>) atau <b>Buat SPK Advertising</b>.
+          <strong>Pembagian Tugas Advertising vs Owner:</strong> Owner membuat perintah survei/SPK dan menghubungi pelanggan langsung. Pegawai Advertising fokus menjalankan <b>survei ukuran &amp; foto</b>, <b>pengerjaan rangka</b>, serta <b>pemasangan</b> — hasil survei hanya dilaporkan internal ke Owner.
         </div>
       </div>
 
@@ -363,6 +435,7 @@ export default function AdvertisingTasksPage() {
             active={tab}
             onChange={setTab}
             tabs={[
+              ...(myTasksCount > 0 || user?.role === 'advertising' ? [{ key: 'saya', label: 'Tugas Saya', count: myTasksCount }] : []),
               { key: 'semua', label: 'Semua Tugas', count: tasks.length },
               { key: 'survei', label: 'Survei Outlet', count: tasks.filter((t) => t.type === 'survei').length },
               { key: 'owner_review', label: 'Siap Dikonversi', count: tasks.filter((t) => t.status === 'submitted_to_owner').length },
@@ -377,13 +450,21 @@ export default function AdvertisingTasksPage() {
           <Empty
             icon={<ClipboardCheck size={26} />}
             title="Belum ada tugas tim"
-            message="Buat perintah survei lokasi atau tugas pemasangan lapangan untuk tim Advertising."
-            action={<Button icon={<Plus size={16} />} onClick={() => setCreateOpen(true)}>Buat Tugas Baru</Button>}
+            message={isOwner
+              ? 'Buat perintah survei lokasi atau tugas pemasangan lapangan untuk tim Advertising.'
+              : 'Belum ada tugas atau perintah survei yang ditugaskan kepada tim saat ini.'}
+            action={isOwner ? <Button icon={<Plus size={16} />} onClick={() => setCreateOpen(true)}>Buat Tugas Baru</Button> : undefined}
           />
         ) : (
           <div className="adv-task-list">
             {filtered.map((task) => {
               const assignee = staff.find((s) => s.id === task.assigned_staff_id);
+              const ownerWaLink = isOwner
+                ? buildOwnerWaUrl(
+                    task.customer_phone,
+                    `Halo Bapak/Ibu ${task.customer_name}, tim survei Reffo telah menyelesaikan pengukuran lokasi ${task.customer_company || task.location_address} (${task.code}). Kami lanjutkan penawaran dan jadwal produksi ya.`,
+                  )
+                : null;
               return (
                 <article className="adv-task-card" key={task.id}>
                   <div className="adv-task-head">
@@ -395,18 +476,24 @@ export default function AdvertisingTasksPage() {
                       </div>
                       <h3>{task.title}</h3>
                     </div>
-                    <div className="row-gap">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        icon={<Trash2 size={14} />}
-                        onClick={() => {
-                          deleteTask(task.id);
-                          toast.info('Tugas dihapus', task.code);
-                        }}
-                        title="Hapus tugas"
-                      />
-                    </div>
+                    {isOwner && (
+                      <div className="row-gap">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          icon={<Trash2 size={14} />}
+                          onClick={async () => {
+                            try {
+                              await deleteTask(task.id);
+                              toast.info('Tugas dihapus', task.code);
+                            } catch (error) {
+                              toast.error('Gagal menghapus tugas', (error as Error).message);
+                            }
+                          }}
+                          title="Hapus tugas"
+                        />
+                      </div>
+                    )}
                   </div>
 
                   <div className="adv-task-meta">
@@ -500,32 +587,59 @@ export default function AdvertisingTasksPage() {
                             Konversi ke Order Printing
                           </Button>
                         ) : task.status === 'submitted_to_owner' ? (
-                          <Badge tone="amber">Menunggu Admin/Owner konversi cetak</Badge>
+                          <Badge tone="amber">Menunggu Owner buat Order / SPK</Badge>
                         ) : null}
-                        <Button
-                          size="sm"
-                          variant="soft"
-                          icon={<Wrench size={14} />}
-                          onClick={() => navigate(`/advertising/create?from_survey=${task.id}`)}
-                        >
-                          Buat SPK Advertising
-                        </Button>
+                        {isOwner && (
+                          <Button
+                            size="sm"
+                            variant="soft"
+                            icon={<Wrench size={14} />}
+                            onClick={() => navigate(`/advertising/create?from_survey=${task.id}`)}
+                          >
+                            Buat SPK Advertising
+                          </Button>
+                        )}
+                        {isOwner && ownerWaLink && (
+                          <a
+                            className="btn btn-secondary btn-sm"
+                            href={ownerWaLink}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="Notifikasi manual oleh Owner langsung ke pelanggan"
+                          >
+                            <MessageCircle size={14} /> Hubungi Pelanggan (Owner)
+                          </a>
+                        )}
                       </>
                     )}
 
                     {task.status === 'pending_survey' && (
-                      <Button size="sm" variant="soft" onClick={() => updateTaskStatus(task.id, 'in_progress')}>
+                      <Button
+                        size="sm"
+                        variant="soft"
+                        onClick={async () => {
+                          try {
+                            await updateTaskStatus(task.id, 'in_progress');
+                          } catch (error) {
+                            toast.error('Gagal memperbarui status', (error as Error).message);
+                          }
+                        }}
+                      >
                         Mulai Kerjakan
                       </Button>
                     )}
-                    {task.status !== 'completed' && (
+                    {task.status !== 'completed' && task.status !== 'converted_to_order' && (
                       <Button
                         size="sm"
                         variant="ghost"
                         icon={<CheckCircle2 size={14} />}
-                        onClick={() => {
-                          updateTaskStatus(task.id, 'completed');
-                          toast.success('Tugas diselesaikan', task.code);
+                        onClick={async () => {
+                          try {
+                            await updateTaskStatus(task.id, 'completed');
+                            toast.success('Tugas diselesaikan', task.code);
+                          } catch (error) {
+                            toast.error('Gagal menyelesaikan tugas', (error as Error).message);
+                          }
                         }}
                       >
                         Tandai Selesai
@@ -548,7 +662,7 @@ export default function AdvertisingTasksPage() {
         footer={(
           <>
             <Button variant="secondary" onClick={() => setCreateOpen(false)}>Batal</Button>
-            <Button onClick={handleCreateTask}>Simpan Tugas</Button>
+            <Button loading={creatingTask} onClick={handleCreateTask}>Simpan Tugas</Button>
           </>
         )}
       >
@@ -602,7 +716,12 @@ export default function AdvertisingTasksPage() {
               <input className="input" value={form.pic_phone} onChange={(e) => setForm({ ...form, pic_phone: e.target.value })} />
             </Field>
             <Field label="Link Google Maps">
-              <input className="input" value={form.maps_url} onChange={(e) => setForm({ ...form, maps_url: e.target.value })} placeholder="https://maps.google.com/..." />
+              <div className="gps-input-row">
+                <input className="input" value={form.maps_url} onChange={(e) => setForm({ ...form, maps_url: e.target.value })} placeholder="https://maps.google.com/..." />
+                <Button type="button" size="sm" variant="soft" icon={<LocateFixed size={14} />} loading={gettingGps} onClick={handleCaptureGpsForForm}>
+                  GPS
+                </Button>
+              </div>
             </Field>
           </div>
 
@@ -622,10 +741,10 @@ export default function AdvertisingTasksPage() {
           surveyStep === 'items' ? (
             <>
               <Button variant="secondary" onClick={() => setSurveyModalTask(null)}>Batal</Button>
-              <Button variant="soft" icon={<Save size={14} />} onClick={() => validateAndSaveItemsStep(false)}>
+              <Button variant="soft" icon={<Save size={14} />} loading={savingSurvey} onClick={() => validateAndSaveItemsStep(false)}>
                 Simpan Draft Item
               </Button>
-              <Button icon={<ArrowRight size={14} />} onClick={() => validateAndSaveItemsStep(true)}>
+              <Button icon={<ArrowRight size={14} />} loading={savingSurvey} onClick={() => validateAndSaveItemsStep(true)}>
                 Simpan & Lanjut Upload Sketsa
               </Button>
             </>
@@ -634,8 +753,8 @@ export default function AdvertisingTasksPage() {
               <Button variant="secondary" icon={<ArrowLeft size={14} />} onClick={() => setSurveyStep('items')}>
                 Kembali ke Item
               </Button>
-              <Button variant="soft" onClick={() => saveSurveyFinal(false)}>Simpan Draft</Button>
-              <Button icon={<CheckCircle2 size={14} />} onClick={() => saveSurveyFinal(true)}>
+              <Button variant="soft" loading={savingSurvey} onClick={() => saveSurveyFinal(false)}>Simpan Draft</Button>
+              <Button icon={<CheckCircle2 size={14} />} loading={savingSurvey} onClick={() => saveSurveyFinal(true)}>
                 Selesai & Laporkan ke Owner
               </Button>
             </>
@@ -670,6 +789,19 @@ export default function AdvertisingTasksPage() {
 
           {surveyStep === 'items' ? (
             <div className="stack">
+              <Field label="Titik Koordinat Google Maps Lokasi">
+                <div className="gps-input-row">
+                  <input
+                    className="input"
+                    value={surveyMapsUrl}
+                    onChange={(e) => setSurveyMapsUrl(e.target.value)}
+                    placeholder="https://maps.google.com/?q=..."
+                  />
+                  <Button type="button" size="sm" variant="soft" icon={<LocateFixed size={14} />} loading={gettingGps} onClick={handleCaptureGpsForSurvey}>
+                    Ambil Titik GPS
+                  </Button>
+                </div>
+              </Field>
               <Field label="Catatan Hasil Survei Lapangan" hint="Kondisi dinding/kanopi, kebutuhan tangga, kelistrikan, dll.">
                 <textarea className="input textarea" rows={2} value={surveyNotes} onChange={(e) => setSurveyNotes(e.target.value)} placeholder="Contoh: Ruko lebar 4.5m, permukaan bata ringan, perlu bracket tambahan..." />
               </Field>
