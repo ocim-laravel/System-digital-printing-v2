@@ -328,6 +328,131 @@ export default function OrderDetailPage() {
   const cancelOrder = () => action('cancel', () => api(`/api/orders/${order.id}/cancel`, { method: 'POST', body: JSON.stringify({ reason: cancelReason, refund_dp: cancelRefund }) }), 'Order dibatalkan');
 
   const latestStage = order.timeline[order.timeline.length - 1];
+  const isFinishingRole = role === 'finishing';
+  const orderPreviewUrl = order.preview_active?.file_url || order.items.find((i) => i.preview_url)?.preview_url || null;
+  const approvedTimeLabel = order.approved_at
+    ? fmtDateTime(order.approved_at)
+    : order.preview_active?.created_at
+      ? `${fmtDateTime(order.preview_active.created_at)} (Preview)`
+      : 'Belum tercatat';
+  const orderPreviewNote = [order.preview_active?.note, order.notes].filter(Boolean).join(' • ') || 'Tidak ada catatan';
+
+  const customerProfileCard = (
+    <section className="card">
+      <div className="card-head"><div><h3><User size={17} /> Pelanggan</h3><p>Informasi kontak &amp; order.</p></div></div>
+      <div className="customer-profile">
+        <Avatar name={order.customer_name} size={44} />
+        <div><strong>{order.customer_name}</strong><span>{order.customer_company || 'Pelanggan umum'}</span><span>{order.customer_phone}</span></div>
+        <span className={`badge badge-${order.customer_category === 'prioritas' ? 'amber' : order.customer_category === 'reseller' ? 'indigo' : 'gray'}`}>{order.customer_category || 'umum'}</span>
+      </div>
+      {order.customer_address && <p className="address">{order.customer_address}</p>}
+      <div className="card-actions">
+        {canWa ? (
+          <Button size="sm" variant="secondary" icon={<MessageCircle size={14} />} onClick={openCrmChat}>Chat WA CRM</Button>
+        ) : (
+          <a className="btn btn-secondary btn-sm" href={`https://wa.me/${String(order.customer_phone).replace(/^0/, '62').replace(/\D/g, '')}`} target="_blank" rel="noreferrer"><MessageCircle size={14} /> Chat WA</a>
+        )}
+        {order.links?.self && (
+          <a className="btn btn-ghost btn-sm" href={order.links.self} target="_blank" rel="noreferrer"><ExternalLink size={14} /> Buka portal</a>
+        )}
+      </div>
+
+      {isFinishingRole ? (
+        <div className="order-meta-list">
+          <div><span>Prioritas</span><b className={order.priority === 'express' ? 'text-danger' : ''}>{order.priority}</b></div>
+          <div><span>Waktu ACC desain</span><b>{approvedTimeLabel}</b></div>
+          <div><span>Deadline produksi</span><b>{order.deadline ? fmtDate(order.deadline) : 'Tanpa deadline'}</b></div>
+          {latestStage && <div><span>Aktivitas terakhir</span><b>{latestStage.title}</b></div>}
+        </div>
+      ) : (preProduction || order.status === 'siap_diambil') && (
+        <div className="order-action-block">
+          <div className="card-head"><div><h3><ShieldCheck size={17} /> Aksi Order</h3><p>Kontrol khusus admin.</p></div></div>
+          <div className="stack-sm">
+            {canAdmin && order.status === 'siap_diambil' && <Button icon={<Truck size={15} />} onClick={() => { setPickup({ pickup_name: order.customer_name, pickup_phone: order.customer_phone, note: '' }); setPickupOpen(true); }}>Serah Terima & Selesai</Button>}
+            {canAdmin && preProduction && <Button variant="secondary" icon={<Pencil size={15} />} onClick={openEditModal}>Edit Detail & Item</Button>}
+            {canAdmin && preProduction && <Button variant="danger" icon={<XCircle size={15} />} onClick={() => { setCancelReason(''); setCancelRefund(Number(order.paid) > 0); setCancelOpen(true); }}>Batalkan Order</Button>}
+            {!canAdmin && <p className="muted small">Aksi administrasi hanya tersedia untuk admin.</p>}
+          </div>
+          <div className="order-meta-list">
+            <div><span>Prioritas</span><b className={order.priority === 'express' ? 'text-danger' : ''}>{order.priority}</b></div>
+            <div><span>Deadline produksi</span><b>{order.deadline ? fmtDate(order.deadline) : '—'}</b></div>
+            <div><span>Jatuh tempo</span><b>{order.due_date ? fmtDate(order.due_date) : '—'}</b></div>
+            {latestStage && <div><span>Aktivitas terakhir</span><b>{latestStage.title}</b></div>}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+
+  const previewOrderCard = canSeePreview ? (
+    <section className="card">
+      <div className="card-head">
+        <div><h3><FileImage size={17} /> Preview Order</h3><p>Satu preview mewakili seluruh order.</p></div>
+        {order.preview_active && <span className="badge badge-teal">v{order.preview_active.version}</span>}
+      </div>
+      {isFinishingRole ? (
+        <div className="finishing-order-preview">
+          {orderPreviewUrl ? (
+            <a href={orderPreviewUrl} target="_blank" rel="noreferrer" className="finishing-order-preview-link" title="Buka gambar ukuran penuh">
+              <img src={orderPreviewUrl} alt="Preview order" className="finishing-order-preview-img" />
+            </a>
+          ) : (
+            <div className="finishing-card-preview-empty">
+              <FileImage size={26} />
+              <span>Belum ada preview order</span>
+            </div>
+          )}
+          <div className="finishing-preview-meta">
+            <div>
+              <span>Waktu ACC Desain</span>
+              <strong>{approvedTimeLabel}</strong>
+            </div>
+            <div>
+              <span>Waktu Deadline</span>
+              <strong className={order.priority === 'express' ? 'text-danger' : ''}>
+                {order.deadline ? fmtDate(order.deadline) : 'Tanpa deadline'}
+              </strong>
+            </div>
+            <div className="finishing-preview-note">
+              <span>Catatan</span>
+              <strong>{orderPreviewNote}</strong>
+            </div>
+          </div>
+          {(order.previews || []).length > 1 && (
+            <div className="preview-history">
+              {(order.previews || []).map((rev) => (
+                <a key={rev.id} href={rev.file_url} target="_blank" rel="noreferrer" className={`preview-history-item ${Number(rev.is_active) === 1 ? 'active' : ''}`} title={`Versi ${rev.version}`}>
+                  <img src={rev.file_url} alt={`Preview v${rev.version}`} />
+                  <span>v{rev.version}</span>
+                </a>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : order.preview_active ? (
+        <div className="order-preview">
+          <a href={order.preview_active.file_url} target="_blank" rel="noreferrer"><img src={order.preview_active.file_url} alt="Preview order" /></a>
+          <div>
+            <strong>Preview aktif v{order.preview_active.version}</strong>
+            <span className="muted small">{fmtDateTime(order.preview_active.created_at)}</span>
+            {order.preview_active.note && <p>{order.preview_active.note}</p>}
+            {(order.previews || []).length > 1 && (
+              <div className="preview-history">
+                {(order.previews || []).map((rev) => (
+                  <a key={rev.id} href={rev.file_url} target="_blank" rel="noreferrer" className={`preview-history-item ${Number(rev.is_active) === 1 ? 'active' : ''}`} title={`Versi ${rev.version}`}>
+                    <img src={rev.file_url} alt={`Preview v${rev.version}`} />
+                    <span>v{rev.version}</span>
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <p className="muted">Belum ada preview order.</p>
+      )}
+    </section>
+  ) : null;
 
   return (
     <div className="stack-lg">
@@ -343,6 +468,9 @@ export default function OrderDetailPage() {
           <p>{order.customer_name} {order.customer_company ? `• ${order.customer_company}` : ''} • dibuat {fmtDateTime(order.created_at)} oleh {order.creator_name || 'Admin'}</p>
         </div>
         <div className="detail-actions">
+          {isFinishingRole && ['antrean_finishing', 'proses_finishing'].includes(order.status) && (
+            <Button variant="primary" size="sm" icon={<PackageCheck size={15} />} onClick={() => navigate('/finishing')}>Finishing &amp; Packing</Button>
+          )}
           {canAdmin && preProduction && <Button variant="secondary" size="sm" icon={<Pencil size={15} />} onClick={openEditModal}>Edit Order</Button>}
           {canAdmin && <Button variant="secondary" size="sm" icon={<Copy size={15} />} onClick={() => navigate(`/orders/new?repeat=${order.id}`)}>Duplikat</Button>}
           {canFinance && <Button variant="secondary" size="sm" icon={<ReceiptText size={15} />} onClick={() => navigate(`/nota/${order.id}`)}>Nota</Button>}
@@ -369,77 +497,96 @@ export default function OrderDetailPage() {
         </div>
       )}
 
-      <div className="detail-grid">
+      <div className={`detail-grid ${isFinishingRole ? 'is-finishing-layout' : ''}`}>
         <div className="stack">
+          {isFinishingRole && customerProfileCard}
+          {isFinishingRole && previewOrderCard}
+
           <section className="card">
             <div className="card-head">
               <div><h3><ShoppingBag size={17} /> Detail Item</h3><p>{order.items.length} item • ukuran netto & kotor (ekstra finishing).</p></div>
               <span className="badge badge-gray">{order.items.reduce((sum, i) => sum + Number(i.qty), 0)} qty</span>
             </div>
-            <div className="item-list">
-              {order.items.map((item) => {
-                const isFinishingRole = role === 'finishing';
-                const finishingLabel = item.finishing_name || 'Tanpa Finishing';
-                const hasFinishing = Boolean(item.finishing_name && item.finishing_name.toLowerCase() !== 'tanpa finishing');
-                const extra = finishExtra(item);
-                const gross = grossSize(item);
-                return (
-                  <div className="item-row" key={item.id}>
-                    <Thumb src={item.preview_url} size={66} alt={item.name} />
-                    <div className="item-row-main">
-                      <div className="item-row-title">
-                        <strong>{item.name}</strong>
-                        <ItemStatusBadge status={item.status} />
-                        {Number(item.revision_count) > 0 && <Badge tone="orange">Revisi {item.revision_count}×</Badge>}
-                      </div>
-                      {isFinishingRole ? (
-                        <div className="finishing-specs">
-                          <div className="finishing-spec is-size">
-                            <span className="finishing-spec-label"><Ruler size={12} /> Ukuran</span>
-                            <strong className="finishing-spec-val">{itemSize(item)}</strong>
-                            {(extra || gross !== '—') && (
-                              <span className="finishing-spec-sub">{extra ? `Ekstra ${extra}` : `Kotor ${gross}`}</span>
-                            )}
-                          </div>
-                          <div className={`finishing-spec is-finishing ${hasFinishing ? 'has-finishing' : ''}`}>
-                            <span className="finishing-spec-label"><Scissors size={12} /> Jenis Finishing</span>
-                            <strong className="finishing-spec-val">{finishingLabel}</strong>
-                          </div>
-                          <div className="finishing-spec is-qty">
-                            <span className="finishing-spec-label"><Layers size={12} /> Qty</span>
-                            <strong className="finishing-spec-val">{item.qty} pcs</strong>
-                            <span className={`finishing-spec-sub ${Number(item.printed_qty) >= Number(item.qty) ? 'text-green' : 'text-amber'}`}>
-                              Cetak {item.printed_qty || 0}/{item.qty}
-                            </span>
-                          </div>
+            {isFinishingRole ? (
+              <div className="finishing-detail-list">
+                {order.items.map((item, idx) => {
+                  const finishingLabel = item.finishing_name || 'Tanpa Finishing';
+                  const hasFinishing = Boolean(item.finishing_name && item.finishing_name.toLowerCase() !== 'tanpa finishing');
+                  const extra = finishExtra(item);
+                  const gross = grossSize(item);
+                  const printedOk = Number(item.printed_qty) >= Number(item.qty);
+                  return (
+                    <article className="finishing-detail-item" key={item.id}>
+                      <div className="finishing-detail-item-head">
+                        <span className="finishing-item-no">#{idx + 1}</span>
+                        <div className="finishing-detail-item-title">
+                          <strong>{item.name}</strong>
                         </div>
-                      ) : (
+                        <ItemStatusBadge status={item.status} />
+                      </div>
+                      <div className="finishing-detail-pair">
+                        <div className="finishing-detail-box">
+                          <span className="finishing-spec-label"><Ruler size={12} /> Ukuran</span>
+                          <strong className="finishing-spec-val">{itemSize(item)}</strong>
+                          {(extra || gross !== '—') && (
+                            <span className="finishing-spec-sub">{extra ? `Ekstra ${extra}` : `Kotor ${gross}`}</span>
+                          )}
+                        </div>
+                        <div className="finishing-detail-box">
+                          <span className="finishing-spec-label"><Layers size={12} /> Qty</span>
+                          <strong className="finishing-spec-val">{item.qty} pcs</strong>
+                          <span className={`finishing-spec-sub ${printedOk ? 'text-green' : 'text-amber'}`}>
+                            Cetak {item.printed_qty || 0}/{item.qty}
+                          </span>
+                        </div>
+                      </div>
+                      <div className={`finishing-detail-finishing ${hasFinishing ? 'has-finishing' : ''}`}>
+                        <span className="finishing-spec-label"><Scissors size={12} /> Jenis Finishing</span>
+                        <strong>{finishingLabel}</strong>
+                      </div>
+                      {item.notes && <p className="item-note">{item.notes}</p>}
+                    </article>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="item-list">
+                {order.items.map((item) => {
+                  const extra = finishExtra(item);
+                  const gross = grossSize(item);
+                  return (
+                    <div className="item-row" key={item.id}>
+                      <Thumb src={item.preview_url} size={66} alt={item.name} />
+                      <div className="item-row-main">
+                        <div className="item-row-title">
+                          <strong>{item.name}</strong>
+                          <ItemStatusBadge status={item.status} />
+                          {Number(item.revision_count) > 0 && <Badge tone="orange">Revisi {item.revision_count}×</Badge>}
+                        </div>
                         <div className="item-meta">
                           <span><Ruler size={13} /> Netto {itemSize(item)}</span>
                           <span>Kotor {gross}</span>
                           <span>Finishing: {item.finishing_name || '—'}</span>
                           {extra && <span className="text-teal">Ekstra {extra}</span>}
                         </div>
-                      )}
-                      {item.notes && <p className="item-note">{item.notes}</p>}
-                      <div className="item-file-actions">
-                        {item.preview_url && <a className="text-link" href={item.preview_url} target="_blank" rel="noreferrer"><FileImage size={13} /> Preview</a>}
-                        {item.file_print && <a className="text-link" href={item.file_print} target="_blank" rel="noreferrer"><Download size={13} /> File cetak</a>}
-                        {canDesign && !locked && (
-                          <>
-                            <button className="text-link" onClick={() => { setUpload({ mode: 'preview', item }); setUploadFile(null); setUploadNote(''); }}>
-                              <Upload size={13} /> {item.preview_url ? 'Ganti preview' : 'Upload preview'}
-                            </button>
-                            {(['disetujui', 'siap_cetak'].includes(item.status) || order.design_status === 'disetujui') && (
-                              <button className="text-link" onClick={() => { setUpload({ mode: 'ready', item }); setUploadFile(null); }}>
-                                <FileCheck2 size={13} /> {item.file_print ? 'Ganti TIF' : 'Upload TIF & siap'}
+                        {item.notes && <p className="item-note">{item.notes}</p>}
+                        <div className="item-file-actions">
+                          {item.preview_url && <a className="text-link" href={item.preview_url} target="_blank" rel="noreferrer"><FileImage size={13} /> Preview</a>}
+                          {item.file_print && <a className="text-link" href={item.file_print} target="_blank" rel="noreferrer"><Download size={13} /> File cetak</a>}
+                          {canDesign && !locked && (
+                            <>
+                              <button className="text-link" onClick={() => { setUpload({ mode: 'preview', item }); setUploadFile(null); setUploadNote(''); }}>
+                                <Upload size={13} /> {item.preview_url ? 'Ganti preview' : 'Upload preview'}
                               </button>
-                            )}
-                          </>
-                        )}
+                              {(['disetujui', 'siap_cetak'].includes(item.status) || order.design_status === 'disetujui') && (
+                                <button className="text-link" onClick={() => { setUpload({ mode: 'ready', item }); setUploadFile(null); }}>
+                                  <FileCheck2 size={13} /> {item.file_print ? 'Ganti TIF' : 'Upload TIF & siap'}
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                    {!isFinishingRole && (
                       <div className="item-row-price">
                         {canFinance ? (
                           <>
@@ -451,11 +598,11 @@ export default function OrderDetailPage() {
                           <span className="badge badge-gray">{item.qty} qty</span>
                         )}
                       </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </section>
 
           {canSeeDesignPanel && (
@@ -503,33 +650,7 @@ export default function OrderDetailPage() {
           </section>
           )}
 
-          {canSeePreview && (
-            <section className="card">
-              <div className="card-head"><div><h3><FileImage size={17} /> Preview Order</h3><p>Satu preview mewakili seluruh order.</p></div>{order.preview_active && <span className="badge badge-teal">v{order.preview_active.version}</span>}</div>
-              {order.preview_active ? (
-                <div className="order-preview">
-                  <a href={order.preview_active.file_url} target="_blank" rel="noreferrer"><img src={order.preview_active.file_url} alt="Preview order" /></a>
-                  <div>
-                    <strong>Preview aktif v{order.preview_active.version}</strong>
-                    <span className="muted small">{fmtDateTime(order.preview_active.created_at)}</span>
-                    {order.preview_active.note && <p>{order.preview_active.note}</p>}
-                    {(order.previews || []).length > 1 && (
-                      <div className="preview-history">
-                        {(order.previews || []).map((rev) => (
-                          <a key={rev.id} href={rev.file_url} target="_blank" rel="noreferrer" className={`preview-history-item ${Number(rev.is_active) === 1 ? 'active' : ''}`} title={`Versi ${rev.version}`}>
-                            <img src={rev.file_url} alt={`Preview v${rev.version}`} />
-                            <span>v{rev.version}</span>
-                          </a>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <p className="muted">Belum ada preview order.</p>
-              )}
-            </section>
-          )}
+          {!isFinishingRole && previewOrderCard}
 
           {(order.attachments || []).length > 0 && (
             <section className="card">
@@ -580,7 +701,7 @@ export default function OrderDetailPage() {
           <section className="card">
             <div className="card-head"><div><h3><Clock size={17} /> Timeline Produksi</h3><p>Jejak setiap tahap dari order hingga selesai.</p></div><span className="badge badge-teal">{order.timeline.length} aktivitas</span></div>
             <div className="timeline">
-              {[...order.timeline].reverse().map((event, index) => (
+              {[...order.timeline].reverse().map((event) => (
                 <div className="timeline-item" key={event.id}>
                   <span className={`timeline-dot stage-${event.stage}`} />
                   <div>
@@ -619,6 +740,7 @@ export default function OrderDetailPage() {
           )}
         </div>
 
+        {!isFinishingRole && (
         <aside className="stack">
           {canFinance && (
             <section className="card qr-card">
@@ -638,43 +760,7 @@ export default function OrderDetailPage() {
             </section>
           )}
 
-          <section className="card">
-            <div className="card-head"><div><h3><User size={17} /> Pelanggan</h3><p>Informasi kontak & portal.</p></div></div>
-            <div className="customer-profile">
-              <Avatar name={order.customer_name} size={44} />
-              <div><strong>{order.customer_name}</strong><span>{order.customer_company || 'Pelanggan umum'}</span><span>{order.customer_phone}</span></div>
-              <span className={`badge badge-${order.customer_category === 'prioritas' ? 'amber' : order.customer_category === 'reseller' ? 'indigo' : 'gray'}`}>{order.customer_category || 'umum'}</span>
-            </div>
-            {order.customer_address && <p className="address">{order.customer_address}</p>}
-            <div className="card-actions">
-              {canWa ? (
-                <Button size="sm" variant="secondary" icon={<MessageCircle size={14} />} onClick={openCrmChat}>Chat WA CRM</Button>
-              ) : (
-                <a className="btn btn-secondary btn-sm" href={`https://wa.me/${String(order.customer_phone).replace(/^0/, '62').replace(/\D/g, '')}`} target="_blank" rel="noreferrer"><MessageCircle size={14} /> Chat WA</a>
-              )}
-              {order.links?.self && (
-                <a className="btn btn-ghost btn-sm" href={order.links.self} target="_blank" rel="noreferrer"><ExternalLink size={14} /> Buka portal</a>
-              )}
-            </div>
-
-            {(preProduction || order.status === 'siap_diambil') && (
-              <div className="order-action-block">
-                <div className="card-head"><div><h3><ShieldCheck size={17} /> Aksi Order</h3><p>Kontrol khusus admin.</p></div></div>
-                <div className="stack-sm">
-                  {canAdmin && order.status === 'siap_diambil' && <Button icon={<Truck size={15} />} onClick={() => { setPickup({ pickup_name: order.customer_name, pickup_phone: order.customer_phone, note: '' }); setPickupOpen(true); }}>Serah Terima & Selesai</Button>}
-                  {canAdmin && preProduction && <Button variant="secondary" icon={<Pencil size={15} />} onClick={openEditModal}>Edit Detail & Item</Button>}
-                  {canAdmin && preProduction && <Button variant="danger" icon={<XCircle size={15} />} onClick={() => { setCancelReason(''); setCancelRefund(Number(order.paid) > 0); setCancelOpen(true); }}>Batalkan Order</Button>}
-                  {!canAdmin && <p className="muted small">Aksi administrasi hanya tersedia untuk admin.</p>}
-                </div>
-                <div className="order-meta-list">
-                  <div><span>Prioritas</span><b className={order.priority === 'express' ? 'text-danger' : ''}>{order.priority}</b></div>
-                  <div><span>Deadline produksi</span><b>{order.deadline ? fmtDate(order.deadline) : '—'}</b></div>
-                  <div><span>Jatuh tempo</span><b>{order.due_date ? fmtDate(order.due_date) : '—'}</b></div>
-                  {latestStage && <div><span>Aktivitas terakhir</span><b>{latestStage.title}</b></div>}
-                </div>
-              </div>
-            )}
-          </section>
+          {customerProfileCard}
 
           {canFinance && (
             <section className="card payment-card">
@@ -724,6 +810,7 @@ export default function OrderDetailPage() {
             </section>
           )}
         </aside>
+        )}
       </div>
 
       <Modal

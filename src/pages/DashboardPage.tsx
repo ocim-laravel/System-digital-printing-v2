@@ -2,17 +2,17 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Activity, AlertTriangle, ArrowRight, ArrowUpRight, BadgeCheck, Boxes, CalendarDays, CheckCircle2, Clock,
-  Compass, Palette, PackageCheck, Plus, Printer, ReceiptText, Ruler, ShoppingBag, Sparkles, TrendingUp, Users, Wallet, Wrench,
+  Compass, Layers, Palette, PackageCheck, Plus, Printer, ReceiptText, Ruler, ShoppingBag, Sparkles, TrendingUp, Users, Wallet, Wrench,
 } from 'lucide-react';
 import { useAdvertising } from '../context/AdvertisingContext';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { api } from '../lib/api';
 import type { Order } from '../lib/types';
-import { fmtDate, greeting, orderProgress, ORDER_STATUS, relativeTime, ROLE_LABEL, rp, todayISO } from '../lib/format';
+import { fmtDate, greeting, orderProgress, ORDER_STATUS, relativeTime, rp, todayISO } from '../lib/format';
 import { useRealtime } from '../lib/realtime';
 import {
-  BarChart, Button, Empty, OrderStatusBadge, PageLoader, ProgressBar,
+  BarChart, Button, Empty, OrderStatusBadge, PageLoader, ProgressBar, Thumb,
 } from '../components/ui';
 import { AdvStatusBadge } from './advertising/shared';
 
@@ -41,24 +41,31 @@ export default function DashboardPage() {
   const toast = useToast();
   const navigate = useNavigate();
   const [data, setData] = useState<DashboardData | null>(null);
+  const [finishingOrders, setFinishingOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
+  const role = user?.role || 'admin';
 
   const load = useCallback(async () => {
     try {
-      setData(await api<DashboardData>('/api/dashboard'));
+      const [dashRes, finRes] = await Promise.all([
+        api<DashboardData>('/api/dashboard'),
+        role === 'finishing' ? api<{ orders: Order[] }>('/api/finishing/queue') : Promise.resolve(null),
+      ]);
+      setData(dashRes);
+      if (finRes) setFinishingOrders(finRes.orders || []);
     } catch (error) {
       toast.error('Gagal memuat dashboard', (error as Error).message);
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, [toast, role]);
 
   useEffect(() => { load(); }, [load]);
   useRealtime(() => load(), [load]);
 
   if (loading || !data) return <PageLoader label="Menyiapkan dashboard..." />;
-  const role = user?.role || 'admin';
   const isAdvOnly = role === 'advertising';
+  const isFinishing = role === 'finishing';
   const canFinance = ['super_admin', 'owner', 'admin'].includes(role);
   const s = data.stats;
   const chartData = data.chart.map((item) => ({
@@ -104,10 +111,28 @@ export default function DashboardPage() {
         ]
         : role === 'finishing'
           ? [
-            { label: 'Antrean finishing', value: s.finishing_queue, sub: 'Item menunggu finishing', icon: <PackageCheck size={20} />, tone: 'indigo' },
-            { label: 'Siap diambil', value: s.ready_pickup, sub: 'Sudah dipacking', icon: <CheckCircle2 size={20} />, tone: 'green' },
-            { label: 'Order aktif', value: s.active_orders, sub: 'Sedang berjalan', icon: <Activity size={20} />, tone: 'teal' },
-            { label: 'Antrean cetak', value: s.print_queue, sub: 'Menunggu dari operator', icon: <Printer size={20} />, tone: 'blue' },
+            {
+              label: 'Selesai cetak (Antrean)',
+              value: finishingOrders.filter((o) => o.status === 'antrean_finishing').length,
+              sub: 'Siap diterima finishing',
+              icon: <Printer size={20} />,
+              tone: 'blue',
+            },
+            {
+              label: 'Sedang dikerjakan',
+              value: finishingOrders.filter((o) => o.status === 'proses_finishing').length,
+              sub: 'Dalam proses finishing',
+              icon: <PackageCheck size={20} />,
+              tone: 'indigo',
+            },
+            {
+              label: 'Total qty item',
+              value: finishingOrders.reduce((sum, o) => sum + o.items.reduce((acc, i) => acc + Number(i.qty || 0), 0), 0),
+              sub: `${finishingOrders.length} order harus dikerjakan`,
+              icon: <Layers size={20} />,
+              tone: 'teal',
+            },
+            { label: 'Siap diambil', value: s.ready_pickup, sub: 'Sudah selesai packing', icon: <CheckCircle2 size={20} />, tone: 'green' },
           ]
           : role === 'advertising'
             ? [
@@ -159,6 +184,11 @@ export default function DashboardPage() {
                 <Button variant="dark" icon={<Wrench size={16} />} onClick={() => navigate('/advertising')}>SPK Advertising</Button>
                 <Button variant="ghost" icon={<Compass size={16} />} onClick={() => navigate('/advertising/tasks')}>Survei & Tugas Tim</Button>
               </>
+            ) : isFinishing ? (
+              <>
+                <Button variant="dark" icon={<PackageCheck size={16} />} onClick={() => navigate('/finishing')}>Finishing & Packing</Button>
+                <Button variant="ghost" icon={<Activity size={16} />} onClick={() => navigate('/production')}>Monitoring Produksi</Button>
+              </>
             ) : (
               <Button variant="ghost" icon={<ScrollIcon />} onClick={() => navigate('/orders')}>Lihat Semua Order</Button>
             )}
@@ -202,7 +232,7 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {!isAdvOnly && (s.overdue_deadline > 0 || s.due_soon > 0 || s.stuck_orders > 0) && (
+      {!isAdvOnly && !isFinishing && (s.overdue_deadline > 0 || s.due_soon > 0 || s.stuck_orders > 0) && (
         <section className="deadline-alerts">
           <button className={`deadline-chip ${s.overdue_deadline > 0 ? 'danger' : ''}`} onClick={() => navigate('/orders?overdue=1')}>
             <AlertTriangle size={18} />
@@ -222,27 +252,33 @@ export default function DashboardPage() {
         </section>
       )}
 
-      {!isAdvOnly && data.overdue_orders?.length > 0 && (
-        <section className="card overdue-card">
-          <div className="card-head">
-            <div><h3><AlertTriangle size={17} /> Perlu tindakan — lewat deadline</h3><p>Order aktif yang sudah melewati tanggal deadline.</p></div>
-            <Button variant="ghost" size="sm" onClick={() => navigate('/orders?overdue=1')}>Lihat semua <ArrowRight size={14} /></Button>
-          </div>
-          <div className="overdue-list">
-            {data.overdue_orders.map((order) => (
-              <button key={order.id} className="overdue-item" onClick={() => navigate(`/orders/${order.id}`)}>
-                <span className="overdue-days">{order.days_late} hari</span>
-                <div>
-                  <strong>{order.no_nota}</strong>
-                  <span>{order.customer_name} • deadline {fmtDate(order.deadline)}</span>
-                </div>
-                <OrderStatusBadge status={order.status} />
-                <ArrowRight size={15} />
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
+      {!isAdvOnly && (() => {
+        const visibleOverdue = isFinishing
+          ? (data.overdue_orders || []).filter((o) => ['antrean_finishing', 'proses_finishing'].includes(o.status))
+          : (data.overdue_orders || []);
+        if (!visibleOverdue.length) return null;
+        return (
+          <section className="card overdue-card">
+            <div className="card-head">
+              <div><h3><AlertTriangle size={17} /> Perlu tindakan — lewat deadline</h3><p>{isFinishing ? 'Order finishing yang sudah melewati deadline.' : 'Order aktif yang sudah melewati tanggal deadline.'}</p></div>
+              {!isFinishing && <Button variant="ghost" size="sm" onClick={() => navigate('/orders?overdue=1')}>Lihat semua <ArrowRight size={14} /></Button>}
+            </div>
+            <div className="overdue-list">
+              {visibleOverdue.map((order) => (
+                <button key={order.id} className="overdue-item" onClick={() => navigate(`/orders/${order.id}`)}>
+                  <span className="overdue-days">{order.days_late} hari</span>
+                  <div>
+                    <strong>{order.no_nota}</strong>
+                    <span>{order.customer_name} • deadline {fmtDate(order.deadline)}</span>
+                  </div>
+                  <OrderStatusBadge status={order.status} />
+                  <ArrowRight size={15} />
+                </button>
+              ))}
+            </div>
+          </section>
+        );
+      })()}
 
       <div className="stat-grid">
         {kpis.map((kpi) => (
@@ -331,6 +367,82 @@ export default function DashboardPage() {
             </div>
           </section>
         </div>
+      ) : isFinishing ? (
+        <section className="card">
+          <div className="card-head">
+            <div>
+              <h3><PackageCheck size={17} /> Order Selesai Cetak — Harus Dikerjakan Finishing</h3>
+              <p>Menampilkan order berstatus selesai cetak (antrean finishing) dan yang sedang dikerjakan oleh divisi finishing.</p>
+            </div>
+            <Button variant="soft" size="sm" onClick={() => navigate('/finishing')}>
+              Buka Finishing &amp; Packing <ArrowRight size={14} />
+            </Button>
+          </div>
+
+          {finishingOrders.length === 0 ? (
+            <Empty
+              icon={<PackageCheck size={28} />}
+              title="Belum ada order selesai cetak"
+              message="Order otomatis muncul di sini setelah operator cetak menyelesaikan proses cetak."
+            />
+          ) : (
+            <div className="finishing-dash-grid">
+              {finishingOrders.map((order) => {
+                const previewUrl = order.preview_active?.file_url || order.items.find((i) => i.preview_url)?.preview_url || null;
+                const totalQty = order.items.reduce((sum, i) => sum + Number(i.qty || 0), 0);
+                const finishTypes = new Set(
+                  order.items
+                    .map((i) => (i.finishing_name || '').trim())
+                    .filter((n) => n && n.toLowerCase() !== 'tanpa finishing'),
+                );
+                const waiting = order.status === 'antrean_finishing';
+                return (
+                  <article className="finishing-dash-card" key={order.id}>
+                    <div className="finishing-dash-head">
+                      <Thumb src={previewUrl} size={58} alt={order.no_nota} />
+                      <div className="finishing-dash-title">
+                        <div className="row-gap">
+                          <strong>{order.no_nota}</strong>
+                          <OrderStatusBadge status={order.status} />
+                          {order.priority === 'express' && <span className="badge badge-orange">Express</span>}
+                        </div>
+                        <span>{order.customer_name}{order.customer_company ? ` • ${order.customer_company}` : ''}</span>
+                        <small className="muted">
+                          {waiting ? 'Selesai cetak — menunggu diterima finishing' : `Sedang dikerjakan${order.finisher_name ? ` (${order.finisher_name})` : ''}`}
+                        </small>
+                      </div>
+                    </div>
+
+                    <div className="finishing-card-summary">
+                      <div className="finishing-summary-box">
+                        <span>Jumlah Item</span>
+                        <strong>{order.items.length} item ({totalQty} pcs)</strong>
+                      </div>
+                      <div className="finishing-summary-box">
+                        <span>Jenis Finishing</span>
+                        <strong>{finishTypes.size > 0 ? `${finishTypes.size} jenis` : 'Tanpa Finishing'}</strong>
+                      </div>
+                    </div>
+
+                    <div className="finishing-dash-foot">
+                      <span className="muted small">
+                        <Clock size={12} style={{ verticalAlign: 'middle' }} /> Deadline: <b>{order.deadline ? fmtDate(order.deadline) : '—'}</b>
+                      </span>
+                      <div className="row-gap">
+                        <Button variant="secondary" size="sm" onClick={() => navigate(`/orders/${order.id}`)}>
+                          Detail Order
+                        </Button>
+                        <Button size="sm" onClick={() => navigate('/finishing')}>
+                          {waiting ? 'Kerjakan' : 'Packing'} <ArrowRight size={14} />
+                        </Button>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
       ) : (
         <>
           <div className="dashboard-grid">

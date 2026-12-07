@@ -35,6 +35,7 @@ export default function ProductionPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [onlyExpress, setOnlyExpress] = useState(false);
+  const isReadOnly = user?.role === 'finishing';
   const canFinance = ['super_admin', 'admin', 'owner'].includes(user?.role || '');
 
   const load = useCallback(async () => {
@@ -74,6 +75,15 @@ export default function ProductionPage() {
         actions={<button className="btn btn-secondary btn-sm" onClick={load}><RefreshCw size={15} /><span>Muat ulang</span></button>}
       />
 
+      {isReadOnly && (
+        <div className="alert alert-indigo">
+          <Activity size={17} />
+          <div>
+            <strong>Mode Pantau (Baca Saja):</strong> Role Finishing hanya dapat melihat progres produksi di halaman monitoring tanpa mengubah data atau membuka aksi lain.
+          </div>
+        </div>
+      )}
+
       <div className="mini-stats">
         <div className="mini-stat"><span><Activity size={16} /> Order aktif</span><strong>{totalActive}</strong></div>
         <div className="mini-stat"><span><Printer size={16} /> Dalam proses</span><strong>{wip}</strong></div>
@@ -97,32 +107,43 @@ export default function ProductionPage() {
                 <Badge tone={column.tone}>{orders.length}</Badge>
               </div>
               <div className="board-cards">
-                {orders.map((order) => (
-                  <button className="board-card" key={order.id} onClick={() => navigate(`/orders/${order.id}`)}>
-                    <div className="board-card-top">
-                      <strong>{canFinance ? order.no_nota : order.customer_name}</strong>
-                      {order.priority === 'express' && <span className="badge badge-orange">Express</span>}
-                    </div>
-                    {canFinance && <span className="board-customer">{order.customer_name}</span>}
-                    <span className="board-company">{order.customer_company || 'Pelanggan umum'}</span>
-                    <div className="board-items">
-                      {order.items.slice(0, 3).map((item) => (
-                        <div key={item.id} className="board-item">
-                          <Thumb src={item.preview_url} size={30} />
-                          <span>{item.name}</span>
-                          <b>{item.qty}×</b>
-                        </div>
-                      ))}
-                      {order.items.length > 3 && <span className="board-more">+{order.items.length - 3} item lain</span>}
-                    </div>
-                    <OrderStatusBadge status={order.status} />
-                    <ProgressBar value={orderProgress(order)} />
-                    <div className="board-foot">
-                      <span><Clock size={12} /> {order.deadline ? fmtDate(order.deadline) : 'Tanpa deadline'}</span>
-                      {canFinance ? <b>{rp(order.total)}</b> : <span>{order.items.length} item</span>}
-                    </div>
-                  </button>
-                ))}
+                {orders.map((order) => {
+                  const content = (
+                    <>
+                      <div className="board-card-top">
+                        <strong>{canFinance ? order.no_nota : order.customer_name}</strong>
+                        {order.priority === 'express' && <span className="badge badge-orange">Express</span>}
+                      </div>
+                      {canFinance && <span className="board-customer">{order.customer_name}</span>}
+                      <span className="board-company">{order.customer_company || 'Pelanggan umum'}</span>
+                      <div className="board-items">
+                        {order.items.slice(0, 3).map((item) => (
+                          <div key={item.id} className="board-item">
+                            <Thumb src={item.preview_url} size={30} />
+                            <span>{item.name}</span>
+                            <b>{item.qty}×</b>
+                          </div>
+                        ))}
+                        {order.items.length > 3 && <span className="board-more">+{order.items.length - 3} item lain</span>}
+                      </div>
+                      <OrderStatusBadge status={order.status} />
+                      <ProgressBar value={orderProgress(order)} />
+                      <div className="board-foot">
+                        <span><Clock size={12} /> {order.deadline ? fmtDate(order.deadline) : 'Tanpa deadline'}</span>
+                        {canFinance ? <b>{rp(order.total)}</b> : <span>{order.items.length} item</span>}
+                      </div>
+                    </>
+                  );
+                  return isReadOnly ? (
+                    <article className="board-card is-readonly" key={order.id}>
+                      {content}
+                    </article>
+                  ) : (
+                    <button className="board-card" key={order.id} onClick={() => navigate(`/orders/${order.id}`)}>
+                      {content}
+                    </button>
+                  );
+                })}
                 {orders.length === 0 && <div className="board-empty">Tidak ada order</div>}
               </div>
             </section>
@@ -142,19 +163,23 @@ export default function ProductionPage() {
                 <th>Progress</th>
                 <th>Deadline</th>
                 {canFinance && <th>Total</th>}
-                <th />
+                {!isReadOnly && <th />}
               </tr>
             </thead>
             <tbody>
               {filtered.map((order) => (
-                <tr key={order.id} className="clickable" onClick={() => navigate(`/orders/${order.id}`)}>
+                <tr
+                  key={order.id}
+                  className={isReadOnly ? undefined : 'clickable'}
+                  onClick={isReadOnly ? undefined : () => navigate(`/orders/${order.id}`)}
+                >
                   {canFinance && <td><strong>{order.no_nota}</strong></td>}
                   <td>{order.customer_name}<div className="cell-sub">{order.customer_company || '—'}</div></td>
                   <td><OrderStatusBadge status={order.status} /></td>
                   <td className="progress-cell"><ProgressBar value={orderProgress(order)} label={`${orderProgress(order)}%`} /></td>
                   <td>{order.deadline ? fmtDate(order.deadline) : '—'}</td>
                   {canFinance && <td className="money">{rp(order.total)}</td>}
-                  <td><ArrowRight size={16} /></td>
+                  {!isReadOnly && <td><ArrowRight size={16} /></td>}
                 </tr>
               ))}
             </tbody>
