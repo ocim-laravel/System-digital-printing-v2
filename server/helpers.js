@@ -168,7 +168,7 @@ export async function getOrderDetail(id) {
   order.links = {
     self: `${base}/self/c/${order.customer_token}`,
     approval: `${base}/acc/${order.approval_token}`,
-    verify: `${base}/verify/${order.no_nota}`,
+    verify: `${base}/verify/${order.verify_token || order.no_nota}`,
     pdf: `${base}/api/public/orders/${order.id}/nota.pdf?token=${order.customer_token}`,
   };
   order.can_download_nota = ['siap_diambil', 'selesai'].includes(order.status) && order.payment_status === 'lunas';
@@ -203,6 +203,8 @@ export function sanitizeForRole(order, role) {
   if (['admin', 'owner', 'super_admin'].includes(role)) return order;
   const clean = { ...order };
   for (const field of FINANCE_FIELDS) delete clean[field];
+  delete clean.nota_token;
+  delete clean.verify_token;
   delete clean.payments;
   delete clean.qrcodes;
   delete clean.links;
@@ -300,7 +302,7 @@ function buildMessage(template, ctx) {
     self: `${appUrl(settings)}/self/c/${customer?.access_token || order?.customer_token}`,
     approval: `${appUrl(settings)}/acc/${order?.approval_token}`,
     pdf: `${appUrl(settings)}/api/public/orders/${order?.id}/nota.pdf?token=${customer?.access_token || order?.customer_token}`,
-    verify: `${appUrl(settings)}/verify/${no}`,
+    verify: `${appUrl(settings)}/verify/${order?.verify_token || no}`,
   };
   const signature = `\n\n${settings.wa_signature || ''}\n— ${company}`;
   const header = `Halo *${nama}* 👋\n`;
@@ -508,6 +510,7 @@ export function sanitizePublicOrder(order) {
     due_date: order.due_date,
     deadline: order.deadline,
     approval_token: order.approval_token,
+    verify_token: order.verify_token,
     approved_name: order.approved_name,
     approved_at: order.approved_at,
     revision_note: order.revision_note,

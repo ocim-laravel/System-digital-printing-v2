@@ -78,14 +78,14 @@ export default function App() {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/self/c/:token" element={<CustomerPortalPage />} />
         <Route path="/acc/:token" element={<PublicApprovePage />} />
-        <Route path="/verify/:no_nota" element={<PublicVerifyPage />} />
+        <Route path="/verify/:token" element={<PublicVerifyPage />} />
 
         <Route path="/" element={<Protected><AppShell /></Protected>}>
           <Route index element={<DashboardPage />} />
           <Route path="orders" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'desainer', 'operator_cetak', 'finishing']}><OrdersPage /></RoleRoute>} />
           <Route path="orders/new" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><CreateOrderPage /></RoleRoute>} />
           <Route path="orders/:id" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'desainer', 'operator_cetak', 'finishing']}><OrderDetailPage /></RoleRoute>} />
-          <Route path="nota/:id" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><NotaPage /></RoleRoute>} />
+          <Route path="nota/:token" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><NotaPage /></RoleRoute>} />
           <Route path="customers" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><CustomersPage /></RoleRoute>} />
           <Route path="billing" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><BillingPage /></RoleRoute>} />
           <Route path="design" element={<RoleRoute roles={['super_admin', 'owner', 'desainer']}><DesignPage /></RoleRoute>} />

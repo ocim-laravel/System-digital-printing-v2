@@ -523,7 +523,7 @@ function PasswordModal({ open, onClose }: { open: boolean; onClose: () => void }
 }
 
 interface SearchResult {
-  orders: Array<{ id: number; no_nota: string; status: string; payment_status: string; total: number; paid: number; customer_name: string; customer_company?: string | null }>;
+  orders: Array<{ id: number; no_nota: string; nota_token?: string; status: string; payment_status: string; total: number; paid: number; customer_name: string; customer_company?: string | null }>;
   customers: Array<{ id: number; code: string; name: string; company?: string | null; phone: string; category: string }>;
 }
 
@@ -603,7 +603,7 @@ function QuickSearchModal({ open, onClose }: { open: boolean; onClose: () => voi
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm"
-                        onClick={(e) => { e.stopPropagation(); jump(`/nota/${order.id}`); }}
+                        onClick={(e) => { e.stopPropagation(); jump(`/nota/${order.nota_token || ''}`); }}
                       >
                         Nota
                       </button>

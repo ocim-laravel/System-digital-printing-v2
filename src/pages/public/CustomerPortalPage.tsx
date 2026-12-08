@@ -17,7 +17,7 @@ interface PublicOrder {
   id: number; no_nota: string; status: string; payment_status: string; design_status: string;
   subtotal: number; discount: number; tax_amount: number; total: number; paid: number; remaining: number;
   priority: string; notes?: string; design_brief?: string; due_date?: string; deadline?: string;
-  approval_token: string; approved_name?: string; approved_at?: string; revision_note?: string;
+  approval_token: string; verify_token?: string; approved_name?: string; approved_at?: string; revision_note?: string;
   picked_up_at?: string; created_at: string;
   customer: { name: string; phone: string; company?: string; address?: string; category?: string };
   items: PublicItem[];
@@ -253,7 +253,7 @@ export default function CustomerPortalPage() {
 
                   <div className="portal-order-foot">
                     <span><ShieldCheck size={14} /> Nota ini terverifikasi. Scan QR pada nota untuk cek keaslian.</span>
-                    <a className="text-link" href={`/verify/${order.no_nota}`} target="_blank" rel="noreferrer"><ExternalLink size={13} /> Verifikasi nota</a>
+                    <a className="text-link" href={order.links?.verify || `/verify/${order.verify_token || ''}`} target="_blank" rel="noreferrer"><ExternalLink size={13} /> Verifikasi nota</a>
                   </div>
                 </div>
               )}

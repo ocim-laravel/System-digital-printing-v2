@@ -10,11 +10,11 @@ import PublicShell from '../../components/PublicShell';
 interface VerifyOrder {
   id: number; no_nota: string; status: string; payment_status: string;
   total: number; paid: number; remaining: number; created_at: string; due_date?: string;
-  customer_name: string; customer_company?: string; customer_phone?: string;
+  customer_name: string; customer_company?: string;
 }
 
 export default function PublicVerifyPage() {
-  const { no_nota = '' } = useParams();
+  const { token = '' } = useParams();
   const [order, setOrder] = useState<VerifyOrder | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -22,12 +22,12 @@ export default function PublicVerifyPage() {
   const load = useCallback(async () => {
     try {
       setLoading(true);
-      const data = await api<{ order: VerifyOrder }>(`/api/public/verify/${encodeURIComponent(no_nota)}`);
+      const data = await api<{ order: VerifyOrder }>(`/api/public/verify/${encodeURIComponent(token)}`);
       setOrder(data.order);
     } catch (err) {
       setError((err as Error).message);
     } finally { setLoading(false); }
-  }, [no_nota]);
+  }, [token]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -67,7 +67,6 @@ export default function PublicVerifyPage() {
           <div className="verify-head"><CheckCircle2 size={18} /><strong>Data Nota Valid</strong><span className="badge badge-green">Asli</span></div>
           <div className="verify-row"><span>Pelanggan</span><b>{order.customer_name}</b></div>
           {order.customer_company && <div className="verify-row"><span>Perusahaan</span><b>{order.customer_company}</b></div>}
-          {order.customer_phone && <div className="verify-row"><span>Kontak</span><b>{order.customer_phone}</b></div>}
           <div className="verify-row"><span>Tanggal nota</span><b>{fmtDate(order.created_at)}</b></div>
           <div className="verify-row"><span>Status produksi</span><b>{statusLabel[order.status] || order.status}</b></div>
           <div className="verify-row"><span>Status pembayaran</span><b className={order.payment_status === 'lunas' ? 'text-green' : 'text-amber'}>{order.payment_status === 'lunas' ? 'Lunas' : order.payment_status === 'dp' ? 'DP / sebagian' : 'Belum lunas'}</b></div>

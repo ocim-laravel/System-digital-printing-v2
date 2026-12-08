@@ -1077,10 +1077,11 @@ select.input.select-sm, .select-sm { width: auto; padding: 6px 28px 6px 8px; fon
 .material-head div { display: flex; flex-direction: column; min-width: 0; flex: 1 1 150px; }
 .material-head strong { font-size: 12.5px; }
 .material-head span { font-size: 10.5px; color: var(--muted); }
-.material-dims { display: grid; grid-template-columns: 1fr 1fr; gap: 7px 10px; }
-.material-dims > div { display: flex; flex-direction: column; min-width: 0; }
-.material-dims span { font-size: 9.5px; color: var(--muted); }
-.material-dims b { font-size: 12px; }
+.material-dims { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.material-dim-box { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--border); min-width: 0; }
+.material-dim-box span { font-size: 9.5px; color: var(--muted); font-weight: 600; }
+.material-dim-box b { font-size: 12.5px; color: var(--ink); }
+.material-dim-area { grid-column: 1 / -1; align-items: center; text-align: center; }
 .stock-bar { height: 7px; border-radius: 99px; background: var(--surface-3); overflow: hidden; }
 .stock-bar div { height: 100%; border-radius: 99px; background: linear-gradient(90deg, #2dd4bf, #0d9488); }
 .material-card.low .stock-bar div { background: linear-gradient(90deg, #f87171, #dc2626); }
@@ -1686,7 +1687,6 @@ select.input.select-sm, .select-sm { width: auto; padding: 6px 28px 6px 8px; fon
   .data-row, .settings-list > div, .nota-payment-line, .nota-party.right > div { flex-wrap: wrap; gap: 4px 10px; }
   .portal-item-price { width: 100%; flex-direction: row; align-items: center; justify-content: space-between; padding-top: 6px; border-top: 1px dashed var(--surface-3); }
   .portal-order-head { align-items: flex-start; }
-  .material-dims { grid-template-columns: 1fr; }
   .approval-breakdown { grid-template-columns: 1fr; }
   .finishing-foot, .design-card-foot, .operator-card-foot, .approval-actions { justify-content: stretch; }
   .finishing-foot .btn, .design-card-foot .btn, .operator-card-foot .btn, .approval-actions .btn { flex: 1 1 auto; min-width: max-content; }
@@ -2555,12 +2555,22 @@ tr.row-selected td { background: var(--teal-soft); }
   border: 1px solid var(--border);
   background: var(--surface-2);
 }
-.finishing-card-preview img {
+.finishing-card-preview img,
+.operator-card-preview img {
   display: block;
   width: 100%;
   height: auto;
-  max-height: 290px;
-  object-fit: cover;
+  max-height: 440px;
+  object-fit: contain;
+  background: #f8fafc;
+}
+.operator-card-preview {
+  display: block;
+  width: 100%;
+  border-radius: 11px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: #f8fafc;
 }
 .finishing-card-preview-empty {
   display: flex;
@@ -2854,8 +2864,9 @@ tr.row-selected td { background: var(--teal-soft); }
   .finishing-preview-meta {
     grid-template-columns: 1fr;
   }
-  .finishing-card-preview img {
-    max-height: 240px;
+  .finishing-card-preview img,
+  .operator-card-preview img {
+    max-height: 360px;
   }
 }
 

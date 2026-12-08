@@ -324,14 +324,16 @@ router.get('/public/orders/:id/nota.pdf', ah(async (req, res) => {
   streamNotaPdf(order, settings, res);
 }));
 
-router.get('/public/verify/:no_nota', ah(async (req, res) => {
+router.get('/public/verify/:token', ah(async (req, res) => {
+  const token = String(req.params.token || '').trim();
+  if (!token) return res.status(404).json({ error: 'Nota tidak ditemukan.' });
   const row = await one(
     `SELECT o.id,o.no_nota,o.status,o.payment_status,o.total,o.paid,o.created_at,o.due_date,
-            c.name AS customer_name, c.company AS customer_company, c.phone AS customer_phone
-     FROM orders o JOIN customers c ON c.id=o.customer_id WHERE o.no_nota=?`,
-    [String(req.params.no_nota)],
+            c.name AS customer_name, c.company AS customer_company
+     FROM orders o JOIN customers c ON c.id=o.customer_id WHERE o.verify_token=?`,
+    [token],
   );
-  if (!row) return res.status(404).json({ error: 'Nota tidak ditemukan.' });
+  if (!row) return res.status(404).json({ error: 'Nota tidak ditemukan atau kode verifikasi tidak valid.' });
   res.json({ order: { ...row, remaining: Math.max(0, Number(row.total) - Number(row.paid)) } });
 }));
 

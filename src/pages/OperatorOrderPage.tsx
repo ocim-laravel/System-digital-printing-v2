@@ -104,16 +104,63 @@ export default function OperatorOrderPage() {
       </div>
 
       <div className="operator-detail-grid">
-        <section className="card">
-          <div className="card-head">
-            <div><h3><Layers size={17} /> Item & File Cetak</h3><p>Centang item lalu unduh sekaligus dalam satu ZIP, atau unduh per item.</p></div>
-            <Badge tone="blue">{items.length} item</Badge>
-          </div>
-          <div className="operator-material-chips">
-            {Object.entries(materialCounts).map(([material, count]) => (
-              <span className="badge badge-indigo" key={material}>{material}: {count} item</span>
-            ))}
-          </div>
+        <div className="stack">
+          <section className="card">
+            <div className="card-head">
+              <div><h3><FileImage size={17} /> Preview Order</h3><p>Preview desain sesuai lebar layar untuk verifikasi cetak.</p></div>
+              {order.preview_active && <span className="badge badge-teal">v{order.preview_active.version}</span>}
+            </div>
+            <div className="finishing-order-preview">
+              {(() => {
+                const previewUrl = order.preview_active?.file_url || items.find((i) => i.preview_url)?.preview_url || null;
+                return previewUrl ? (
+                  <a href={previewUrl} target="_blank" rel="noreferrer" className="finishing-order-preview-link" title="Buka gambar ukuran penuh">
+                    <img src={previewUrl} alt={`Preview ${order.no_nota}`} className="finishing-order-preview-img" />
+                  </a>
+                ) : (
+                  <div className="finishing-card-preview-empty">
+                    <FileImage size={24} />
+                    <span>Belum ada preview order</span>
+                  </div>
+                );
+              })()}
+              <div className="finishing-preview-meta">
+                <div>
+                  <span>Waktu ACC Desain</span>
+                  <strong>
+                    {order.approved_at
+                      ? fmtDateTime(order.approved_at)
+                      : order.preview_active?.created_at
+                        ? `${fmtDateTime(order.preview_active.created_at)} (Preview)`
+                        : 'Belum tercatat'}
+                  </strong>
+                </div>
+                <div>
+                  <span>Deadline Produksi</span>
+                  <strong className={order.priority === 'express' ? 'text-danger' : ''}>
+                    {order.deadline ? fmtDate(order.deadline) : 'Tanpa deadline'}
+                  </strong>
+                </div>
+                {(order.preview_active?.note || order.notes) && (
+                  <div className="finishing-preview-note">
+                    <span>Catatan</span>
+                    <strong>{[order.preview_active?.note, order.notes].filter(Boolean).join(' • ')}</strong>
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+
+          <section className="card">
+            <div className="card-head">
+              <div><h3><Layers size={17} /> Item & File Cetak</h3><p>Centang item lalu unduh sekaligus dalam satu ZIP, atau unduh per item.</p></div>
+              <Badge tone="blue">{items.length} item</Badge>
+            </div>
+            <div className="operator-material-chips">
+              {Object.entries(materialCounts).map(([material, count]) => (
+                <span className="badge badge-indigo" key={material}>{material}: {count} item</span>
+              ))}
+            </div>
           <div className="operator-download-toolbar">
             <label className="checkbox-row">
               <input
@@ -150,6 +197,7 @@ export default function OperatorOrderPage() {
             {items.length === 0 && <Empty icon={<Printer size={28} />} title="Belum ada item" message="Item muncul setelah file TIF diunggah desainer." />}
           </div>
         </section>
+        </div>
 
         <aside className="stack">
           <section className="card">

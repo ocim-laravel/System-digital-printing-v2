@@ -10,7 +10,7 @@ import { api, apiDownload } from '../lib/api';
 import type { Order, WaMessage } from '../lib/types';
 import { fmtDate, fmtDateTime, rp } from '../lib/format';
 import {
-  Button, CopyButton, Field, Modal, OrderStatusBadge, PageLoader, PaymentBadge,
+  Button, CopyButton, Empty, Field, Modal, OrderStatusBadge, PageLoader, PaymentBadge,
 } from '../components/ui';
 import Barcode128 from '../components/Barcode128';
 
@@ -33,13 +33,14 @@ const NOTIFY_TEMPLATES = [
 ];
 
 export default function NotaPage() {
-  const { id } = useParams();
+  const { token } = useParams();
   const { user } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
   const [order, setOrder] = useState<Order | null>(null);
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [sendingNota, setSendingNota] = useState(false);
 
   const [notifyOpen, setNotifyOpen] = useState(false);
@@ -51,20 +52,37 @@ export default function NotaPage() {
 
   const load = useCallback(async () => {
     try {
+      setLoading(true);
+      setLoadError('');
       const [orderData, settingsData] = await Promise.all([
-        api<{ order: Order }>(`/api/orders/${id}`),
+        api<{ order: Order }>(`/api/orders/by-nota-token/${encodeURIComponent(token || '')}`),
         api<{ settings: Record<string, string> }>('/api/settings').catch(() => ({ settings: {} })),
       ]);
       setOrder(orderData.order);
       setSettings(settingsData.settings || {});
     } catch (error) {
-      toast.error('Gagal memuat nota', (error as Error).message);
+      const msg = (error as Error).message || 'Nota tidak ditemukan.';
+      setOrder(null);
+      setLoadError(msg);
+      toast.error('Gagal memuat nota', msg);
     } finally { setLoading(false); }
-  }, [id, toast]);
+  }, [token, toast]);
 
   useEffect(() => { load(); }, [load]);
 
-  if (loading || !order) return <PageLoader label="Menyiapkan nota..." />;
+  if (loading) return <PageLoader label="Menyiapkan nota..." />;
+  if (!order) {
+    return (
+      <div className="card">
+        <Empty
+          icon={<ReceiptText size={30} />}
+          title="Nota tidak ditemukan"
+          message={loadError || 'Kode akses nota tidak valid atau sudah tidak tersedia.'}
+          action={<Button variant="secondary" icon={<ArrowLeft size={15} />} onClick={() => navigate('/orders')}>Kembali ke Order</Button>}
+        />
+      </div>
+    );
+  }
 
   const canWa = ['super_admin', 'admin', 'owner'].includes(user?.role || '');
 
@@ -257,7 +275,7 @@ export default function NotaPage() {
             {order.notes && <><strong>Catatan</strong><p>{order.notes}</p></>}
             <div className="nota-verify">
               <ShieldCheck size={15} />
-              <span>Keaslian nota dapat diverifikasi melalui QR atau halaman <b>/verify/{order.no_nota}</b>.</span>
+              <span>Keaslian nota dapat diverifikasi melalui QR atau link <b>/verify/{order.verify_token || order.no_nota}</b>.</span>
             </div>
             <div className="nota-payments">
               <strong>Riwayat pembayaran</strong>

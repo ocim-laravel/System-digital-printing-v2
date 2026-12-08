@@ -904,7 +904,7 @@ export default function WhatsAppPage() {
                           Tagihan
                         </Button>
                       )}
-                      <Button size="sm" variant="ghost" onClick={() => navigate(`/nota/${order.id}`)}>
+                      <Button size="sm" variant="ghost" onClick={() => navigate(`/nota/${order.nota_token || ''}`)}>
                         Nota
                       </Button>
                     </div>

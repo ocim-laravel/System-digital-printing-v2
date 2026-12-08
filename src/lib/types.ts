@@ -237,6 +237,8 @@ export interface Order {
   due_date?: string | null;
   deadline?: string | null;
   approval_token: string;
+  nota_token?: string;
+  verify_token?: string;
   approved_name?: string | null;
   approved_at?: string | null;
   revision_note?: string | null;

@@ -37,6 +37,8 @@ const dateOnly = (value) => {
 
 function stripFinance(order) {
   for (const field of ['subtotal', 'discount', 'tax_percent', 'tax_amount', 'total', 'paid', 'remaining', 'payment_status']) delete order[field];
+  delete order.nota_token;
+  delete order.verify_token;
   delete order.payments;
   delete order.qrcodes;
   delete order.links;
@@ -306,14 +308,16 @@ router.post('/orders/bulk-import', auth, allow('admin'), ah(async (req, res) => 
 
   const noNota = await nextNota(settings);
   const approvalToken = tokenize('acc-');
+  const notaToken = tokenize('nt-');
+  const verifyToken = tokenize('ver-');
   const orderId = await tx(async (conn) => {
     const result = await txQuery(conn,
-      `INSERT INTO orders (no_nota,customer_id,created_by,status,payment_status,design_status,subtotal,discount,tax_percent,tax_amount,total,paid,priority,notes,design_brief,customer_file_note,due_date,deadline,approval_token)
-       VALUES (?,?,?,'baru','belum_lunas','belum',?,0,?,?,?,0,?,?,?,?,?,?,?)`,
+      `INSERT INTO orders (no_nota,customer_id,created_by,status,payment_status,design_status,subtotal,discount,tax_percent,tax_amount,total,paid,priority,notes,design_brief,customer_file_note,due_date,deadline,approval_token,nota_token,verify_token)
+       VALUES (?,?,?,'baru','belum_lunas','belum',?,0,?,?,?,0,?,?,?,?,?,?,?,?,?)`,
       [
         noNota, customer.id, req.user.id, subtotal, taxPercent, taxAmount, total,
         'normal', body.notes || 'Order dibuat dari import Excel/CSV.', body.design_notes || null,
-        null, deadline, deadline, approvalToken,
+        null, deadline, deadline, approvalToken, notaToken, verifyToken,
       ],
     );
     const id = result.insertId;
@@ -363,6 +367,7 @@ router.get('/orders/scan', auth, ah(async (req, res) => {
   const verifyMatch = raw.match(/\/verify\/([^/?#]+)/i);
   const accMatch = raw.match(/\/acc\/([^/?#]+)/i);
   const selfMatch = raw.match(/\/self\/c\/([^/?#]+)/i);
+  const notaTokenMatch = raw.match(/\/nota\/(nt-[^/?#]+)/i);
   const orderUrlMatch = raw.match(/\/(?:operator\/orders|orders|nota)\/(\d+)(?:[/?#]|$)/i);
 
   if (verifyMatch) {
@@ -374,6 +379,9 @@ router.get('/orders/scan', auth, ah(async (req, res) => {
   } else if (selfMatch) {
     kind = 'qr_customer';
     q = safeDecode(selfMatch[1]).trim();
+  } else if (notaTokenMatch) {
+    kind = 'nota_token';
+    q = safeDecode(notaTokenMatch[1]).trim();
   } else if (orderUrlMatch) {
     kind = 'order_id';
     q = orderUrlMatch[1];
@@ -392,6 +400,17 @@ router.get('/orders/scan', auth, ah(async (req, res) => {
 
   if (kind === 'order_id') {
     return returnSingle(Number(q), 'id');
+  }
+
+  if (kind === 'nota_token') {
+    const row = await one('SELECT id FROM orders WHERE nota_token=?', [q]);
+    if (row) return returnSingle(row.id, 'nota_token');
+    return res.json({ orders: [], exact: false, matched_by: 'nota_token', normalized_query: q });
+  }
+
+  if (kind === 'qr_verify') {
+    const byVerify = await one('SELECT id FROM orders WHERE verify_token=?', [q]);
+    if (byVerify) return returnSingle(byVerify.id, 'qr_verify');
   }
 
   if (kind === 'qr_acc') {
@@ -459,6 +478,16 @@ router.get('/orders/scan', auth, ah(async (req, res) => {
   });
 }));
 
+router.get('/orders/by-nota-token/:token', auth, allow('admin', 'owner'), ah(async (req, res) => {
+  const token = String(req.params.token || '').trim();
+  if (!token) return res.status(404).json({ error: 'Nota tidak ditemukan.' });
+  const row = await one('SELECT id FROM orders WHERE nota_token=?', [token]);
+  if (!row) return res.status(404).json({ error: 'Nota tidak ditemukan atau kode akses tidak valid.' });
+  const order = await getOrderDetail(row.id);
+  if (!order) return res.status(404).json({ error: 'Nota tidak ditemukan.' });
+  res.json({ order: sanitizeForRole(order, req.user.role) });
+}));
+
 router.get('/orders/:id', auth, ah(async (req, res) => {
   if (req.user.role === 'advertising') throw bad('Role Advertising tidak memiliki akses ke detail order printing.', 403);
   const order = await getOrderDetail(Number(req.params.id));
@@ -524,15 +553,17 @@ router.post('/orders', auth, allow('admin', 'owner'), ah(async (req, res) => {
     : [];
   const noNota = await nextNota(settings);
   const approvalToken = tokenize('acc-');
+  const notaToken = tokenize('nt-');
+  const verifyToken = tokenize('ver-');
 
   const orderId = await tx(async (conn) => {
     const result = await txQuery(conn,
-      `INSERT INTO orders (no_nota,customer_id,created_by,status,payment_status,design_status,subtotal,discount,tax_percent,tax_amount,total,paid,priority,notes,design_brief,customer_file_note,due_date,deadline,approval_token)
-       VALUES (?,?,?,'baru',?,'belum',?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO orders (no_nota,customer_id,created_by,status,payment_status,design_status,subtotal,discount,tax_percent,tax_amount,total,paid,priority,notes,design_brief,customer_file_note,due_date,deadline,approval_token,nota_token,verify_token)
+       VALUES (?,?,?,'baru',?,'belum',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         noNota, customer.id, req.user.id, paymentStatus, subtotal, discount, taxPercent, taxAmount, total, dpAmount,
         body.priority === 'express' ? 'express' : 'normal', body.notes || null, body.design_brief || null,
-        body.customer_file_note || null, body.due_date || null, body.deadline || null, approvalToken,
+        body.customer_file_note || null, body.due_date || null, body.deadline || null, approvalToken, notaToken, verifyToken,
       ],
     );
     const id = result.insertId;
@@ -923,7 +954,7 @@ router.get('/search', auth, allow('admin', 'owner'), ah(async (req, res) => {
   const like = `%${q}%`;
   const [orders, customers] = await Promise.all([
     query(
-      `SELECT o.id, o.no_nota, o.status, o.payment_status, o.total, o.paid, c.name AS customer_name, c.company AS customer_company
+      `SELECT o.id, o.no_nota, o.nota_token, o.status, o.payment_status, o.total, o.paid, c.name AS customer_name, c.company AS customer_company
        FROM orders o JOIN customers c ON c.id=o.customer_id
        WHERE (o.no_nota LIKE ? OR c.name LIKE ? OR c.company LIKE ? OR c.phone LIKE ?)
        ORDER BY o.created_at DESC LIMIT 8`,

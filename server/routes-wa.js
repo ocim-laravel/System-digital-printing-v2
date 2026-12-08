@@ -78,7 +78,7 @@ router.get('/wa/chats/:id/messages', auth, allow('admin', 'owner'), ah(async (re
     : await findCustomerByPhone(chat.phone);
   const orders = customer
     ? await query(
-        'SELECT o.id,o.no_nota,o.status,o.payment_status,o.total,o.paid,o.created_at,o.deadline FROM orders o WHERE o.customer_id=? ORDER BY o.created_at DESC',
+        'SELECT o.id,o.no_nota,o.nota_token,o.status,o.payment_status,o.total,o.paid,o.created_at,o.deadline FROM orders o WHERE o.customer_id=? ORDER BY o.created_at DESC',
         [customer.id],
       )
     : [];

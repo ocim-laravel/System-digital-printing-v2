@@ -142,6 +142,8 @@ const schema = [
     due_date DATE NULL,
     deadline DATE NULL,
     approval_token VARCHAR(80) NOT NULL UNIQUE,
+    nota_token VARCHAR(80) NULL UNIQUE,
+    verify_token VARCHAR(80) NULL UNIQUE,
     approved_name VARCHAR(150) NULL,
     approved_at DATETIME NULL,
     revision_note TEXT NULL,
@@ -581,6 +583,8 @@ async function ensureColumns(p) {
     ['design_revisions', 'seen_by_designer_at', 'DATETIME NULL AFTER created_by'],
     ['design_revisions', 'resolved_at', 'DATETIME NULL AFTER seen_by_designer_at'],
     ['orders', 'customer_file_note', 'TEXT NULL AFTER attachment_brief'],
+    ['orders', 'nota_token', 'VARCHAR(80) NULL AFTER approval_token'],
+    ['orders', 'verify_token', 'VARCHAR(80) NULL AFTER nota_token'],
     ['wa_messages', 'source', "VARCHAR(40) NOT NULL DEFAULT 'manual' AFTER status"],
     ['wa_messages', 'error_message', 'VARCHAR(255) NULL AFTER source'],
     ['wa_messages', 'sent_at', 'DATETIME NULL AFTER error_message'],
@@ -596,6 +600,23 @@ async function ensureColumns(p) {
     );
     if (Number(rows[0].total) === 0) {
       await p.query(`ALTER TABLE \`${table}\` ADD COLUMN \`${column}\` ${definition}`);
+    }
+  }
+  const [missingTokens] = await p.query(
+    "SELECT id, nota_token, verify_token FROM orders WHERE nota_token IS NULL OR nota_token='' OR verify_token IS NULL OR verify_token=''",
+  );
+  for (const row of missingTokens) {
+    const nt = row.nota_token || token('nt-');
+    const vt = row.verify_token || token('ver-');
+    await p.execute('UPDATE orders SET nota_token=?, verify_token=? WHERE id=?', [nt, vt, row.id]);
+  }
+  for (const [idxName, colName] of [['uq_orders_nota_token', 'nota_token'], ['uq_orders_verify_token', 'verify_token']]) {
+    const [idxRows] = await p.query(
+      'SELECT COUNT(*) AS total FROM information_schema.statistics WHERE table_schema=? AND table_name=? AND column_name=? AND non_unique=0',
+      [DB_NAME, 'orders', colName],
+    );
+    if (Number(idxRows[0].total) === 0) {
+      await p.query(`ALTER TABLE \`orders\` ADD UNIQUE INDEX \`${idxName}\` (\`${colName}\`)`).catch(() => {});
     }
   }
   const [roleRows] = await p.query(
@@ -734,8 +755,8 @@ async function seedDatabase() {
 
   const insertOrder = async (data, items, timeline, payments = []) => {
     const [result] = await p.execute(
-      `INSERT INTO orders (no_nota,customer_id,created_by,designer_id,operator_id,finisher_id,status,payment_status,design_status,subtotal,discount,tax_percent,tax_amount,total,paid,priority,notes,design_brief,due_date,deadline,approval_token,approved_name,approved_at,revision_note,picked_up_at,completed_at,created_at,updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO orders (no_nota,customer_id,created_by,designer_id,operator_id,finisher_id,status,payment_status,design_status,subtotal,discount,tax_percent,tax_amount,total,paid,priority,notes,design_brief,due_date,deadline,approval_token,nota_token,verify_token,approved_name,approved_at,revision_note,picked_up_at,completed_at,created_at,updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         data.no_nota, data.customer_id, 3, data.designer_id ?? null, data.operator_id ?? null, data.finisher_id ?? null,
         data.status, data.payment_status, data.design_status,
@@ -743,6 +764,8 @@ async function seedDatabase() {
         data.priority ?? 'normal', data.notes ?? null, data.design_brief ?? null,
         dateOffset(data.due_days ?? 5), dateOffset(data.deadline_days ?? 3),
         data.approval_token ?? token('acc-'),
+        data.nota_token ?? token('nt-'),
+        data.verify_token ?? token('ver-'),
         data.approved_name ?? null, data.approved_at ?? null, data.revision_note ?? null,
         data.picked_up_at ?? null, data.completed_at ?? null,
         dt(data.created_days ?? 0, data.created_hour ?? 9), dt(data.created_days ?? 0, data.created_hour ?? 9),

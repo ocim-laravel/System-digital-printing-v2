@@ -211,6 +211,8 @@ function createInitialState() {
       due_date: dateOffset(data.due_days ?? 5),
       deadline: dateOffset(data.deadline_days ?? 3),
       approval_token: data.approval_token ?? token('acc-'),
+      nota_token: data.nota_token ?? token('nt-'),
+      verify_token: data.verify_token ?? token('ver-'),
       approved_name: data.approved_name ?? null,
       approved_at: data.approved_at ?? null,
       revision_note: data.revision_note ?? null,
@@ -687,11 +689,11 @@ export async function mockQuery(rawSql, params = []) {
   if (low === 'select id, name, phone, company, access_token from customers') {
     return tables.customers.map(({ id, name, phone, company, access_token }) => ({ id, name, phone, company, access_token }));
   }
-  if (low.startsWith('select o.id,o.no_nota,o.status,o.payment_status,o.total,o.paid,o.created_at,o.deadline from orders o where o.customer_id=?')) {
+  if (low.startsWith('select o.id,o.no_nota,o.nota_token,o.status,o.payment_status,o.total,o.paid,o.created_at,o.deadline from orders o where o.customer_id=?')) {
     return tables.orders
       .filter((o) => o.customer_id === Number(params[0]))
       .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
-      .map(({ id, no_nota, status, payment_status, total, paid, created_at, deadline }) => ({ id, no_nota, status, payment_status, total, paid, created_at, deadline }));
+      .map(({ id, no_nota, nota_token, status, payment_status, total, paid, created_at, deadline }) => ({ id, no_nota, nota_token, status, payment_status, total, paid, created_at, deadline }));
   }
   if (low === 'select count(*) as total from customers') {
     return [{ total: tables.customers.length }];
@@ -1164,19 +1166,36 @@ export async function mockQuery(rawSql, params = []) {
     return o ? [{ no_nota: o.no_nota }] : [];
   }
   if (low.startsWith('insert into orders (no_nota,customer_id,created_by,status,payment_status,design_status')) {
-    const row = push('orders', {
-      no_nota: params[0], customer_id: Number(params[1]), created_by: Number(params[2]),
-      designer_id: null, operator_id: null, finisher_id: null,
-      status: 'baru', payment_status: params[3], design_status: 'belum',
-      subtotal: Number(params[4]), discount: Number(params[5]), tax_percent: Number(params[6]),
-      tax_amount: Number(params[7]), total: Number(params[8]), paid: Number(params[9]),
-      priority: params[10], notes: params[11], design_brief: params[12],
-      attachment_brief: null, customer_file_note: params[13], due_date: params[14],
-      deadline: params[15], approval_token: params[16],
-      approved_name: null, approved_at: null, revision_note: null,
-      pickup_name: null, pickup_phone: null, pickup_note: null, pickup_photo: null,
-      picked_up_at: null, completed_at: null, created_at: nowSql(), updated_at: nowSql(),
-    });
+    const isImport = low.includes("'belum_lunas'");
+    const row = isImport
+      ? push('orders', {
+          no_nota: params[0], customer_id: Number(params[1]), created_by: Number(params[2]),
+          designer_id: null, operator_id: null, finisher_id: null,
+          status: 'baru', payment_status: 'belum_lunas', design_status: 'belum',
+          subtotal: Number(params[3]), discount: 0, tax_percent: Number(params[4]),
+          tax_amount: Number(params[5]), total: Number(params[6]), paid: 0,
+          priority: params[7], notes: params[8], design_brief: params[9],
+          attachment_brief: null, customer_file_note: params[10], due_date: params[11],
+          deadline: params[12], approval_token: params[13],
+          nota_token: params[14] || token('nt-'), verify_token: params[15] || token('ver-'),
+          approved_name: null, approved_at: null, revision_note: null,
+          pickup_name: null, pickup_phone: null, pickup_note: null, pickup_photo: null,
+          picked_up_at: null, completed_at: null, created_at: nowSql(), updated_at: nowSql(),
+        })
+      : push('orders', {
+          no_nota: params[0], customer_id: Number(params[1]), created_by: Number(params[2]),
+          designer_id: null, operator_id: null, finisher_id: null,
+          status: 'baru', payment_status: params[3], design_status: 'belum',
+          subtotal: Number(params[4]), discount: Number(params[5]), tax_percent: Number(params[6]),
+          tax_amount: Number(params[7]), total: Number(params[8]), paid: Number(params[9]),
+          priority: params[10], notes: params[11], design_brief: params[12],
+          attachment_brief: null, customer_file_note: params[13], due_date: params[14],
+          deadline: params[15], approval_token: params[16],
+          nota_token: params[17] || token('nt-'), verify_token: params[18] || token('ver-'),
+          approved_name: null, approved_at: null, revision_note: null,
+          pickup_name: null, pickup_phone: null, pickup_note: null, pickup_photo: null,
+          picked_up_at: null, completed_at: null, created_at: nowSql(), updated_at: nowSql(),
+        });
     return { insertId: row.id, affectedRows: 1 };
   }
   if (low.startsWith('insert into order_items (order_id,product_id,material_type,name,finishing_id')) {
@@ -1478,7 +1497,7 @@ export async function mockQuery(rawSql, params = []) {
   }
 
   // ── GLOBAL SEARCH & DASHBOARD QUERIES ──────────────────────────────────────
-  if (low.startsWith('select o.id, o.no_nota, o.status, o.payment_status, o.total, o.paid, c.name as customer_name, c.company as customer_company from orders o')) {
+  if (low.startsWith('select o.id, o.no_nota, o.nota_token, o.status, o.payment_status, o.total, o.paid, c.name as customer_name, c.company as customer_company from orders o')) {
     const q = params[0];
     return tables.orders
       .filter((o) => {
@@ -1490,7 +1509,7 @@ export async function mockQuery(rawSql, params = []) {
       .map((o) => {
         const c = byId(tables.customers, o.customer_id);
         return {
-          id: o.id, no_nota: o.no_nota, status: o.status, payment_status: o.payment_status,
+          id: o.id, no_nota: o.no_nota, nota_token: o.nota_token, status: o.status, payment_status: o.payment_status,
           total: o.total, paid: o.paid, customer_name: c?.name || '', customer_company: c?.company || null,
         };
       });
@@ -1732,14 +1751,20 @@ export async function mockQuery(rawSql, params = []) {
       .slice(0, 30)
       .map((o) => ({ id: o.id }));
   }
+  if (low === 'select id from orders where nota_token=?') {
+    return tables.orders.filter((o) => o.nota_token === params[0]).map((o) => ({ id: o.id }));
+  }
+  if (low === 'select id from orders where verify_token=?') {
+    return tables.orders.filter((o) => o.verify_token === params[0]).map((o) => ({ id: o.id }));
+  }
   if (low.startsWith('select o.id,o.no_nota,o.status,o.payment_status,o.total,o.paid,o.created_at,o.due_date, c.name as customer_name')) {
-    const o = tables.orders.find((x) => x.no_nota === params[0]);
+    const o = tables.orders.find((x) => x.verify_token === params[0]);
     if (!o) return [];
     const c = byId(tables.customers, o.customer_id);
     return [{
       id: o.id, no_nota: o.no_nota, status: o.status, payment_status: o.payment_status,
       total: o.total, paid: o.paid, created_at: o.created_at, due_date: o.due_date,
-      customer_name: c?.name || '', customer_company: c?.company || null, customer_phone: c?.phone || '',
+      customer_name: c?.name || '', customer_company: c?.company || null,
     }];
   }
 

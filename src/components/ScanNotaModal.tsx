@@ -752,7 +752,7 @@ export default function ScanNotaModal({ open, onClose, initialQuery = '' }: Scan
                       size="sm"
                       variant="secondary"
                       icon={<ReceiptText size={13} />}
-                      onClick={() => jumpOrder(order, `/nota/${order.id}`)}
+                      onClick={() => jumpOrder(order, `/nota/${order.nota_token || ''}`)}
                     >
                       Buka Nota
                     </Button>

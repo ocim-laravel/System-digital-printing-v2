@@ -215,7 +215,7 @@ export default function OrdersPage() {
                           <button
                             className="icon-btn"
                             title="Lihat nota"
-                            onClick={(event) => { event.stopPropagation(); navigate(`/nota/${order.id}`); }}
+                            onClick={(event) => { event.stopPropagation(); navigate(`/nota/${order.nota_token || ''}`); }}
                           ><ReceiptText size={16} /></button>
                           {Number(order.remaining) > 0 && order.status !== 'dibatalkan' && (
                             <button

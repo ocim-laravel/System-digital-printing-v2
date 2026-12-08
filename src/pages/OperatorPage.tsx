@@ -354,23 +354,40 @@ export default function OperatorPage() {
                       </div>
                     </div>
 
-                    <div className="operator-card-body">
-                      <Thumb src={order.preview_active?.file_url || order.items?.[0]?.preview_url} size={64} alt="Preview desain" />
-                      <div className="operator-card-info">
-                        <div className="operator-material-chips">
-                          {materials.map((material) => (
-                            <span className="badge badge-indigo" key={material}>
-                              {material}: {(order.items || []).filter((item) => ((item as { material_type?: string }).material_type || 'Lainnya') === material).length} item
-                            </span>
-                          ))}
+                    {(() => {
+                      const previewUrl = order.preview_active?.file_url || order.items?.[0]?.preview_url || null;
+                      return previewUrl ? (
+                        <a
+                          href={previewUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="operator-card-preview"
+                          title="Lihat preview ukuran penuh"
+                        >
+                          <img src={previewUrl} alt={`Preview ${order.no_nota}`} />
+                        </a>
+                      ) : (
+                        <div className="finishing-card-preview-empty">
+                          <FileImage size={22} />
+                          <span>Belum ada preview desain</span>
                         </div>
-                        <div className="operator-card-meta">
-                          <span>{order.item_count} item • {order.total_qty} qty</span>
-                          <span>File TIF {order.files_ready}/{order.item_count} siap</span>
-                          <span>{order.files_downloaded > 0 ? `${order.files_downloaded} sudah diunduh` : 'Belum ada file diunduh'}</span>
-                        </div>
-                        {order.preview_active?.note && <p className="muted small">Catatan desain: {order.preview_active.note}</p>}
+                      );
+                    })()}
+
+                    <div className="operator-card-info">
+                      <div className="operator-material-chips">
+                        {materials.map((material) => (
+                          <span className="badge badge-indigo" key={material}>
+                            {material}: {(order.items || []).filter((item) => ((item as { material_type?: string }).material_type || 'Lainnya') === material).length} item
+                          </span>
+                        ))}
                       </div>
+                      <div className="operator-card-meta">
+                        <span>{order.item_count} item • {order.total_qty} qty</span>
+                        <span>File TIF {order.files_ready}/{order.item_count} siap</span>
+                        <span>{order.files_downloaded > 0 ? `${order.files_downloaded} sudah diunduh` : 'Belum ada file diunduh'}</span>
+                      </div>
+                      {order.preview_active?.note && <p className="muted small">Catatan desain: {order.preview_active.note}</p>}
                     </div>
 
                     <div className="operator-card-foot">

@@ -115,6 +115,11 @@ export function parseScanInput(rawInput: string): ParsedScan {
     }
   }
 
+  const notaTokenMatch = raw.match(/\/nota\/(nt-[^/?#]+)/i);
+  if (notaTokenMatch) {
+    return { kind: 'nota', query: safeDecode(notaTokenMatch[1]).trim(), raw };
+  }
+
   const orderUrlMatch = raw.match(/\/(?:operator\/orders|orders|nota)\/(\d+)(?:[/?#]|$)/i);
   if (orderUrlMatch) {
     return { kind: 'order_id', query: orderUrlMatch[1], raw };

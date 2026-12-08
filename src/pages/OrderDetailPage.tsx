@@ -103,7 +103,7 @@ export default function OrderDetailPage() {
   const canApprove = ['admin', 'super_admin', 'owner'].includes(role);
   const canWa = ['admin', 'super_admin', 'owner'].includes(role);
   const canSeeDesignPanel = canDesign || canApprove;
-  const canSeePreview = canSeeDesignPanel || role === 'finishing';
+  const canSeePreview = canSeeDesignPanel || role === 'finishing' || role === 'operator_cetak';
   const locked = ['antrean_cetak', 'proses_cetak', 'antrean_finishing', 'proses_finishing', 'siap_diambil', 'selesai'].includes(order.status);
   const preProduction = ['baru', 'desain', 'menunggu_acc', 'revisi', 'siap_cetak'].includes(order.status);
   const designWaiting = ['menunggu_acc', 'revisi'].includes(order.design_status);
@@ -329,6 +329,7 @@ export default function OrderDetailPage() {
 
   const latestStage = order.timeline[order.timeline.length - 1];
   const isFinishingRole = role === 'finishing';
+  const isOperatorRole = role === 'operator_cetak';
   const orderPreviewUrl = order.preview_active?.file_url || order.items.find((i) => i.preview_url)?.preview_url || null;
   const approvedTimeLabel = order.approved_at
     ? fmtDateTime(order.approved_at)
@@ -390,7 +391,7 @@ export default function OrderDetailPage() {
         <div><h3><FileImage size={17} /> Preview Order</h3><p>Satu preview mewakili seluruh order.</p></div>
         {order.preview_active && <span className="badge badge-teal">v{order.preview_active.version}</span>}
       </div>
-      {isFinishingRole ? (
+      {isFinishingRole || isOperatorRole ? (
         <div className="finishing-order-preview">
           {orderPreviewUrl ? (
             <a href={orderPreviewUrl} target="_blank" rel="noreferrer" className="finishing-order-preview-link" title="Buka gambar ukuran penuh">
@@ -471,9 +472,12 @@ export default function OrderDetailPage() {
           {isFinishingRole && ['antrean_finishing', 'proses_finishing'].includes(order.status) && (
             <Button variant="primary" size="sm" icon={<PackageCheck size={15} />} onClick={() => navigate('/finishing')}>Finishing &amp; Packing</Button>
           )}
+          {isOperatorRole && ['siap_cetak', 'antrean_cetak', 'proses_cetak'].includes(order.status) && (
+            <Button variant="primary" size="sm" icon={<Printer size={15} />} onClick={() => navigate(`/operator/orders/${order.id}`)}>Unduh TIF / Proses</Button>
+          )}
           {canAdmin && preProduction && <Button variant="secondary" size="sm" icon={<Pencil size={15} />} onClick={openEditModal}>Edit Order</Button>}
           {canAdmin && <Button variant="secondary" size="sm" icon={<Copy size={15} />} onClick={() => navigate(`/orders/new?repeat=${order.id}`)}>Duplikat</Button>}
-          {canFinance && <Button variant="secondary" size="sm" icon={<ReceiptText size={15} />} onClick={() => navigate(`/nota/${order.id}`)}>Nota</Button>}
+          {canFinance && <Button variant="secondary" size="sm" icon={<ReceiptText size={15} />} onClick={() => navigate(`/nota/${order.nota_token || ''}`)}>Nota</Button>}
           {canWa && <Button variant="secondary" size="sm" icon={<MessageCircle size={15} />} onClick={openWa}>WhatsApp</Button>}
           {canFinance && <Button variant="secondary" size="sm" icon={<Download size={15} />} onClick={() => apiDownload(`/api/orders/${order.id}/nota.pdf`, `${order.no_nota}.pdf`).catch((e) => toast.error('Gagal unduh PDF', e.message))}>PDF</Button>}
           {canAdmin && order.status === 'siap_diambil' && <Button variant="primary" size="sm" icon={<Truck size={15} />} onClick={() => { setPickup({ pickup_name: order.customer_name, pickup_phone: order.customer_phone, note: '' }); setPickupOpen(true); }}>Serah Terima</Button>}
@@ -500,7 +504,7 @@ export default function OrderDetailPage() {
       <div className={`detail-grid ${isFinishingRole ? 'is-finishing-layout' : ''}`}>
         <div className="stack">
           {isFinishingRole && customerProfileCard}
-          {isFinishingRole && previewOrderCard}
+          {(isFinishingRole || isOperatorRole) && previewOrderCard}
 
           <section className="card">
             <div className="card-head">
@@ -650,7 +654,7 @@ export default function OrderDetailPage() {
           </section>
           )}
 
-          {!isFinishingRole && previewOrderCard}
+          {!isFinishingRole && !isOperatorRole && previewOrderCard}
 
           {(order.attachments || []).length > 0 && (
             <section className="card">

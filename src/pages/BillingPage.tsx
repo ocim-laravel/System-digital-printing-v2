@@ -284,7 +284,7 @@ export default function BillingPage() {
                       {Number(order.remaining) > 0 && (
                         <button className="icon-btn" title="Kirim pengingat WhatsApp" onClick={() => openWa(order, 'reminder')}><MessageCircle size={16} /></button>
                       )}
-                      <button className="icon-btn" title="Nota" onClick={() => navigate(`/nota/${order.id}`)}><ReceiptText size={16} /></button>
+                      <button className="icon-btn" title="Nota" onClick={() => navigate(`/nota/${order.nota_token || ''}`)}><ReceiptText size={16} /></button>
                       <button className="icon-btn" title="Unduh PDF" onClick={() => apiDownload(`/api/orders/${order.id}/nota.pdf`, `${order.no_nota}.pdf`).catch((e) => toast.error('Gagal unduh', e.message))}><Download size={16} /></button>
                     </td>
                   </tr>

@@ -6,7 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { api } from '../lib/api';
 import type { Material, Offcut } from '../lib/types';
-import { fmtDateTime, rp } from '../lib/format';
+import { fmtDateTime } from '../lib/format';
 import { useRealtime } from '../lib/realtime';
 import {
   Badge, Button, Empty, Field, Modal, PageHeader, PageLoader, SearchBox, Tabs,
@@ -148,17 +148,20 @@ export default function StockPage() {
               {filteredMaterials.map((material) => {
                 const percent = Number(material.initial_length_m) > 0 ? Math.min(100, (Number(material.remaining_length_m) / Number(material.initial_length_m)) * 100) : 0;
                 const low = Number(material.remaining_length_m) <= 5;
+                const remainingM2 = material.remaining_m2 ?? (Number(material.width_m) * Number(material.remaining_length_m)).toFixed(2);
                 return (
                   <article className={`material-card ${low ? 'low' : ''}`} key={material.id}>
                     <div className="material-head">
-                      <div><strong>{material.code}</strong><span>{material.name}</span></div>
+                      <div>
+                        <strong>{material.name}</strong>
+                        <span>{material.code}{material.type ? ` • ${material.type}` : ''}</span>
+                      </div>
                       <Badge tone={material.active ? (low ? 'red' : 'green') : 'gray'}>{material.active ? (low ? 'Menipis' : 'Aktif') : 'Habis'}</Badge>
                     </div>
                     <div className="material-dims">
-                      <div><span>Lebar</span><b>{material.width_m} m</b></div>
-                      <div><span>Sisa panjang</span><b>{material.remaining_length_m} m</b></div>
-                      <div><span>Luas sisa</span><b>{material.remaining_m2} m²</b></div>
-                      <div><span>Harga / m</span><b>{rp(material.price_per_m)}</b></div>
+                      <div className="material-dim-box"><span>Lebar</span><b>{material.width_m} m</b></div>
+                      <div className="material-dim-box"><span>Sisa panjang</span><b>{material.remaining_length_m} m</b></div>
+                      <div className="material-dim-box material-dim-area"><span>Luas sisa</span><b>{remainingM2} m²</b></div>
                     </div>
                     <div className="stock-bar"><div style={{ width: `${Math.max(2, percent)}%` }} /></div>
                     <div className="material-foot">
