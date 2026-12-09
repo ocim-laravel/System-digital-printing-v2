@@ -8,6 +8,7 @@ import DashboardPage from './pages/DashboardPage';
 import OrdersPage from './pages/OrdersPage';
 import CreateOrderPage from './pages/CreateOrderPage';
 import OrderDetailPage from './pages/OrderDetailPage';
+import PickupPage from './pages/PickupPage';
 import NotaPage from './pages/NotaPage';
 import CustomersPage from './pages/CustomersPage';
 import BillingPage from './pages/BillingPage';
@@ -27,7 +28,6 @@ import SettingsPage from './pages/SettingsPage';
 import { AdvertisingProvider } from './context/AdvertisingContext';
 import CustomerPortalPage from './pages/public/CustomerPortalPage';
 import PublicApprovePage from './pages/public/PublicApprovePage';
-import PublicVerifyPage from './pages/public/PublicVerifyPage';
 import AdvertisingOrdersPage from './pages/advertising/AdvertisingOrdersPage';
 import AdvertisingTasksPage from './pages/advertising/AdvertisingTasksPage';
 import CreateAdvertisingOrderPage from './pages/advertising/CreateAdvertisingOrderPage';
@@ -78,13 +78,13 @@ export default function App() {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/self/c/:token" element={<CustomerPortalPage />} />
         <Route path="/acc/:token" element={<PublicApprovePage />} />
-        <Route path="/verify/:token" element={<PublicVerifyPage />} />
 
         <Route path="/" element={<Protected><AppShell /></Protected>}>
           <Route index element={<DashboardPage />} />
           <Route path="orders" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'desainer', 'operator_cetak', 'finishing']}><OrdersPage /></RoleRoute>} />
           <Route path="orders/new" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><CreateOrderPage /></RoleRoute>} />
           <Route path="orders/:id" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'desainer', 'operator_cetak', 'finishing']}><OrderDetailPage /></RoleRoute>} />
+          <Route path="pickup" element={<RoleRoute roles={['admin', 'operator_cetak', 'finishing']}><PickupPage /></RoleRoute>} />
           <Route path="nota/:token" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><NotaPage /></RoleRoute>} />
           <Route path="customers" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><CustomersPage /></RoleRoute>} />
           <Route path="billing" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><BillingPage /></RoleRoute>} />

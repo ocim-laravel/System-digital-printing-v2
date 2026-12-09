@@ -268,6 +268,9 @@ function createInitialState() {
         description: t.desc ?? null,
         actor_id: null,
         actor_name: t.actor ?? 'Sistem',
+        preview_url: t.preview_url ?? null,
+        preview_version: t.preview_version ?? null,
+        event_tag: t.event_tag ?? null,
         created_at: dt(t.days ?? data.created_days ?? 0, t.hour ?? 10, t.minute ?? 0),
       });
     }
@@ -984,10 +987,19 @@ export async function mockQuery(rawSql, params = []) {
   if (low === "select * from timeline where order_id=? and stage='cetak' order by created_at asc, id asc") {
     return tables.timeline.filter((t) => t.order_id === Number(params[0]) && t.stage === 'cetak').sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || a.id - b.id).map((t) => ({ ...t }));
   }
-  if (low.startsWith('insert into timeline (order_id,stage,title,description,actor_id,actor_name)')) {
+  if (low.startsWith('insert into timeline (order_id,stage,title,description,actor_id,actor_name')) {
+    const hasMeta = low.includes('preview_url');
     const row = push('timeline', {
-      order_id: Number(params[0]), stage: params[1], title: params[2],
-      description: params[3], actor_id: params[4], actor_name: params[5], created_at: nowSql(),
+      order_id: Number(params[0]),
+      stage: params[1],
+      title: params[2],
+      description: params[3],
+      actor_id: params[4],
+      actor_name: params[5],
+      preview_url: hasMeta ? (params[6] || null) : null,
+      preview_version: hasMeta && params[7] != null ? Number(params[7]) : null,
+      event_tag: hasMeta ? (params[8] || null) : null,
+      created_at: nowSql(),
     });
     return { insertId: row.id, affectedRows: 1 };
   }
@@ -1668,11 +1680,11 @@ export async function mockQuery(rawSql, params = []) {
     });
     return { insertId: row.id, affectedRows: 1 };
   }
-  if (low.startsWith("update order_items set status='menunggu_acc', preview_url=coalesce(preview_url,?) where order_id=?")) {
+  if (low.startsWith("update order_items set status='menunggu_acc', preview_url=")) {
     const skip = ['selesai', 'dibatalkan', 'antrean_cetak', 'proses_cetak', 'antrean_finishing', 'proses_finishing'];
     tables.order_items.filter((i) => i.order_id === Number(params[1]) && !skip.includes(i.status)).forEach((i) => {
       i.status = 'menunggu_acc';
-      if (!i.preview_url) i.preview_url = params[0];
+      i.preview_url = params[0];
     });
     return { affectedRows: 1 };
   }
@@ -1697,6 +1709,14 @@ export async function mockQuery(rawSql, params = []) {
   if (low === 'select id from order_previews where order_id=? and is_active=1 limit 1') {
     const p = tables.order_previews.find((x) => x.order_id === Number(params[0]) && Number(x.is_active) === 1);
     return p ? [{ id: p.id }] : [];
+  }
+  if (low === 'select id, file_url, version from order_previews where order_id=? and is_active=1 limit 1') {
+    const p = tables.order_previews.find((x) => x.order_id === Number(params[0]) && Number(x.is_active) === 1);
+    return p ? [{ id: p.id, file_url: p.file_url, version: p.version }] : [];
+  }
+  if (low === 'select file_url, version from order_previews where order_id=? and is_active=1 limit 1') {
+    const p = tables.order_previews.find((x) => x.order_id === Number(params[0]) && Number(x.is_active) === 1);
+    return p ? [{ file_url: p.file_url, version: p.version }] : [];
   }
   if (low === "update order_items set file_print=?, status='siap_cetak' where id=?") {
     const i = byId(tables.order_items, params[1]);
@@ -1725,8 +1745,12 @@ export async function mockQuery(rawSql, params = []) {
     });
     return { insertId: row.id, affectedRows: 1 };
   }
-  if (low === "update order_items set status='revisi' where order_id=? and status in ('menunggu_acc','disetujui','proses_desain','menunggu_desain')") {
-    tables.order_items.filter((i) => i.order_id === Number(params[0]) && ['menunggu_acc', 'disetujui', 'proses_desain', 'menunggu_desain'].includes(i.status)).forEach((i) => { i.status = 'revisi'; });
+  if (low.startsWith("update order_items set status='revisi'") && low.includes("where order_id=? and status in ('menunggu_acc','disetujui','proses_desain','menunggu_desain')")) {
+    const inc = low.includes('revision_count');
+    tables.order_items.filter((i) => i.order_id === Number(params[0]) && ['menunggu_acc', 'disetujui', 'proses_desain', 'menunggu_desain'].includes(i.status)).forEach((i) => {
+      i.status = 'revisi';
+      if (inc) i.revision_count = Number(i.revision_count || 0) + 1;
+    });
     return { affectedRows: 1 };
   }
   if (low.startsWith("update orders set design_status='revisi',revision_note=?")) {
@@ -2250,6 +2274,99 @@ export async function mockQuery(rawSql, params = []) {
   }
   if (low === 'select coalesce(sum(total),0) as total from payrolls where status=?') {
     return [{ total: tables.payrolls.filter((p) => p.status === params[0]).reduce((s, p) => s + Number(p.total), 0) }];
+  }
+  if (low.startsWith('select o.id, o.no_nota, date_format(o.created_at')) {
+    return tables.orders
+      .filter((o) => o.status !== 'dibatalkan' && dateOnly(o.created_at) >= params[0] && dateOnly(o.created_at) <= params[1])
+      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)) || b.id - a.id)
+      .map((o) => {
+        const c = byId(tables.customers, o.customer_id);
+        return {
+          id: o.id,
+          no_nota: o.no_nota,
+          tanggal: dateOnly(o.created_at),
+          status: o.status,
+          payment_status: o.payment_status,
+          subtotal: Number(o.subtotal || 0),
+          discount: Number(o.discount || 0),
+          tax_amount: Number(o.tax_amount || 0),
+          total: Number(o.total || 0),
+          paid: Number(o.paid || 0),
+          customer_name: c?.name || '',
+          customer_company: c?.company || null,
+        };
+      });
+  }
+  if (low.startsWith('select i.id, i.order_id, i.product_id, i.name, i.width_m, i.height_m, i.qty, i.subtotal')) {
+    const validOrders = new Set(
+      tables.orders
+        .filter((o) => o.status !== 'dibatalkan' && dateOnly(o.created_at) >= params[0] && dateOnly(o.created_at) <= params[1])
+        .map((o) => o.id),
+    );
+    return tables.order_items
+      .filter((i) => validOrders.has(i.order_id))
+      .map((i) => {
+        const p = byId(tables.products, i.product_id);
+        return {
+          id: i.id,
+          order_id: i.order_id,
+          product_id: i.product_id,
+          name: i.name,
+          width_m: Number(i.width_m || 0),
+          height_m: Number(i.height_m || 0),
+          qty: Number(i.qty || 0),
+          subtotal: Number(i.subtotal || 0),
+          product_category: p?.category || null,
+          product_cost: Number(p?.cost || 0),
+        };
+      });
+  }
+  if (low.startsWith('select r.id, r.group_id, r.material_id, r.source, r.used_length_m, r.used_width_m')) {
+    return tables.print_runs
+      .filter((r) => dateOnly(r.created_at) >= params[0] && dateOnly(r.created_at) <= params[1])
+      .map((r) => {
+        const m = byId(tables.materials, r.material_id);
+        return {
+          ...r,
+          material_name: m?.name || '',
+          material_width_m: Number(m?.width_m || 0),
+          price_per_m: Number(m?.price_per_m || 0),
+        };
+      });
+  }
+  if (low.startsWith('select gi.group_id, gi.order_item_id, gi.netto_m2 from print_group_items gi join print_runs r')) {
+    const validGroupIds = new Set(
+      tables.print_runs
+        .filter((r) => dateOnly(r.created_at) >= params[0] && dateOnly(r.created_at) <= params[1])
+        .map((r) => r.group_id),
+    );
+    return tables.print_group_items
+      .filter((gi) => validGroupIds.has(gi.group_id))
+      .map((gi) => ({ group_id: gi.group_id, order_item_id: gi.order_item_id, netto_m2: Number(gi.netto_m2 || 0) }));
+  }
+  if (low.startsWith('select p.id, p.user_id, p.period, p.base_salary, p.allowance, p.deduction, p.total, p.note')) {
+    return tables.payrolls
+      .filter((p) => {
+        if (p.status !== 'dibayar') return false;
+        const paidDate = dateOnly(p.paid_at || p.created_at);
+        return paidDate >= params[0] && paidDate <= params[1];
+      })
+      .map((p) => {
+        const u = byId(tables.users, p.user_id);
+        return {
+          id: p.id,
+          user_id: p.user_id,
+          period: p.period,
+          base_salary: Number(p.base_salary || 0),
+          allowance: Number(p.allowance || 0),
+          deduction: Number(p.deduction || 0),
+          total: Number(p.total || 0),
+          note: p.note || '',
+          paid_date: dateOnly(p.paid_at || p.created_at),
+          user_name: u?.name || '-',
+          role: u?.role || '-',
+        };
+      });
   }
   if (low === "select status,count(*) as total from attendance where date_format(date,'%y-%m')=date_format(curdate(),'%y-%m') group by status") {
     const ymNow = todaySql().slice(0, 7);

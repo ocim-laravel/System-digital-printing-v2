@@ -72,9 +72,9 @@ router.post('/orders/:id/design/preview', auth, allow('desainer', 'admin'), uplo
     'INSERT INTO order_previews (order_id,file_url,note,version,is_active,created_by) VALUES (?,?,?,?,1,?)',
     [id, preview, req.body?.note || null, version, req.user.id],
   );
-  // Satu preview mewakili seluruh order: semua item mengikuti status ACC order.
+  // Satu preview mewakili seluruh order: semua item selalu mengikuti preview terbaru.
   await query(
-    "UPDATE order_items SET status='menunggu_acc', preview_url=COALESCE(preview_url,?) WHERE order_id=? AND status NOT IN ('selesai','dibatalkan','antrean_cetak','proses_cetak','antrean_finishing','proses_finishing')",
+    "UPDATE order_items SET status='menunggu_acc', preview_url=? WHERE order_id=? AND status NOT IN ('selesai','dibatalkan','antrean_cetak','proses_cetak','antrean_finishing','proses_finishing')",
     [preview, id],
   );
   await query(
@@ -85,10 +85,18 @@ router.post('/orders/:id/design/preview', auth, allow('desainer', 'admin'), uplo
     req.user.role === 'desainer' ? req.user.id : order.designer_id, id,
   ]);
   await recomputeOrder(id);
-  await addTimeline(id, 'acc', wasRevision || version > 1 ? 'Preview revisi dikirim' : 'Preview desain dikirim',
-    `Preview versi ${version} menunggu persetujuan pelanggan.`, req.user);
+  const isRevisionPreview = wasRevision || version > 1;
+  const noteSuffix = req.body?.note ? ` (${String(req.body.note).trim()})` : '';
+  await addTimeline(
+    id,
+    'acc',
+    isRevisionPreview ? `Preview revisi v${version} dikirim` : `Preview desain v${version} dikirim`,
+    `Preview versi ${version}${noteSuffix} menunggu persetujuan pelanggan.`,
+    req.user,
+    { preview_url: preview, preview_version: version, event_tag: isRevisionPreview ? 'revisi_preview' : 'preview' },
+  );
   await notifyRoles(['admin', 'owner'], {
-    title: wasRevision || version > 1 ? 'Preview revisi siap' : 'Preview desain siap',
+    title: isRevisionPreview ? `Preview revisi v${version} siap` : `Preview desain v${version} siap`,
     message: `${order.no_nota} menunggu ACC pelanggan.`,
     type: 'acc',
     link: `/orders/${id}`,
@@ -182,24 +190,33 @@ router.post('/orders/:id/design/ready-bulk', auth, allow('desainer', 'admin'), u
 
 router.post('/orders/:id/design/approve', auth, allow('admin', 'owner'), ah(async (req, res) => {
   const id = Number(req.params.id);
-  const order = await one('SELECT * FROM orders WHERE id=?', [id]);
+  const order = await getOrderRow(id);
   if (!order) return res.status(404).json({ error: 'Order tidak ditemukan.' });
-  const previewActive = await one('SELECT id FROM order_previews WHERE order_id=? AND is_active=1 LIMIT 1', [id]);
-  const items = await getOrderItems(id);
-  if (!previewActive && items.some((item) => !item.preview_url)) return res.status(400).json({ error: 'Preview desain order belum tersedia.' });
+  if (order.status === 'dibatalkan') return res.status(400).json({ error: 'Order sudah dibatalkan.' });
   if (['antrean_cetak', 'proses_cetak', 'antrean_finishing', 'proses_finishing', 'siap_diambil', 'selesai'].includes(order.status)) {
     return res.status(400).json({ error: 'Order sudah masuk produksi.' });
   }
-  const name = String(req.body?.name || order.customer_name || 'Admin').trim();
+  const previewActive = await one('SELECT id, file_url, version FROM order_previews WHERE order_id=? AND is_active=1 LIMIT 1', [id]);
+  const items = await getOrderItems(id);
+  const accImg = previewActive?.file_url || items.find((item) => item.preview_url)?.preview_url || null;
+  const accVersion = previewActive?.version ? Number(previewActive.version) : null;
+  const name = String(req.body?.name || '').trim() || order.customer_name || 'Admin';
   await query("UPDATE order_items SET status='disetujui' WHERE order_id=? AND status IN ('menunggu_acc','revisi','proses_desain','menunggu_desain')", [id]);
   await query("UPDATE orders SET design_status='disetujui',approved_name=?,approved_at=NOW(),revision_note=NULL WHERE id=?", [name, id]);
   await query("UPDATE design_revisions SET status='selesai', resolved_at=NOW() WHERE order_id=? AND status<>'selesai'", [id]);
   await recomputeOrder(id);
-  await addTimeline(id, 'acc', 'Desain disetujui', `ACC oleh ${name} (dibantu ${req.user.name}).`, req.user);
+  await addTimeline(
+    id,
+    'acc',
+    accVersion ? `Desain disetujui (ACC v${accVersion})` : 'Desain disetujui',
+    `ACC oleh ${name} (dibantu ${req.user.name})${accVersion ? ` • Gambar yang di-ACC: Preview v${accVersion}` : accImg ? ' • Gambar preview di-ACC' : ' • ACC manual tanpa preview sistem'}.`,
+    req.user,
+    { preview_url: accImg, preview_version: accVersion, event_tag: 'acc_disetujui' },
+  );
   await notifyRoles(['desainer', 'admin'], { title: 'Desain disetujui', message: `${order.no_nota} disetujui. Silakan siapkan file TIF.`, type: 'acc', link: `/orders/${id}` });
   const detail = await getOrderDetail(id);
   await buildAndQueueWa({ order: detail, customer: detail, template: 'approved', createdBy: req.user.id, deliver: true });
-  await audit(req, 'acc_admin', 'orders', id, `${order.no_nota} oleh ${name}`);
+  await audit(req, 'acc_admin', 'orders', id, `${order.no_nota} oleh ${name}${accVersion ? ` (v${accVersion})` : ''}`);
   res.json({ order: detail });
 }));
 
@@ -209,11 +226,22 @@ router.post('/orders/:id/design/revise', auth, allow('admin', 'owner'), ah(async
   if (!note) return res.status(400).json({ error: 'Catatan revisi wajib diisi.' });
   const order = await one('SELECT * FROM orders WHERE id=?', [id]);
   if (!order) return res.status(404).json({ error: 'Order tidak ditemukan.' });
+  const previewActive = await one('SELECT file_url, version FROM order_previews WHERE order_id=? AND is_active=1 LIMIT 1', [id]);
+  const items = await getOrderItems(id);
+  const revImg = previewActive?.file_url || items.find((item) => item.preview_url)?.preview_url || null;
+  const revVersion = previewActive?.version ? Number(previewActive.version) : null;
   await query("INSERT INTO design_revisions (order_id,note,requested_by,source,status,created_by) VALUES (?,?,?, 'admin','menunggu',?)", [id, note, req.user.name, req.user.id]);
-  await query("UPDATE order_items SET status='revisi' WHERE order_id=? AND status IN ('menunggu_acc','disetujui','proses_desain','menunggu_desain')", [id]);
+  await query("UPDATE order_items SET status='revisi', revision_count=revision_count+1 WHERE order_id=? AND status IN ('menunggu_acc','disetujui','proses_desain','menunggu_desain')", [id]);
   await query("UPDATE orders SET design_status='revisi',revision_note=? WHERE id=?", [note, id]);
   await recomputeOrder(id);
-  await addTimeline(id, 'acc', 'Revisi desain diminta', note, req.user);
+  await addTimeline(
+    id,
+    'acc',
+    revVersion ? `Revisi desain diminta (Preview v${revVersion})` : 'Revisi desain diminta',
+    revVersion ? `Revisi pada Preview v${revVersion}: ${note}` : note,
+    req.user,
+    { preview_url: revImg, preview_version: revVersion, event_tag: 'revisi_diminta' },
+  );
   await notifyRoles(['desainer'], { title: 'Revisi desain', message: `${order.no_nota}: ${note}`, type: 'revision', link: `/design?revisi=${id}` });
   await notifyRoles(['admin'], { title: 'Revisi desain diminta', message: `${order.no_nota}: ${note}`, type: 'revision', link: `/orders/${id}` });
   const detail = await getOrderDetail(id);
@@ -244,16 +272,25 @@ router.post('/public/order/:token/approve', ah(async (req, res) => {
     return res.status(400).json({ error: 'Desain belum siap untuk disetujui.' });
   }
   const items = await getOrderItems(row.id);
-  const previewActive = await one('SELECT id FROM order_previews WHERE order_id=? AND is_active=1 LIMIT 1', [row.id]);
+  const previewActive = await one('SELECT id, file_url, version FROM order_previews WHERE order_id=? AND is_active=1 LIMIT 1', [row.id]);
   if (!previewActive && items.some((item) => !item.preview_url)) {
     return res.status(400).json({ error: 'Preview desain order belum tersedia. Mohon tunggu desainer mengunggah preview.' });
   }
-  const name = String(req.body?.name || row.customer_name || 'Pelanggan').trim();
+  const accImg = previewActive?.file_url || items.find((item) => item.preview_url)?.preview_url || null;
+  const accVersion = previewActive?.version ? Number(previewActive.version) : null;
+  const name = String(req.body?.name || '').trim() || row.customer_name || 'Pelanggan';
   await query("UPDATE order_items SET status='disetujui' WHERE order_id=? AND status IN ('menunggu_acc','revisi')", [row.id]);
   await query("UPDATE orders SET design_status='disetujui',approved_name=?,approved_at=NOW(),revision_note=NULL WHERE id=?", [name, row.id]);
   await query("UPDATE design_revisions SET status='selesai', resolved_at=NOW() WHERE order_id=? AND status<>'selesai'", [row.id]);
   await recomputeOrder(row.id);
-  await addTimeline(row.id, 'acc', 'Desain disetujui pelanggan', `Disetujui oleh ${name} melalui halaman pelanggan.`, { name });
+  await addTimeline(
+    row.id,
+    'acc',
+    accVersion ? `Desain disetujui pelanggan (ACC v${accVersion})` : 'Desain disetujui pelanggan',
+    `Disetujui oleh ${name} melalui halaman pelanggan${accVersion ? ` • Gambar yang di-ACC: Preview v${accVersion}` : ''}.`,
+    { name },
+    { preview_url: accImg, preview_version: accVersion, event_tag: 'acc_disetujui' },
+  );
   await notifyRoles(['desainer', 'admin'], { title: 'Pelanggan menyetujui desain', message: `${row.no_nota} disetujui oleh ${name}.`, type: 'acc', link: `/orders/${row.id}` });
   const detail = await getOrderDetail(row.id);
   await buildAndQueueWa({ order: detail, customer: detail, template: 'approved', createdBy: null, deliver: true });
@@ -269,12 +306,23 @@ router.post('/public/order/:token/revision', ah(async (req, res) => {
   if (!['menunggu_acc', 'revisi', 'disetujui'].includes(row.design_status)) {
     return res.status(400).json({ error: 'Desain tidak dalam tahap persetujuan.' });
   }
-  const name = String(req.body?.name || row.customer_name || 'Pelanggan').trim();
+  const previewActive = await one('SELECT file_url, version FROM order_previews WHERE order_id=? AND is_active=1 LIMIT 1', [row.id]);
+  const items = await getOrderItems(row.id);
+  const revImg = previewActive?.file_url || items.find((item) => item.preview_url)?.preview_url || null;
+  const revVersion = previewActive?.version ? Number(previewActive.version) : null;
+  const name = String(req.body?.name || '').trim() || row.customer_name || 'Pelanggan';
   await query("INSERT INTO design_revisions (order_id,note,requested_by,source,status) VALUES (?,?,?, 'pelanggan','menunggu')", [row.id, note, name]);
-  await query("UPDATE order_items SET status='revisi' WHERE order_id=? AND status IN ('menunggu_acc','disetujui','proses_desain','menunggu_desain')", [row.id]);
+  await query("UPDATE order_items SET status='revisi', revision_count=revision_count+1 WHERE order_id=? AND status IN ('menunggu_acc','disetujui','proses_desain','menunggu_desain')", [row.id]);
   await query("UPDATE orders SET design_status='revisi',revision_note=?,approved_name=NULL,approved_at=NULL WHERE id=?", [note, row.id]);
   await recomputeOrder(row.id);
-  await addTimeline(row.id, 'acc', 'Revisi diminta pelanggan', `${name}: ${note}`, { name });
+  await addTimeline(
+    row.id,
+    'acc',
+    revVersion ? `Revisi diminta pelanggan (Preview v${revVersion})` : 'Revisi diminta pelanggan',
+    `${name}${revVersion ? ` (Preview v${revVersion})` : ''}: ${note}`,
+    { name },
+    { preview_url: revImg, preview_version: revVersion, event_tag: 'revisi_diminta' },
+  );
   await notifyRoles(['desainer'], { title: 'Revisi desain dari pelanggan', message: `${row.no_nota}: ${note}`, type: 'revision', link: `/design?revisi=${row.id}` });
   await notifyRoles(['admin'], { title: 'Revisi desain dari pelanggan', message: `${row.no_nota}: ${note}`, type: 'revision', link: `/orders/${row.id}` });
   const detail = await getOrderDetail(row.id);
@@ -322,19 +370,6 @@ router.get('/public/orders/:id/nota.pdf', ah(async (req, res) => {
   }
   const settings = await getSettings();
   streamNotaPdf(order, settings, res);
-}));
-
-router.get('/public/verify/:token', ah(async (req, res) => {
-  const token = String(req.params.token || '').trim();
-  if (!token) return res.status(404).json({ error: 'Nota tidak ditemukan.' });
-  const row = await one(
-    `SELECT o.id,o.no_nota,o.status,o.payment_status,o.total,o.paid,o.created_at,o.due_date,
-            c.name AS customer_name, c.company AS customer_company
-     FROM orders o JOIN customers c ON c.id=o.customer_id WHERE o.verify_token=?`,
-    [token],
-  );
-  if (!row) return res.status(404).json({ error: 'Nota tidak ditemukan atau kode verifikasi tidak valid.' });
-  res.json({ order: { ...row, remaining: Math.max(0, Number(row.total) - Number(row.paid)) } });
 }));
 
 export default router;

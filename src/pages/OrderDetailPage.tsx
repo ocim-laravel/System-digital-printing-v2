@@ -108,14 +108,16 @@ export default function OrderDetailPage() {
   const preProduction = ['baru', 'desain', 'menunggu_acc', 'revisi', 'siap_cetak'].includes(order.status);
   const designWaiting = ['menunggu_acc', 'revisi'].includes(order.design_status);
 
-  const action = async (key: string, fn: () => Promise<unknown>, success: string) => {
+  const action = async (key: string, fn: () => Promise<unknown>, success: string): Promise<boolean> => {
     setBusy(key);
     try {
       await fn();
       toast.success(success);
       await load();
+      return true;
     } catch (error) {
       toast.error('Aksi gagal', (error as Error).message);
+      return false;
     } finally { setBusy(''); }
   };
 
@@ -323,7 +325,7 @@ export default function OrderDetailPage() {
     }, 'Pembayaran di-void');
   };
 
-  const approveDesign = () => action('approve', () => api(`/api/orders/${order.id}/design/approve`, { method: 'POST', body: JSON.stringify({ name: approveName }) }), 'Desain disetujui');
+  const approveDesign = () => action('approve', () => api(`/api/orders/${order.id}/design/approve`, { method: 'POST', body: JSON.stringify({ name: approveName.trim() || order.customer_name || 'Admin' }) }), 'Desain disetujui');
   const reviseDesign = () => action('revise', () => api(`/api/orders/${order.id}/design/revise`, { method: 'POST', body: JSON.stringify({ note: reviseNote }) }), 'Revisi dikirim ke desainer');
   const cancelOrder = () => action('cancel', () => api(`/api/orders/${order.id}/cancel`, { method: 'POST', body: JSON.stringify({ reason: cancelReason, refund_dp: cancelRefund }) }), 'Order dibatalkan');
 
@@ -558,9 +560,10 @@ export default function OrderDetailPage() {
                 {order.items.map((item) => {
                   const extra = finishExtra(item);
                   const gross = grossSize(item);
+                  const itemPreview = order.preview_active?.file_url || item.preview_url;
                   return (
                     <div className="item-row" key={item.id}>
-                      <Thumb src={item.preview_url} size={66} alt={item.name} />
+                      <Thumb src={itemPreview} size={66} alt={item.name} />
                       <div className="item-row-main">
                         <div className="item-row-title">
                           <strong>{item.name}</strong>
@@ -575,12 +578,12 @@ export default function OrderDetailPage() {
                         </div>
                         {item.notes && <p className="item-note">{item.notes}</p>}
                         <div className="item-file-actions">
-                          {item.preview_url && <a className="text-link" href={item.preview_url} target="_blank" rel="noreferrer"><FileImage size={13} /> Preview</a>}
+                          {itemPreview && <a className="text-link" href={itemPreview} target="_blank" rel="noreferrer"><FileImage size={13} /> Preview</a>}
                           {item.file_print && <a className="text-link" href={item.file_print} target="_blank" rel="noreferrer"><Download size={13} /> File cetak</a>}
                           {canDesign && !locked && (
                             <>
                               <button className="text-link" onClick={() => { setUpload({ mode: 'preview', item }); setUploadFile(null); setUploadNote(''); }}>
-                                <Upload size={13} /> {item.preview_url ? 'Ganti preview' : 'Upload preview'}
+                                <Upload size={13} /> {itemPreview ? 'Ganti preview' : 'Upload preview'}
                               </button>
                               {(['disetujui', 'siap_cetak'].includes(item.status) || order.design_status === 'disetujui') && (
                                 <button className="text-link" onClick={() => { setUpload({ mode: 'ready', item }); setUploadFile(null); }}>
@@ -643,9 +646,11 @@ export default function OrderDetailPage() {
                 {canDesign && order.design_status === 'belum' && (
                   <Button variant="soft" size="sm" loading={busy === 'accept'} onClick={() => action('accept', () => api(`/api/orders/${order.id}/design/accept`, { method: 'POST' }), 'Desain diterima')}>Terima Order Desain</Button>
                 )}
-                {canApprove && !locked && (
+                {canApprove && !locked && order.status !== 'dibatalkan' && (
                   <>
-                    <Button variant="dark" size="sm" icon={<BadgeCheck size={14} />} onClick={() => setApproveOpen(true)}>Setujui Desain</Button>
+                    {!['disetujui', 'siap_cetak'].includes(order.design_status) && (
+                      <Button variant="dark" size="sm" icon={<BadgeCheck size={14} />} onClick={() => { setApproveName((prev) => prev || order.customer_name || ''); setApproveOpen(true); }}>ACC Manual</Button>
+                    )}
                     <Button variant="secondary" size="sm" icon={<PencilRuler size={14} />} onClick={() => setReviseOpen(true)}>Minta Revisi</Button>
                   </>
                 )}
@@ -703,18 +708,45 @@ export default function OrderDetailPage() {
           )}
 
           <section className="card">
-            <div className="card-head"><div><h3><Clock size={17} /> Timeline Produksi</h3><p>Jejak setiap tahap dari order hingga selesai.</p></div><span className="badge badge-teal">{order.timeline.length} aktivitas</span></div>
+            <div className="card-head"><div><h3><Clock size={17} /> Timeline Produksi</h3><p>Jejak setiap tahap dari order hingga selesai, termasuk versi revisi &amp; gambar ACC.</p></div><span className="badge badge-teal">{order.timeline.length} aktivitas</span></div>
             <div className="timeline">
-              {[...order.timeline].reverse().map((event) => (
-                <div className="timeline-item" key={event.id}>
-                  <span className={`timeline-dot stage-${event.stage}`} />
-                  <div>
-                    <div className="timeline-title"><strong>{event.title}</strong><span>{fmtDateTime(event.created_at)}</span></div>
-                    {event.description && <p>{event.description}</p>}
-                    <small>{event.actor_name || 'Sistem'}</small>
+              {[...order.timeline].reverse().map((event) => {
+                const tagMeta = event.event_tag === 'acc_disetujui'
+                  ? { label: 'Gambar di-ACC', tone: 'green' as const, caption: `Gambar yang di-ACC${event.preview_version ? ` • Preview v${event.preview_version}` : ''}` }
+                  : event.event_tag === 'revisi_diminta'
+                    ? { label: 'Direvisi', tone: 'orange' as const, caption: `Gambar yang direvisi${event.preview_version ? ` • Preview v${event.preview_version}` : ''}` }
+                    : event.event_tag === 'revisi_preview'
+                      ? { label: 'Hasil Revisi', tone: 'teal' as const, caption: `Preview hasil revisi${event.preview_version ? ` v${event.preview_version}` : ''}` }
+                      : event.event_tag === 'preview'
+                        ? { label: 'Preview', tone: 'blue' as const, caption: `Preview desain${event.preview_version ? ` v${event.preview_version}` : ''}` }
+                        : null;
+                return (
+                  <div className="timeline-item" key={event.id}>
+                    <span className={`timeline-dot stage-${event.stage}`} />
+                    <div className="timeline-content">
+                      <div className="timeline-head-row">
+                        <div className="timeline-title"><strong>{event.title}</strong></div>
+                        <div className="timeline-badges">
+                          {event.preview_version != null && <Badge tone="indigo">v{event.preview_version}</Badge>}
+                          {tagMeta && <Badge tone={tagMeta.tone}>{tagMeta.label}</Badge>}
+                          <span className="timeline-time">{fmtDateTime(event.created_at)}</span>
+                        </div>
+                      </div>
+                      {event.description && <p>{event.description}</p>}
+                      {event.preview_url && (
+                        <a className="timeline-media" href={event.preview_url} target="_blank" rel="noreferrer" title="Klik untuk melihat gambar penuh">
+                          <img src={event.preview_url} alt={tagMeta?.caption || event.title} />
+                          <div className="timeline-media-meta">
+                            <strong>{tagMeta?.caption || 'Gambar desain'}</strong>
+                            <span>Klik untuk memperbesar</span>
+                          </div>
+                        </a>
+                      )}
+                      <small>{event.actor_name || 'Sistem'}</small>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
               {order.timeline.length === 0 && <p className="muted">Belum ada aktivitas.</p>}
             </div>
           </section>
@@ -748,17 +780,15 @@ export default function OrderDetailPage() {
         <aside className="stack">
           {canFinance && (
             <section className="card qr-card">
-              <div className="card-head"><div><h3><QrCode size={17} /> Nota & QR</h3><p>Scan untuk verifikasi dan halaman pelanggan.</p></div></div>
-              <div className="qr-grid">
-                {order.qrcodes?.nota && <div className="qr-item"><img src={order.qrcodes.nota} alt="QR verifikasi nota" /><strong>Verifikasi Nota</strong><span>Scan untuk cek keaslian nota</span></div>}
-                {order.qrcodes?.self && <div className="qr-item"><img src={order.qrcodes.self} alt="QR self service" /><strong>Self-Service</strong><span>ACC desain & tagihan pelanggan</span></div>}
+              <div className="card-head"><div><h3><QrCode size={17} /> Portal Pelanggan &amp; Barcode</h3><p>Scan QR untuk portal pelanggan dan barcode kasir.</p></div></div>
+              <div className="qr-grid qr-grid-single">
+                {order.qrcodes?.self && <div className="qr-item"><img src={order.qrcodes.self} alt="QR self service" /><strong>Self-Service</strong><span>ACC desain &amp; tagihan pelanggan</span></div>}
               </div>
               <div className="qr-barcode-wrap">
                 <Barcode128 value={order.no_nota} height={40} />
                 <span>Barcode 1D untuk alat scanner kasir / kamera</span>
               </div>
               <div className="qr-links">
-                <CopyButton value={order.links?.verify} label="Link verifikasi" />
                 <CopyButton value={order.links?.self} label="Link pelanggan" />
               </div>
             </section>
@@ -902,16 +932,27 @@ export default function OrderDetailPage() {
         </div>
       </Modal>
 
-      <Modal open={approveOpen} onClose={() => setApproveOpen(false)} title="Setujui Desain" subtitle="ACC atas nama pelanggan (via konfirmasi WhatsApp)." size="sm"
-        footer={<><Button variant="secondary" onClick={() => setApproveOpen(false)}>Batal</Button><Button loading={busy === 'approve'} onClick={async () => { await approveDesign(); setApproveOpen(false); }}>Setujui Desain</Button></>}>
+      <Modal open={approveOpen} onClose={() => setApproveOpen(false)} title="ACC Manual / Setujui Desain" subtitle="ACC atas nama pelanggan (via konfirmasi WhatsApp / langsung)." size="sm"
+        footer={<><Button variant="secondary" onClick={() => setApproveOpen(false)}>Batal</Button><Button loading={busy === 'approve'} onClick={async () => { const ok = await approveDesign(); if (ok) setApproveOpen(false); }}>Setujui Desain</Button></>}>
         <div className="stack">
-          <Field label="Nama penyetuju" required><input className="input" value={approveName} onChange={(e) => setApproveName(e.target.value)} /></Field>
-          <p className="muted small">Pastikan pelanggan sudah mengonfirmasi via WhatsApp. Tindakan ini tercatat di timeline.</p>
+          <Field label="Nama penyetuju" required><input className="input" value={approveName} onChange={(e) => setApproveName(e.target.value)} placeholder={order.customer_name} /></Field>
+          {order.preview_active ? (
+            <div className="alert alert-teal">
+              <FileImage size={17} />
+              <p>Gambar yang akan di-ACC: <b>Preview v{order.preview_active.version}</b>.</p>
+            </div>
+          ) : (
+            <div className="alert alert-amber">
+              <Info size={17} />
+              <p>Preview desain belum diunggah ke sistem. ACC manual tetap dapat disimpan bila pelanggan sudah menyetujui langsung / via WhatsApp.</p>
+            </div>
+          )}
+          <p className="muted small">Tindakan ini tercatat pada timeline produksi beserta keterangan gambar/versi yang disetujui.</p>
         </div>
       </Modal>
 
       <Modal open={reviseOpen} onClose={() => setReviseOpen(false)} title="Minta Revisi Desain" size="sm"
-        footer={<><Button variant="secondary" onClick={() => setReviseOpen(false)}>Batal</Button><Button loading={busy === 'revise'} onClick={async () => { await reviseDesign(); setReviseOpen(false); }}>Kirim Revisi</Button></>}>
+        footer={<><Button variant="secondary" onClick={() => setReviseOpen(false)}>Batal</Button><Button loading={busy === 'revise'} onClick={async () => { if (!reviseNote.trim()) { toast.warning('Detail revisi wajib diisi'); return; } const ok = await reviseDesign(); if (ok) { setReviseOpen(false); setReviseNote(''); } }}>Kirim Revisi</Button></>}>
         <Field label="Detail revisi" required><textarea className="input textarea" rows={4} value={reviseNote} onChange={(e) => setReviseNote(e.target.value)} placeholder="Contoh: Tanggal kurang besar, warna logo diganti..." /></Field>
       </Modal>
 

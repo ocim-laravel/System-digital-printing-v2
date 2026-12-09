@@ -182,17 +182,12 @@ function buildNotaPdfDoc(order, settings) {
 
   // Totals (right) + QR & Barcode (left)
   const qrTop = y;
-  const notaQr = dataBuffer(order.qrcodes?.nota);
   const selfQr = dataBuffer(order.qrcodes?.self);
-  if (notaQr) {
-    doc.image(notaQr, left, qrTop, { width: 58 });
-    doc.fillColor(COLORS.muted).fontSize(6.5).font('Helvetica').text('Scan verifikasi', left, qrTop + 61, { width: 64 });
-  }
   if (selfQr) {
-    doc.image(selfQr, left + 70, qrTop, { width: 58 });
-    doc.fillColor(COLORS.muted).fontSize(6.5).text('Portal pelanggan\n(ACC & tagihan)', left + 70, qrTop + 61, { width: 76 });
+    doc.image(selfQr, left, qrTop, { width: 58 });
+    doc.fillColor(COLORS.muted).fontSize(6.5).font('Helvetica').text('Portal pelanggan\n(ACC & tagihan)', left, qrTop + 61, { width: 76 });
   }
-  drawPdfCode128(doc, order.no_nota, left + 150, qrTop, 138, 42);
+  drawPdfCode128(doc, order.no_nota, selfQr ? left + 86 : left, qrTop, 148, 42);
 
   const boxX = left + 300;
   const boxW = W - 300;

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft, Bell, Download, ExternalLink, Mail, MapPin, MessageCircle, Phone, Printer,
-  QrCode, ReceiptText, Send, ShieldCheck,
+  QrCode, ReceiptText, Send,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -273,10 +273,6 @@ export default function NotaPage() {
         <div className="nota-bottom">
           <div className="nota-note">
             {order.notes && <><strong>Catatan</strong><p>{order.notes}</p></>}
-            <div className="nota-verify">
-              <ShieldCheck size={15} />
-              <span>Keaslian nota dapat diverifikasi melalui QR atau link <b>/verify/{order.verify_token || order.no_nota}</b>.</span>
-            </div>
             <div className="nota-payments">
               <strong>Riwayat pembayaran</strong>
               {(order.payments || []).length === 0 && <p>Belum ada pembayaran.</p>}
@@ -301,7 +297,6 @@ export default function NotaPage() {
 
         <div className="nota-foot">
           <div className="nota-qrs">
-            {order.qrcodes?.nota && <div><img src={order.qrcodes.nota} alt="QR verifikasi" /><span>Verifikasi nota</span></div>}
             {order.qrcodes?.self && <div><img src={order.qrcodes.self} alt="QR pelanggan" /><span>Portal pelanggan</span></div>}
             <div className="nota-barcode-box">
               <Barcode128 value={order.no_nota} height={44} />

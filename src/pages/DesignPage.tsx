@@ -404,8 +404,12 @@ export default function DesignPage() {
                     {['menunggu_acc', 'revisi'].includes(order.design_status) && (
                       <>
                         <Button size="sm" variant="soft" icon={<Send size={14} />} onClick={() => sendWa(order)} loading={waLoading}>Kirim link ACC</Button>
-                        <Button size="sm" variant="dark" icon={<BadgeCheck size={14} />} onClick={() => { setApprove(order); setApproveName(order.customer_name || ''); }}>ACC Manual</Button>
-                        <Button size="sm" variant="ghost" icon={<PencilRuler size={14} />} onClick={() => { setRevise(order); setReviseNote(''); }}>Revisi</Button>
+                        {['admin', 'owner', 'super_admin'].includes(user?.role || '') && (
+                          <>
+                            <Button size="sm" variant="dark" icon={<BadgeCheck size={14} />} onClick={() => { setApprove(order); setApproveName(order.customer_name || ''); }}>ACC Manual</Button>
+                            <Button size="sm" variant="ghost" icon={<PencilRuler size={14} />} onClick={() => { setRevise(order); setReviseNote(''); }}>Revisi</Button>
+                          </>
+                        )}
                       </>
                     )}
                     {approved && (

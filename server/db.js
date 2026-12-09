@@ -374,6 +374,9 @@ const schema = [
     description TEXT NULL,
     actor_id INT NULL,
     actor_name VARCHAR(120) NULL,
+    preview_url VARCHAR(255) NULL,
+    preview_version INT NULL,
+    event_tag VARCHAR(40) NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT fk_timeline_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
@@ -592,6 +595,9 @@ async function ensureColumns(p) {
     ['payments', 'void_reason', 'VARCHAR(255) NULL AFTER status'],
     ['payments', 'voided_by', 'INT NULL AFTER void_reason'],
     ['payments', 'voided_at', 'DATETIME NULL AFTER voided_by'],
+    ['timeline', 'preview_url', 'VARCHAR(255) NULL AFTER actor_name'],
+    ['timeline', 'preview_version', 'INT NULL AFTER preview_url'],
+    ['timeline', 'event_tag', 'VARCHAR(40) NULL AFTER preview_version'],
   ];
   for (const [table, column, definition] of columns) {
     const [rows] = await p.query(

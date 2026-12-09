@@ -78,9 +78,19 @@ interface ScanNotaModalProps {
   open: boolean;
   onClose: () => void;
   initialQuery?: string;
+  defaultMode?: ScanMode;
+  pickupMode?: boolean;
+  onPickOrder?: (order: Order) => void;
 }
 
-export default function ScanNotaModal({ open, onClose, initialQuery = '' }: ScanNotaModalProps) {
+export default function ScanNotaModal({
+  open,
+  onClose,
+  initialQuery = '',
+  defaultMode = 'scanner',
+  pickupMode = false,
+  onPickOrder,
+}: ScanNotaModalProps) {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { orders: advOrders } = useAdvertising();
@@ -157,6 +167,12 @@ export default function ScanNotaModal({ open, onClose, initialQuery = '' }: Scan
   }, []);
 
   const jumpOrder = useCallback((order: Order, targetPath?: string) => {
+    if (onPickOrder) {
+      void stopCamera();
+      onClose();
+      onPickOrder(order);
+      return;
+    }
     const dest = targetPath || orderTargetPath(order);
     saveRecentScan({
       id: String(order.id),
@@ -170,7 +186,7 @@ export default function ScanNotaModal({ open, onClose, initialQuery = '' }: Scan
     void stopCamera();
     onClose();
     navigate(dest);
-  }, [navigate, onClose, orderTargetPath, stopCamera]);
+  }, [navigate, onClose, onPickOrder, orderTargetPath, stopCamera]);
 
   const jumpAdv = useCallback((spk: AdvertisingOrder) => {
     const dest = `/advertising/${spk.id}`;
@@ -201,7 +217,7 @@ export default function ScanNotaModal({ open, onClose, initialQuery = '' }: Scan
     try {
       // Check Advertising SPK/SJ matches locally when user has access
       let matchedAdv: AdvertisingOrder[] = [];
-      if (canAdvertising) {
+      if (canAdvertising && !pickupMode) {
         const lower = query.toLowerCase();
         if (parsed.kind === 'advertising_id') {
           matchedAdv = advOrders.filter((o) => o.id.toLowerCase() === lower);
@@ -232,7 +248,7 @@ export default function ScanNotaModal({ open, onClose, initialQuery = '' }: Scan
         return;
       }
 
-      if (isAdvOnly) {
+      if (isAdvOnly && !pickupMode) {
         if (matchedAdv.length > 0) {
           if (soundOn) playScanBeep('success');
           if (matchedAdv.length === 1 && autoOpen) {
@@ -255,11 +271,20 @@ export default function ScanNotaModal({ open, onClose, initialQuery = '' }: Scan
       }
 
       const data = await api<ScanApiResponse>(`/api/orders/scan?code=${encodeURIComponent(raw)}`);
-      const orders = data.orders || [];
+      let orders = data.orders || [];
+      if (pickupMode && orders.length > 1) {
+        const rank = (s: string) => (s === 'siap_diambil' ? 0 : s === 'selesai' ? 1 : 2);
+        orders = [...orders].sort((a, b) => rank(a.status) - rank(b.status));
+      }
 
       if (orders.length > 0 || matchedAdv.length > 0) {
         if (soundOn) playScanBeep('success');
-        const exactOrder = data.exact ? orders[0] : (orders.length === 1 && matchedAdv.length === 0 ? orders[0] : null);
+        const readyList = pickupMode ? orders.filter((o) => o.status === 'siap_diambil') : [];
+        const exactOrder = data.exact
+          ? orders[0]
+          : (pickupMode && readyList.length === 1 && matchedAdv.length === 0
+            ? readyList[0]
+            : (orders.length === 1 && matchedAdv.length === 0 ? orders[0] : null));
         if (exactOrder && autoOpen) {
           toast.success('Nota ditemukan', `${exactOrder.no_nota} • ${exactOrder.customer_name}`);
           return jumpOrder(exactOrder);
@@ -286,7 +311,7 @@ export default function ScanNotaModal({ open, onClose, initialQuery = '' }: Scan
     } finally {
       setLoading(false);
     }
-  }, [advOrders, autoOpen, canAdvertising, code, isAdvOnly, jumpAdv, jumpOrder, soundOn, stopCamera, toast]);
+  }, [advOrders, autoOpen, canAdvertising, code, isAdvOnly, jumpAdv, jumpOrder, pickupMode, soundOn, stopCamera, toast]);
 
   useEffect(() => {
     runLookupRef.current = runLookup;
@@ -440,7 +465,7 @@ export default function ScanNotaModal({ open, onClose, initialQuery = '' }: Scan
       return;
     }
 
-    setMode('scanner');
+    setMode(defaultMode);
     setResults([]);
     setAdvResults([]);
     setLastQuery('');
@@ -452,10 +477,12 @@ export default function ScanNotaModal({ open, onClose, initialQuery = '' }: Scan
       void runLookupRef.current(initialQuery, false);
     } else {
       setCode('');
-      const timer = window.setTimeout(() => inputRef.current?.focus(), 80);
-      return () => window.clearTimeout(timer);
+      if (defaultMode === 'scanner') {
+        const timer = window.setTimeout(() => inputRef.current?.focus(), 80);
+        return () => window.clearTimeout(timer);
+      }
     }
-  }, [open, initialQuery, stopCamera]);
+  }, [open, initialQuery, defaultMode, stopCamera]);
 
   // Start/stop camera when switching tabs
   useEffect(() => {
@@ -504,19 +531,21 @@ export default function ScanNotaModal({ open, onClose, initialQuery = '' }: Scan
     }
   };
 
-  const visibleRecentScans = isAdvOnly
-    ? recentScans.filter((item) => item.kind === 'advertising')
-    : recentScans;
+  const visibleRecentScans = pickupMode
+    ? []
+    : (isAdvOnly ? recentScans.filter((item) => item.kind === 'advertising') : recentScans);
   const totalMatches = results.length + advResults.length;
 
   return (
     <Modal
       open={open}
       onClose={() => { void stopCamera(); onClose(); }}
-      title={isAdvOnly ? 'Scan SPK & Surat Jalan' : 'Scan Nota & Barcode'}
-      subtitle={isAdvOnly
-        ? 'Scan QR/Barcode Surat Jalan atau ketik nomor SPK Advertising.'
-        : 'Bisa pakai kamera HP/webcam, alat barcode scanner kasir, atau ketik nomor nota.'}
+      title={pickupMode ? 'Scan QR Code & Barcode Serah Terima' : (isAdvOnly ? 'Scan SPK & Surat Jalan' : 'Scan Nota & Barcode')}
+      subtitle={pickupMode
+        ? 'Scan QR portal pelanggan atau barcode nomor nota untuk langsung membuka serah terima.'
+        : (isAdvOnly
+          ? 'Scan QR/Barcode Surat Jalan atau ketik nomor SPK Advertising.'
+          : 'Bisa pakai kamera HP/webcam, alat barcode scanner kasir, atau ketik nomor nota.')}
       size="md"
       footer={(
         <>
@@ -744,18 +773,26 @@ export default function ScanNotaModal({ open, onClose, initialQuery = '' }: Scan
                   </div>
                 </button>
                 <div className="scan-result-actions">
-                  <Button size="sm" variant="primary" onClick={() => jumpOrder(order)}>
-                    Detail Order
-                  </Button>
-                  {canFinance && (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      icon={<ReceiptText size={13} />}
-                      onClick={() => jumpOrder(order, `/nota/${order.nota_token || ''}`)}
-                    >
-                      Buka Nota
+                  {pickupMode ? (
+                    <Button size="sm" variant="primary" onClick={() => jumpOrder(order)}>
+                      Pilih Order
                     </Button>
+                  ) : (
+                    <>
+                      <Button size="sm" variant="primary" onClick={() => jumpOrder(order)}>
+                        Detail Order
+                      </Button>
+                      {canFinance && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          icon={<ReceiptText size={13} />}
+                          onClick={() => jumpOrder(order, `/nota/${order.nota_token || ''}`)}
+                        >
+                          Buka Nota
+                        </Button>
+                      )}
+                    </>
                   )}
                 </div>
               </div>

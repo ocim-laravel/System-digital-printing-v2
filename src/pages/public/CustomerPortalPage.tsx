@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   ArrowRight, BadgeCheck, CalendarDays, CheckCircle2, ChevronDown, ChevronUp, Clock, Download,
-  ExternalLink, FileImage, PackageCheck, ReceiptText, Ruler, ShieldCheck, Truck, Wallet,
+  FileImage, PackageCheck, ReceiptText, Ruler, ShieldCheck, Truck, Wallet,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { fmtDate, fmtDateTime, rp } from '../../lib/format';
@@ -17,14 +17,18 @@ interface PublicOrder {
   id: number; no_nota: string; status: string; payment_status: string; design_status: string;
   subtotal: number; discount: number; tax_amount: number; total: number; paid: number; remaining: number;
   priority: string; notes?: string; design_brief?: string; due_date?: string; deadline?: string;
-  approval_token: string; verify_token?: string; approved_name?: string; approved_at?: string; revision_note?: string;
+  approval_token: string; approved_name?: string; approved_at?: string; revision_note?: string;
   picked_up_at?: string; created_at: string;
+  preview_active?: { id: number; file_url: string; note?: string | null; version: number; is_active: number; created_at: string } | null;
   customer: { name: string; phone: string; company?: string; address?: string; category?: string };
   items: PublicItem[];
   payments: Array<{ id: number; amount: number; method: string; date: string; note?: string }>;
   revisions: Array<{ id: number; note: string; requested_by?: string; status: string; created_at: string }>;
-  timeline: Array<{ id: number; stage: string; title: string; description?: string; actor_name?: string; created_at: string }>;
-  links: { self: string; approval: string; verify: string; pdf: string };
+  timeline: Array<{
+    id: number; stage: string; title: string; description?: string; actor_name?: string;
+    preview_url?: string | null; preview_version?: number | null; event_tag?: string | null; created_at: string;
+  }>;
+  links: { self: string; approval: string; pdf: string };
   can_download_nota: boolean;
 }
 interface CustomerData {
@@ -174,11 +178,13 @@ export default function CustomerPortalPage() {
                   )}
 
                   <div className="portal-items">
-                    {order.items.map((item) => (
+                    {order.items.map((item) => {
+                      const itemPreview = order.preview_active?.file_url || item.preview_url;
+                      return (
                       <div className="portal-item" key={item.id}>
-                        {item.preview_url ? (
-                          <a href={item.preview_url} target="_blank" rel="noreferrer" className="portal-thumb">
-                            <img src={item.preview_url} alt={item.name} />
+                        {itemPreview ? (
+                          <a href={itemPreview} target="_blank" rel="noreferrer" className="portal-thumb">
+                            <img src={itemPreview} alt={item.name} />
                           </a>
                         ) : (
                           <div className="portal-thumb empty"><FileImage size={22} /></div>
@@ -194,7 +200,8 @@ export default function CustomerPortalPage() {
                           {item.revision_count ? <span className="text-amber">{item.revision_count}× revisi</span> : null}
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
 
                   <div className="portal-columns">
@@ -229,8 +236,22 @@ export default function CustomerPortalPage() {
                           <div className="portal-timeline-item" key={event.id}>
                             <span className={`portal-dot stage-${event.stage}`} />
                             <div>
-                              <strong>{event.title}</strong>
+                              <strong>
+                                {event.title}
+                                {event.preview_version != null && <span className="badge badge-indigo"> v{event.preview_version}</span>}
+                                {event.event_tag === 'acc_disetujui' && <span className="badge badge-green"> Gambar di-ACC</span>}
+                                {event.event_tag === 'revisi_diminta' && <span className="badge badge-orange"> Direvisi</span>}
+                              </strong>
                               {event.description && <p>{event.description}</p>}
+                              {event.preview_url && (
+                                <a className="timeline-media" href={event.preview_url} target="_blank" rel="noreferrer">
+                                  <img src={event.preview_url} alt={event.title} />
+                                  <div className="timeline-media-meta">
+                                    <strong>{event.event_tag === 'acc_disetujui' ? 'Gambar yang di-ACC' : event.event_tag === 'revisi_diminta' ? 'Gambar yang direvisi' : 'Preview desain'}{event.preview_version ? ` v${event.preview_version}` : ''}</strong>
+                                    <span>Klik untuk memperbesar</span>
+                                  </div>
+                                </a>
+                              )}
                               <small>{fmtDateTime(event.created_at)}</small>
                             </div>
                           </div>
@@ -250,11 +271,6 @@ export default function CustomerPortalPage() {
                       ))}
                     </div>
                   )}
-
-                  <div className="portal-order-foot">
-                    <span><ShieldCheck size={14} /> Nota ini terverifikasi. Scan QR pada nota untuk cek keaslian.</span>
-                    <a className="text-link" href={order.links?.verify || `/verify/${order.verify_token || ''}`} target="_blank" rel="noreferrer"><ExternalLink size={13} /> Verifikasi nota</a>
-                  </div>
                 </div>
               )}
             </article>

@@ -13,15 +13,25 @@ interface PublicItem {
   subtotal: number; notes?: string; status: string; preview_url?: string; finishing_name?: string;
   gross_width_m?: number; gross_height_m?: number; revision_count?: number;
 }
+interface PublicPreview {
+  id: number;
+  file_url: string;
+  note?: string | null;
+  version: number;
+  is_active: number;
+  created_at: string;
+}
 interface PublicOrder {
   id: number; no_nota: string; status: string; payment_status: string; design_status: string;
   total: number; paid: number; remaining: number; approval_token: string;
   approved_name?: string; approved_at?: string; revision_note?: string; design_brief?: string;
   deadline?: string; created_at: string;
+  preview_active?: PublicPreview | null;
+  previews?: PublicPreview[];
   customer: { name: string; phone: string; company?: string };
   items: PublicItem[];
   revisions: Array<{ id: number; note: string; requested_by?: string; status: string; created_at: string }>;
-  links: { self: string; approval: string; verify: string; pdf: string };
+  links: { self: string; approval: string; pdf: string };
 }
 interface ApproveData { order: PublicOrder; company: CompanyInfo }
 
@@ -55,7 +65,12 @@ export default function PublicApprovePage() {
   const approved = order?.design_status === 'disetujui';
   const locked = order ? ['siap_cetak', 'antrean_cetak', 'proses_cetak', 'antrean_finishing', 'proses_finishing', 'siap_diambil', 'selesai'].includes(order.status) : false;
 
-  const missingPreview = useMemo(() => (order?.items || []).filter((item) => !item.preview_url), [order]);
+  const activePreview = order?.preview_active || null;
+  const previewHistory = order?.previews || [];
+  const missingPreview = useMemo(
+    () => (activePreview?.file_url ? [] : (order?.items || []).filter((item) => !item.preview_url)),
+    [order, activePreview],
+  );
 
   const submitApprove = async () => {
     if (!order) return;
@@ -141,29 +156,80 @@ export default function PublicApprovePage() {
 
       <div className="approve-grid">
         <section className="approve-previews">
-          <div className="portal-section-head"><div><h2>Preview Desain</h2><p>Periksa ukuran, teks, warna, dan tata letak sebelum menyetujui.</p></div></div>
-          {order.items.map((item) => (
-            <article className="approve-preview" key={item.id}>
+          <div className="portal-section-head">
+            <div>
+              <h2>Preview Desain {activePreview ? `Terbaru (v${activePreview.version})` : ''}</h2>
+              <p>Periksa ukuran, teks, warna, dan tata letak sebelum menyetujui.</p>
+            </div>
+            {activePreview && (
+              <span className={`badge badge-${activePreview.version > 1 ? 'teal' : 'blue'}`}>
+                {activePreview.version > 1 ? `Hasil Revisi • v${activePreview.version}` : `Versi ${activePreview.version}`}
+              </span>
+            )}
+          </div>
+
+          {activePreview && (
+            <article className="approve-preview approve-active-card">
               <div className="approve-preview-head">
-                <div><strong>{item.name}</strong><span>{item.qty} qty • {Number(item.width_m) > 0 ? `${item.width_m} × ${item.height_m} m` : 'satuan'} • {item.finishing_name || 'tanpa finishing'}</span></div>
-                {item.revision_count ? <span className="badge badge-orange">{item.revision_count}× revisi</span> : null}
+                <div>
+                  <strong>Preview Aktif {activePreview.version > 1 ? `(Hasil Revisi v${activePreview.version})` : `(v${activePreview.version})`}</strong>
+                  <span>Diunggah {fmtDateTime(activePreview.created_at)}</span>
+                </div>
+                <span className="badge badge-green">Versi Terbaru</span>
               </div>
-              {item.preview_url ? (
-                <a className="approve-image" href={item.preview_url} target="_blank" rel="noreferrer">
-                  <img src={item.preview_url} alt={item.name} />
-                  <span>Klik untuk memperbesar</span>
-                </a>
-              ) : (
-                <div className="approve-image empty"><FileImage size={36} /><span>Preview belum tersedia</span></div>
+              <a className="approve-image" href={activePreview.file_url} target="_blank" rel="noreferrer">
+                <img src={activePreview.file_url} alt={`Preview v${activePreview.version}`} />
+                <span>Klik untuk memperbesar</span>
+              </a>
+              {activePreview.note && <p className="approve-item-note">Catatan desainer: {activePreview.note}</p>}
+              {previewHistory.length > 1 && (
+                <div className="approve-history">
+                  <span className="approve-history-label">Riwayat versi preview ({previewHistory.length})</span>
+                  <div className="preview-history">
+                    {previewHistory.map((pv) => (
+                      <a
+                        key={pv.id}
+                        href={pv.file_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className={`preview-history-item ${Number(pv.is_active) === 1 ? 'active' : ''}`}
+                        title={`Buka preview v${pv.version}`}
+                      >
+                        <img src={pv.file_url} alt={`Preview v${pv.version}`} />
+                        <span>v{pv.version}{Number(pv.is_active) === 1 ? ' • aktif' : ''}</span>
+                      </a>
+                    ))}
+                  </div>
+                </div>
               )}
-              <div className="approve-preview-meta">
-                <span><Ruler size={13} /> Netto {Number(item.width_m) > 0 ? `${item.width_m} × ${item.height_m} m` : 'satuan'}</span>
-                {Number(item.gross_width_m) > 0 && <span>Dengan finishing {item.gross_width_m} × {item.gross_height_m} m</span>}
-                <span>{rp(item.subtotal)}</span>
-              </div>
-              {item.notes && <p className="approve-item-note">{item.notes}</p>}
             </article>
-          ))}
+          )}
+
+          {order.items.map((item) => {
+            const itemPreview = activePreview?.file_url || item.preview_url;
+            return (
+              <article className="approve-preview" key={item.id}>
+                <div className="approve-preview-head">
+                  <div><strong>{item.name}</strong><span>{item.qty} qty • {Number(item.width_m) > 0 ? `${item.width_m} × ${item.height_m} m` : 'satuan'} • {item.finishing_name || 'tanpa finishing'}</span></div>
+                  {item.revision_count ? <span className="badge badge-orange">{item.revision_count}× revisi</span> : null}
+                </div>
+                {itemPreview ? (
+                  <a className="approve-image" href={itemPreview} target="_blank" rel="noreferrer">
+                    <img src={itemPreview} alt={item.name} />
+                    <span>{activePreview ? `v${activePreview.version} • Klik untuk memperbesar` : 'Klik untuk memperbesar'}</span>
+                  </a>
+                ) : (
+                  <div className="approve-image empty"><FileImage size={36} /><span>Preview belum tersedia</span></div>
+                )}
+                <div className="approve-preview-meta">
+                  <span><Ruler size={13} /> Netto {Number(item.width_m) > 0 ? `${item.width_m} × ${item.height_m} m` : 'satuan'}</span>
+                  {Number(item.gross_width_m) > 0 && <span>Dengan finishing {item.gross_width_m} × {item.gross_height_m} m</span>}
+                  <span>{rp(item.subtotal)}</span>
+                </div>
+                {item.notes && <p className="approve-item-note">{item.notes}</p>}
+              </article>
+            );
+          })}
           {order.design_brief && (
             <div className="approve-brief"><strong>Brief desain</strong><p>{order.design_brief}</p></div>
           )}

@@ -8,6 +8,7 @@ import {
 } from './helpers.js';
 import { auth, allow, ah, upload, fileUrl, num, round2, todayStr, uploadsDir } from './core.js';
 import { zipFromFiles } from './zip.js';
+import { buildReportSummary, buildReportCsv, streamReportPdf } from './reports.js';
 
 const router = Router();
 
@@ -719,46 +720,26 @@ router.get('/approvals', auth, allow('owner'), ah(async (_req, res) => {
 
 // ─── REPORTS ────────────────────────────────────────────────────────────────
 router.get('/reports/summary', auth, allow('owner', 'admin'), ah(async (req, res) => {
-  const now = new Date();
-  const defaultFrom = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
-  const from = String(req.query.from || defaultFrom);
-  const to = String(req.query.to || todayStr());
-  const [
-    revenue, sales, orderCount, completedCount, outstanding, avgOrder, byDay, byMethod,
-    topProducts, designers, operators, finishers, payrollTotal, pipeline, attendance,
-  ] = await Promise.all([
-    one("SELECT COALESCE(SUM(amount),0) AS total FROM payments WHERE status='aktif' AND date BETWEEN ? AND ?", [from, to]),
-    one('SELECT COALESCE(SUM(total),0) AS total FROM orders WHERE DATE(created_at) BETWEEN ? AND ? AND status<>? ', [from, to, 'dibatalkan']),
-    one('SELECT COUNT(*) AS total FROM orders WHERE DATE(created_at) BETWEEN ? AND ? AND status<>?', [from, to, 'dibatalkan']),
-    one("SELECT COUNT(*) AS total FROM orders WHERE DATE(created_at) BETWEEN ? AND ? AND status IN ('siap_diambil','selesai')", [from, to]),
-    one("SELECT COALESCE(SUM(total-paid),0) AS total FROM orders WHERE payment_status<>'lunas' AND status<>'dibatalkan'"),
-    one('SELECT COALESCE(AVG(total),0) AS total FROM orders WHERE DATE(created_at) BETWEEN ? AND ? AND status<>?', [from, to, 'dibatalkan']),
-    query("SELECT date,SUM(amount) AS total FROM payments WHERE status='aktif' AND date BETWEEN ? AND ? GROUP BY date ORDER BY date", [from, to]),
-    query("SELECT method,SUM(amount) AS total,COUNT(*) AS count FROM payments WHERE status='aktif' AND date BETWEEN ? AND ? GROUP BY method", [from, to]),
-    query(`SELECT i.name,SUM(i.qty) AS qty,SUM(i.subtotal) AS omzet FROM order_items i JOIN orders o ON o.id=i.order_id
-           WHERE DATE(o.created_at) BETWEEN ? AND ? AND o.status<>'dibatalkan' GROUP BY i.name ORDER BY omzet DESC LIMIT 6`, [from, to]),
-    query(`SELECT u.name,COUNT(o.id) AS jobs FROM users u LEFT JOIN orders o ON o.designer_id=u.id AND DATE(o.created_at) BETWEEN ? AND ?
-           AND o.status<>'dibatalkan' WHERE u.role='desainer' GROUP BY u.id,u.name ORDER BY jobs DESC`, [from, to]),
-    query(`SELECT u.name,COUNT(DISTINCT p.id) AS jobs,COALESCE(SUM(r.used_m2),0) AS used_m2,COALESCE(AVG(r.efficiency),0) AS efficiency
-           FROM users u LEFT JOIN print_groups p ON p.operator_id=u.id AND DATE(p.created_at) BETWEEN ? AND ?
-           LEFT JOIN print_runs r ON r.group_id=p.id AND r.status='sukses'
-           WHERE u.role='operator_cetak' GROUP BY u.id,u.name ORDER BY jobs DESC`, [from, to]),
-    query(`SELECT u.name,COUNT(DISTINCT o.id) AS jobs FROM users u LEFT JOIN orders o ON o.finisher_id=u.id AND DATE(o.created_at) BETWEEN ? AND ?
-           WHERE u.role='finishing' GROUP BY u.id,u.name`, [from, to]),
-    one('SELECT COALESCE(SUM(total),0) AS total FROM payrolls WHERE status=?', ['dibayar']),
-    query("SELECT status,COUNT(*) AS total FROM orders WHERE status<>'dibatalkan' GROUP BY status"),
-    query("SELECT status,COUNT(*) AS total FROM attendance WHERE DATE_FORMAT(date,'%Y-%m')=DATE_FORMAT(CURDATE(),'%Y-%m') GROUP BY status"),
+  res.json(await buildReportSummary(req.query.from, req.query.to));
+}));
+
+router.get('/reports/export.csv', auth, allow('owner', 'admin'), ah(async (req, res) => {
+  const [report, settings] = await Promise.all([
+    buildReportSummary(req.query.from, req.query.to),
+    getSettings(),
   ]);
-  res.json({
-    range: { from, to },
-    stats: {
-      revenue: Number(revenue.total), sales: Number(sales.total), orders: Number(orderCount.total),
-      completed: Number(completedCount.total), outstanding: Number(outstanding.total), avg_order: Number(avgOrder.total),
-      payroll_paid: Number(payrollTotal.total),
-    },
-    by_day: byDay, by_method: byMethod, top_products: topProducts,
-    staff: { designers, operators, finishers }, pipeline, attendance,
-  });
+  const filename = `laporan-laba-rugi-${report.range.from}_sd_${report.range.to}.csv`;
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.send(buildReportCsv(report, settings));
+}));
+
+router.get('/reports/export.pdf', auth, allow('owner', 'admin'), ah(async (req, res) => {
+  const [report, settings] = await Promise.all([
+    buildReportSummary(req.query.from, req.query.to),
+    getSettings(),
+  ]);
+  streamReportPdf(report, settings, res);
 }));
 
 router.get('/production/board', auth, allow('admin', 'owner', 'desainer', 'operator_cetak', 'finishing'), ah(async (req, res) => {

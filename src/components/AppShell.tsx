@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Activity, BadgeCheck, BarChart3, Bell, Boxes, CalendarCheck, ChevronDown, ClipboardList, Compass,
+  Activity, BadgeCheck, BarChart3, Bell, Boxes, CalendarCheck, ChevronDown, ClipboardCheck, ClipboardList, Compass,
   LayoutDashboard, Layers, LogOut, Menu, MessageCircle, PackageCheck, Palette, PanelLeftClose, PanelLeftOpen, Printer, ReceiptText,
   Search, Settings, ShieldCheck, ShoppingBag, Users, Wallet, Wifi, Wrench, X, KeyRound, Plus, Command, ScanLine,
 } from 'lucide-react';
@@ -27,6 +27,7 @@ const NAV: NavGroup[] = [
     items: [
       { to: '/', label: 'Dashboard', icon: <LayoutDashboard size={18} />, roles: ALL, end: true },
       { to: '/orders', label: 'Manajemen Order', icon: <ShoppingBag size={18} />, roles: ['super_admin', 'owner', 'admin', 'operator_cetak', 'finishing'] },
+      { to: '/pickup', label: 'Serah Terima', icon: <ClipboardCheck size={18} />, roles: ['admin', 'operator_cetak', 'finishing'], badge: 'pickup' },
       { to: '/customers', label: 'Pelanggan', icon: <Users size={18} />, roles: ['super_admin', 'owner', 'admin'] },
       { to: '/billing', label: 'Tagihan & Nota', icon: <ReceiptText size={18} />, roles: ['super_admin', 'owner', 'admin'] },
     ],
@@ -72,6 +73,7 @@ const PAGE_TITLE: Record<string, string> = {
   '/': 'Dashboard',
   '/orders': 'Manajemen Order',
   '/orders/new': 'Buat Order Baru',
+  '/pickup': 'Serah Terima',
   '/customers': 'Pelanggan',
   '/billing': 'Tagihan & Nota',
   '/design': 'Workspace Desain',
@@ -162,6 +164,7 @@ export default function AppShell() {
   const [scanOpen, setScanOpen] = useState(false);
   const [scanInitialQuery, setScanInitialQuery] = useState('');
   const [waUnread, setWaUnread] = useState(0);
+  const [pickupReady, setPickupReady] = useState(0);
   const [live, setLive] = useState(false);
   const { items, unread, markAll, markOne, refresh } = useNotificationFeed();
   const bellRef = useRef<HTMLDivElement>(null);
@@ -171,6 +174,7 @@ export default function AppShell() {
   const role = user?.role || 'admin';
   const canGlobalSearch = ['super_admin', 'owner', 'admin'].includes(role);
   const canAdvertising = ['super_admin', 'owner', 'admin', 'advertising'].includes(role);
+  const canPickup = ['admin', 'operator_cetak', 'finishing'].includes(role);
   const groups = useMemo(
     () => NAV.map((group) => ({ ...group, items: group.items.filter((item) => item.roles.includes(role)) })).filter((group) => group.items.length),
     [role],
@@ -184,11 +188,20 @@ export default function AppShell() {
     } catch { /* silent */ }
   }, [user]);
 
-  useEffect(() => { refreshWaUnread(); }, [refreshWaUnread]);
+  const refreshPickupCount = useCallback(async () => {
+    if (!user || !['admin', 'operator_cetak', 'finishing'].includes(user.role)) return;
+    try {
+      const data = await api<{ counts?: { ready?: number } }>('/api/pickup/orders?tab=ready&limit=1');
+      setPickupReady(Number(data.counts?.ready || 0));
+    } catch { /* silent */ }
+  }, [user]);
+
+  useEffect(() => { refreshWaUnread(); refreshPickupCount(); }, [refreshWaUnread, refreshPickupCount]);
 
   useRealtime((event) => {
     if (event.type === 'wa:chat' || event.type === 'wa:changed') refreshWaUnread();
-  }, [refreshWaUnread]);
+    if (canPickup && (event.type === 'order:changed' || event.type === 'production:changed')) refreshPickupCount();
+  }, [refreshWaUnread, refreshPickupCount, canPickup]);
 
   const pageTitle = useMemo(() => {
     if (PAGE_TITLE[location.pathname]) return PAGE_TITLE[location.pathname];
@@ -366,6 +379,9 @@ export default function AppShell() {
                   {item.badge === 'design' && <i className="nav-pulse purple" />}
                   {item.badge === 'operator' && <i className="nav-pulse blue" />}
                   {item.badge === 'finishing' && <i className="nav-pulse indigo" />}
+                  {item.badge === 'pickup' && pickupReady > 0 && (
+                    <span className="nav-count">{pickupReady > 99 ? '99+' : pickupReady}</span>
+                  )}
                   {item.badge === 'wa' && waUnread > 0 && (
                     <span className="nav-count">{waUnread > 99 ? '99+' : waUnread}</span>
                   )}

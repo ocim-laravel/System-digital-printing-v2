@@ -111,6 +111,9 @@ export interface TimelineItem {
   title: string;
   description?: string | null;
   actor_name?: string | null;
+  preview_url?: string | null;
+  preview_version?: number | null;
+  event_tag?: string | null;
   created_at: string;
 }
 
@@ -238,7 +241,6 @@ export interface Order {
   deadline?: string | null;
   approval_token: string;
   nota_token?: string;
-  verify_token?: string;
   approved_name?: string | null;
   approved_at?: string | null;
   revision_note?: string | null;
@@ -270,8 +272,8 @@ export interface Order {
   finishing_checks?: FinishingCheck[];
   packing?: Array<{ id: number; photo_url: string; note?: string; packed_by_name?: string; created_at: string }>;
   print_groups?: PrintGroup[];
-  qrcodes?: { nota?: string; self?: string; acc?: string };
-  links?: { self: string; approval: string; verify: string; pdf: string };
+  qrcodes?: { self?: string; acc?: string };
+  links?: { self: string; approval: string; pdf: string };
   can_download_nota?: boolean;
 }
 

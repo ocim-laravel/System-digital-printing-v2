@@ -57,10 +57,13 @@ export async function audit(req, action, entity, entityId, detail = '') {
   } catch { /* audit must never break the request */ }
 }
 
-export async function addTimeline(orderId, stage, title, description, actor) {
+export async function addTimeline(orderId, stage, title, description, actor, meta = {}) {
+  const previewUrl = meta?.preview_url || null;
+  const previewVersion = meta?.preview_version != null ? Number(meta.preview_version) : null;
+  const eventTag = meta?.event_tag || null;
   await query(
-    'INSERT INTO timeline (order_id,stage,title,description,actor_id,actor_name) VALUES (?,?,?,?,?,?)',
-    [orderId, stage, title, description || null, actor?.id ?? null, actor?.name ?? 'Sistem'],
+    'INSERT INTO timeline (order_id,stage,title,description,actor_id,actor_name,preview_url,preview_version,event_tag) VALUES (?,?,?,?,?,?,?,?,?)',
+    [orderId, stage, title, description || null, actor?.id ?? null, actor?.name ?? 'Sistem', previewUrl, previewVersion, eventTag],
   );
   broadcast({ type: 'order:changed', orderId: Number(orderId) });
 }
@@ -168,17 +171,15 @@ export async function getOrderDetail(id) {
   order.links = {
     self: `${base}/self/c/${order.customer_token}`,
     approval: `${base}/acc/${order.approval_token}`,
-    verify: `${base}/verify/${order.verify_token || order.no_nota}`,
     pdf: `${base}/api/public/orders/${order.id}/nota.pdf?token=${order.customer_token}`,
   };
   order.can_download_nota = ['siap_diambil', 'selesai'].includes(order.status) && order.payment_status === 'lunas';
   try {
-    const [notaQr, selfQr, accQr] = await Promise.all([
-      QRCode.toDataURL(order.links.verify, { margin: 1, width: 220, color: { dark: '#0f172a' } }),
+    const [selfQr, accQr] = await Promise.all([
       QRCode.toDataURL(order.links.self, { margin: 1, width: 220, color: { dark: '#0f172a' } }),
       QRCode.toDataURL(order.links.approval, { margin: 1, width: 220, color: { dark: '#0f172a' } }),
     ]);
-    order.qrcodes = { nota: notaQr, self: selfQr, acc: accQr };
+    order.qrcodes = { self: selfQr, acc: accQr };
   } catch {
     order.qrcodes = {};
   }
@@ -302,7 +303,6 @@ function buildMessage(template, ctx) {
     self: `${appUrl(settings)}/self/c/${customer?.access_token || order?.customer_token}`,
     approval: `${appUrl(settings)}/acc/${order?.approval_token}`,
     pdf: `${appUrl(settings)}/api/public/orders/${order?.id}/nota.pdf?token=${customer?.access_token || order?.customer_token}`,
-    verify: `${appUrl(settings)}/verify/${order?.verify_token || no}`,
   };
   const signature = `\n\n${settings.wa_signature || ''}\n— ${company}`;
   const header = `Halo *${nama}* 👋\n`;
@@ -510,7 +510,6 @@ export function sanitizePublicOrder(order) {
     due_date: order.due_date,
     deadline: order.deadline,
     approval_token: order.approval_token,
-    verify_token: order.verify_token,
     approved_name: order.approved_name,
     approved_at: order.approved_at,
     revision_note: order.revision_note,
@@ -535,7 +534,17 @@ export function sanitizePublicOrder(order) {
     })),
     payments: (order.payments || []).filter((p) => p.status !== 'void').map((p) => ({ id: p.id, amount: p.amount, method: p.method, date: p.date, note: p.note })),
     revisions: (order.revisions || []).map((r) => ({ id: r.id, note: r.note, requested_by: r.requested_by, status: r.status, created_at: r.created_at })),
-    timeline: (order.timeline || []).map((t) => ({ id: t.id, stage: t.stage, title: t.title, description: t.description, actor_name: t.actor_name, created_at: t.created_at })),
+    timeline: (order.timeline || []).map((t) => ({
+      id: t.id,
+      stage: t.stage,
+      title: t.title,
+      description: t.description,
+      actor_name: t.actor_name,
+      preview_url: t.preview_url || null,
+      preview_version: t.preview_version ?? null,
+      event_tag: t.event_tag || null,
+      created_at: t.created_at,
+    })),
     qrcodes: order.qrcodes,
     links: order.links,
     can_download_nota: order.can_download_nota,

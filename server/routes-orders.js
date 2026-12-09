@@ -10,7 +10,7 @@ import {
 import { streamNotaPdf, generateNotaPdfBuffer } from './nota.js';
 import { isWaConnected } from './wa-client.js';
 import { broadcast } from './realtime.js';
-import { auth, allow, ah, upload, designUpload, uploadsDir, fileUrl, num, round2, tokenize, todayStr } from './core.js';
+import { auth, allow, allowExact, ah, upload, designUpload, uploadsDir, fileUrl, num, round2, tokenize, todayStr } from './core.js';
 
 const router = Router();
 const bad = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -44,6 +44,20 @@ function stripFinance(order) {
   delete order.links;
   delete order.can_download_nota;
   return order;
+}
+
+function sanitizePickupOrder(order, role) {
+  if (!order) return null;
+  if (['admin', 'super_admin'].includes(role)) return order;
+  const clean = sanitizeForRole(order, role);
+  delete clean.customer_phone;
+  delete clean.customer_email;
+  delete clean.customer_address;
+  delete clean.customer_token;
+  delete clean.customer_category;
+  delete clean.pickup_phone;
+  delete clean.approval_token;
+  return clean;
 }
 
 async function listOrders(req) {
@@ -971,7 +985,92 @@ router.get('/search', auth, allow('admin', 'owner'), ah(async (req, res) => {
   res.json({ orders, customers });
 }));
 
-router.post('/orders/:id/pickup', auth, allow('admin'), upload.single('photo'), ah(async (req, res) => {
+router.get('/pickup/orders', auth, allowExact('admin', 'operator_cetak', 'finishing'), ah(async (req, res) => {
+  const tab = String(req.query.tab || 'ready').trim();
+  const isAdmin = req.user.role === 'admin';
+  const where = [];
+  const params = [];
+
+  if (tab === 'done') {
+    where.push("o.status IN (?)");
+    params.push('selesai');
+  } else if (tab === 'all') {
+    where.push("o.status IN (?,?)");
+    params.push('siap_diambil', 'selesai');
+  } else {
+    where.push("o.status IN (?)");
+    params.push('siap_diambil');
+  }
+
+  const rawQ = String(req.query.q || '').trim();
+  if (rawQ) {
+    const q = `%${rawQ}%`;
+    where.push('(o.no_nota LIKE ? OR c.name LIKE ? OR c.company LIKE ? OR c.phone LIKE ?)');
+    params.push(q, q, q, isAdmin ? q : '__NO_PHONE_SEARCH__');
+  }
+
+  const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || 50), 10) || 50));
+  const page = Math.max(1, parseInt(String(req.query.page || 1), 10) || 1);
+  const offset = (page - 1) * limit;
+  const whereSql = `WHERE ${where.join(' AND ')}`;
+
+  const [orders, totalRow, readyRow, doneRow] = await Promise.all([
+    query(
+      `SELECT o.*, c.name AS customer_name, c.company AS customer_company, c.phone AS customer_phone, c.category AS customer_category,
+         d.name AS designer_name, op.name AS operator_name, f.name AS finisher_name,
+         (SELECT COUNT(*) FROM order_items i WHERE i.order_id=o.id) AS item_count,
+         (SELECT COALESCE(SUM(i.qty),0) FROM order_items i WHERE i.order_id=o.id) AS total_qty,
+         (SELECT GROUP_CONCAT(i.status) FROM order_items i WHERE i.order_id=o.id) AS item_statuses,
+         (SELECT COUNT(*) FROM packing pk WHERE pk.order_id=o.id) AS packing_count
+       FROM orders o JOIN customers c ON c.id=o.customer_id
+       LEFT JOIN users d ON d.id=o.designer_id LEFT JOIN users op ON op.id=o.operator_id LEFT JOIN users f ON f.id=o.finisher_id
+       ${whereSql}
+       ORDER BY FIELD(o.priority,'express','normal'), o.created_at DESC, o.id DESC
+       LIMIT ${limit} OFFSET ${offset}`,
+      params,
+    ),
+    one(`SELECT COUNT(*) AS total FROM orders o JOIN customers c ON c.id=o.customer_id ${whereSql}`, params),
+    one("SELECT COUNT(*) AS total FROM orders o JOIN customers c ON c.id=o.customer_id WHERE o.status IN (?)", ['siap_diambil']),
+    one("SELECT COUNT(*) AS total FROM orders o JOIN customers c ON c.id=o.customer_id WHERE o.status IN (?)", ['selesai']),
+  ]);
+
+  const sanitized = orders.map((order) => {
+    order.item_statuses = order.item_statuses ? String(order.item_statuses).split(',') : [];
+    order.remaining = Math.max(0, Number(order.total) - Number(order.paid));
+    if (!isAdmin) {
+      stripFinance(order);
+      delete order.customer_phone;
+      delete order.customer_address;
+      delete order.customer_category;
+      delete order.pickup_phone;
+      delete order.approval_token;
+    }
+    return order;
+  });
+
+  res.json({
+    orders: sanitized,
+    total: Number(totalRow?.total || 0),
+    counts: {
+      ready: Number(readyRow?.total || 0),
+      done: Number(doneRow?.total || 0),
+    },
+    page,
+    limit,
+  });
+}));
+
+router.get('/pickup/orders/:id', auth, allowExact('admin', 'operator_cetak', 'finishing'), ah(async (req, res) => {
+  const id = Number(req.params.id);
+  const detail = await getOrderDetail(id);
+  if (!detail) return res.status(404).json({ error: 'Order tidak ditemukan.' });
+  if (!['siap_diambil', 'selesai'].includes(detail.status)) {
+    return res.status(400).json({ error: 'Order ini belum berada pada tahap serah terima.' });
+  }
+  res.json({ order: sanitizePickupOrder(detail, req.user.role) });
+}));
+
+router.post('/orders/:id/pickup', auth, allow('admin', 'operator_cetak', 'finishing'), upload.single('photo'), ah(async (req, res) => {
   const id = Number(req.params.id);
   const order = await one('SELECT * FROM orders WHERE id=?', [id]);
   if (!order) return res.status(404).json({ error: 'Order tidak ditemukan.' });
@@ -979,11 +1078,13 @@ router.post('/orders/:id/pickup', auth, allow('admin'), upload.single('photo'), 
   const name = String(req.body?.pickup_name || '').trim();
   if (!name) return res.status(400).json({ error: 'Nama pengambil wajib diisi.' });
   if (!req.file) return res.status(400).json({ error: 'Foto bukti pengambilan wajib diunggah.' });
+  const isAdmin = ['admin', 'super_admin'].includes(req.user.role);
+  const pickupPhone = isAdmin ? (req.body?.pickup_phone || null) : null;
   const photo = fileUrl(req.file);
   await tx(async (conn) => {
     await txQuery(conn,
       `UPDATE orders SET status='selesai',picked_up_at=NOW(),completed_at=NOW(),pickup_name=?,pickup_phone=?,pickup_note=?,pickup_photo=? WHERE id=?`,
-      [name, req.body?.pickup_phone || null, req.body?.note || null, photo, id],
+      [name, pickupPhone, req.body?.note || null, photo, id],
     );
     await txQuery(conn, 'INSERT INTO timeline (order_id,stage,title,description,actor_id,actor_name) VALUES (?,?,?,?,?,?)', [
       id, 'selesai', 'Pesanan diambil',
@@ -997,7 +1098,9 @@ router.post('/orders/:id/pickup', auth, allow('admin'), upload.single('photo'), 
   });
   const detail = await getOrderDetail(id);
   await buildAndQueueWa({ order: detail, customer: detail, template: 'completed', createdBy: req.user.id, deliver: true });
-  res.json({ order: detail });
+  broadcast({ type: 'order:changed', orderId: id });
+  broadcast({ type: 'production:changed', orderId: id });
+  res.json({ order: sanitizePickupOrder(detail, req.user.role) });
 }));
 
 router.get('/orders/:id/nota.pdf', auth, allow('admin', 'owner'), ah(async (req, res) => {
