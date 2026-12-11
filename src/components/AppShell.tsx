@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Activity, BadgeCheck, BarChart3, Bell, Boxes, CalendarCheck, ChevronDown, ClipboardCheck, ClipboardList, Compass,
+  Activity, BadgeCheck, BarChart3, Bell, BookOpen, Boxes, CalendarCheck, ChevronDown, ClipboardCheck, ClipboardList, Compass,
   LayoutDashboard, Layers, LogOut, Menu, MessageCircle, PackageCheck, Palette, PanelLeftClose, PanelLeftOpen, Printer, ReceiptText,
   Search, Settings, ShieldCheck, ShoppingBag, Users, Wallet, Wifi, Wrench, X, KeyRound, Plus, Command, ScanLine,
 } from 'lucide-react';
@@ -67,6 +67,12 @@ const NAV: NavGroup[] = [
       { to: '/settings', label: 'Pengaturan Sistem', icon: <Settings size={18} />, roles: ['super_admin'] },
     ],
   },
+  {
+    title: 'Panduan',
+    items: [
+      { to: '/about', label: 'Tentang Aplikasi', icon: <BookOpen size={18} />, roles: ALL },
+    ],
+  },
 ];
 
 const PAGE_TITLE: Record<string, string> = {
@@ -91,6 +97,7 @@ const PAGE_TITLE: Record<string, string> = {
   '/advertising': 'SPK Advertising',
   '/advertising/tasks': 'Survei & Tugas Tim',
   '/advertising/create': 'Buat SPK Advertising',
+  '/about': 'Tentang Aplikasi',
 };
 
 function useNotificationFeed() {

@@ -25,6 +25,7 @@ import ReportsPage from './pages/ReportsPage';
 import ApprovalsPage from './pages/ApprovalsPage';
 import CatalogPage from './pages/CatalogPage';
 import SettingsPage from './pages/SettingsPage';
+import AboutGuidePage from './pages/AboutGuidePage';
 import { AdvertisingProvider } from './context/AdvertisingContext';
 import CustomerPortalPage from './pages/public/CustomerPortalPage';
 import PublicApprovePage from './pages/public/PublicApprovePage';
@@ -106,6 +107,7 @@ export default function App() {
           <Route path="reports" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><ReportsPage /></RoleRoute>} />
           <Route path="approvals" element={<RoleRoute roles={['owner', 'super_admin']}><ApprovalsPage /></RoleRoute>} />
           <Route path="settings" element={<RoleRoute roles={['super_admin']}><SettingsPage /></RoleRoute>} />
+          <Route path="about" element={<AboutGuidePage />} />
           <Route path="*" element={<NotFound />} />
         </Route>
 
