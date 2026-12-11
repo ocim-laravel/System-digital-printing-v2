@@ -36,7 +36,7 @@ export default function OrdersPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState(params.get('status') || 'all');
-  const [payment, setPayment] = useState('');
+  const [payment, setPayment] = useState(params.get('payment') || '');
   const [overdue, setOverdue] = useState(params.get('overdue') === '1');
   const [exporting, setExporting] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -70,9 +70,10 @@ export default function OrdersPage() {
   useEffect(() => {
     const next: Record<string, string> = {};
     if (status !== 'all') next.status = status;
+    if (payment) next.payment = payment;
     if (overdue) next.overdue = '1';
-    setParams(next);
-  }, [status, overdue, setParams]);
+    setParams(next, { replace: true });
+  }, [status, payment, overdue, setParams]);
 
   const exportCsv = async () => {
     setExporting(true);

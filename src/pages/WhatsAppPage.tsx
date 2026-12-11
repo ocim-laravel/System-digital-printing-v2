@@ -90,6 +90,7 @@ export default function WhatsAppPage() {
   });
   const [gatewayConfigured, setGatewayConfigured] = useState(false);
   const [showQrPanel, setShowQrPanel] = useState(false);
+  const [disconnectOpen, setDisconnectOpen] = useState(false);
 
   // CRM Chat state
   const [chats, setChats] = useState<WaChat[]>([]);
@@ -273,13 +274,13 @@ export default function WhatsAppPage() {
     }
   };
 
-  const disconnectWa = async () => {
-    if (!window.confirm('Putuskan sesi WhatsApp Web ini? Pengiriman otomatis akan berhenti sampai Anda scan QR lagi.')) return;
+  const confirmDisconnectWa = async () => {
     setBusy('logout');
     try {
       const res = await api<{ session: WaSession }>('/api/wa/session/logout', { method: 'POST' });
       setSession(res.session);
       setShowQrPanel(false);
+      setDisconnectOpen(false);
       toast.info('Sesi WhatsApp diputus');
     } catch (error) {
       toast.error('Gagal memutus sesi', (error as Error).message);
@@ -510,7 +511,7 @@ export default function WhatsAppPage() {
         actions={(
           <>
             {waConnected ? (
-              <Button variant="danger" size="sm" loading={busy === 'logout'} icon={<LogOut size={15} />} onClick={disconnectWa}>
+              <Button variant="danger" size="sm" loading={busy === 'logout'} icon={<LogOut size={15} />} onClick={() => setDisconnectOpen(true)}>
                 Putuskan WA
               </Button>
             ) : (
@@ -1258,6 +1259,24 @@ export default function WhatsAppPage() {
             </>
           )}
         </div>
+      </Modal>
+
+      <Modal
+        open={disconnectOpen}
+        onClose={() => setDisconnectOpen(false)}
+        title="Putuskan Sesi WhatsApp Web?"
+        subtitle={session.phone ? `Nomor terhubung +${session.phone}` : 'Perangkat tertaut aktif'}
+        size="sm"
+        footer={(
+          <>
+            <Button variant="secondary" onClick={() => setDisconnectOpen(false)}>Batal</Button>
+            <Button variant="danger" loading={busy === 'logout'} icon={<LogOut size={15} />} onClick={confirmDisconnectWa}>
+              Ya, Putuskan WA
+            </Button>
+          </>
+        )}
+      >
+        <p className="muted">Pengiriman WhatsApp otomatis dan sinkronisasi chat langsung akan berhenti sampai Anda menautkan ulang QR Code.</p>
       </Modal>
     </div>
   );

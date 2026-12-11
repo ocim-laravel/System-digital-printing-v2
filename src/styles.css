@@ -1203,11 +1203,15 @@ select.input.select-sm, .select-sm { width: auto; padding: 6px 28px 6px 8px; fon
 .nota-company { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; text-align: right; font-size: 10.5px; color: #475569; max-width: 280px; }
 .nota-company span { display: inline-flex; align-items: flex-start; gap: 5px; }
 .nota-company svg { flex-shrink: 0; margin-top: 1px; }
-.nota-title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 0 16px; flex-wrap: wrap; }
+.nota-title-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 20px 0 16px; flex-wrap: wrap; }
+.nota-title-info { min-width: 170px; }
+.nota-title-qrs { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.nota-title-qr { display: flex; flex-direction: column; align-items: center; gap: 3px; flex-shrink: 0; }
+.nota-title-qr img { width: 68px; height: 68px; border: 1px solid #e2e8f0; border-radius: 5px; padding: 3px; background: #fff; }
+.nota-title-qr span { font-size: 8px; color: #64748b; line-height: 1.2; }
 .nota-eyebrow { display: inline-flex; align-items: center; gap: 5px; font-size: 9.5px; font-weight: 800; letter-spacing: 0.14em; color: #0f766e; }
 .nota-title-row h2 { font-size: 1.5rem; letter-spacing: -0.02em; margin-top: 2px; }
 .nota-title-row p { font-size: 10.5px; color: #64748b; }
-.nota-status { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .nota-parties { display: grid; grid-template-columns: 1.3fr 1fr; gap: 18px; padding: 14px 0 18px; border-top: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; }
 .nota-party > span { display: block; font-size: 9px; font-weight: 800; letter-spacing: 0.1em; color: #94a3b8; margin-bottom: 5px; }
 .nota-party > strong { font-size: 14px; }
@@ -1240,18 +1244,21 @@ select.input.select-sm, .select-sm { width: auto; padding: 6px 28px 6px 8px; fon
 .nota-totals .grand span { color: #0f172a; }
 .nota-totals .paid b { color: #16a34a; }
 .nota-totals .remaining { border-top: 1px dashed #cbd5e1; margin-top: 3px; padding-top: 7px; font-weight: 700; color: #dc2626; }
-.nota-foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-top: 22px; padding-top: 16px; border-top: 1px solid #e2e8f0; flex-wrap: wrap; }
-.nota-qrs { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
-.nota-qrs > div { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.nota-foot { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-top: 22px; padding-top: 16px; border-top: 1px solid #e2e8f0; flex-wrap: wrap; }
+.nota-qrs { display: flex; flex-wrap: wrap; align-items: stretch; gap: 10px; }
+.nota-qrs > div { display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 3px; }
 .nota-qrs img { width: 68px; height: 68px; border: 1px solid #e2e8f0; border-radius: 5px; padding: 3px; }
-.nota-qrs > div > span { font-size: 8px; color: #64748b; }
-.nota-barcode-box { padding: 6px 8px 4px; border: 1px solid #e2e8f0; border-radius: 6px; background: #fff; min-width: 150px; }
+.nota-qrs > div > span { font-size: 8px; color: #64748b; line-height: 1.2; }
+.nota-barcode-box { display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 3px; padding: 6px 10px 5px; border: 1px solid #e2e8f0; border-radius: 6px; background: #fff; min-width: 150px; flex-shrink: 0; }
+.nota-barcode-box > span { font-size: 8px; color: #64748b; line-height: 1.2; }
+.nota-qr-box { padding: 6px 8px 5px; border: 1px solid #e2e8f0; border-radius: 6px; background: #fff; flex-shrink: 0; }
+.nota-qrs .nota-qr-box img { width: 58px; height: 58px; border: none; border-radius: 2px; padding: 0; display: block; }
 .barcode128 { display: flex; flex-direction: column; align-items: center; gap: 3px; width: 100%; }
 .barcode128 svg { display: block; width: 100%; height: 40px; max-width: 220px; }
 .barcode128-text { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; font-weight: 700; letter-spacing: .08em; color: #0f172a; }
 .qr-barcode-wrap { display: flex; flex-direction: column; align-items: center; gap: 5px; margin-top: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; background: #fff; }
 .qr-barcode-wrap > span { font-size: 11px; color: var(--muted); text-align: center; }
-.nota-sign { display: flex; align-items: flex-end; gap: 24px; flex-wrap: wrap; }
+.nota-sign { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; flex-wrap: wrap; width: 100%; }
 .nota-sign > div > span { display: block; font-size: 9px; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; }
 .nota-sign > div > strong { font-size: 11px; }
 .nota-thanks { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; max-width: 270px; text-align: right; color: #0f766e; }
@@ -1620,7 +1627,6 @@ select.input.select-sm, .select-sm { width: auto; padding: 6px 28px 6px 8px; fon
   .nota-parties, .nota-bottom { grid-template-columns: 1fr; gap: 14px; }
   .nota-head { flex-direction: column; }
   .nota-company { align-items: flex-start; text-align: left; }
-  .nota-status { justify-content: flex-start; }
   .nota-sheet { padding: 16px; }
   .nota-title-row { padding: 14px 0 12px; }
   .nota-foot { align-items: flex-start; }

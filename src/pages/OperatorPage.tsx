@@ -78,6 +78,7 @@ export default function OperatorPage() {
   });
   const [fail, setFail] = useState<PrintGroup | null>(null);
   const [failForm, setFailForm] = useState({ reason: '', source: 'roll' as 'roll' | 'offcut', material_id: '', offcut_id: '', used_length_m: '', used_width_m: '' });
+  const [deleteTarget, setDeleteTarget] = useState<PrintGroup | null>(null);
   const [expanded, setExpanded] = useState<Record<number, boolean>>({});
 
   const loadAll = useCallback(async () => {
@@ -185,15 +186,17 @@ export default function OperatorPage() {
     } finally { setBusy(''); }
   };
 
-  const removeGroup = async (group: PrintGroup) => {
-    if (!window.confirm(`Hapus grup ${group.code}?`)) return;
+  const confirmDeleteGroup = async () => {
+    if (!deleteTarget) return;
+    setBusy(`delete-${deleteTarget.id}`);
     try {
-      await api(`/api/operator/groups/${group.id}`, { method: 'DELETE' });
-      toast.success('Grup dihapus', group.code);
+      await api(`/api/operator/groups/${deleteTarget.id}`, { method: 'DELETE' });
+      toast.success('Grup dihapus', deleteTarget.code);
+      setDeleteTarget(null);
       await loadAll();
     } catch (error) {
       toast.error('Gagal menghapus grup', (error as Error).message);
-    }
+    } finally { setBusy(''); }
   };
 
   const pickMaterialForGroup = (group: PrintGroup, maxGrossW: number) => (
@@ -255,6 +258,9 @@ export default function OperatorPage() {
     } finally { setBusy(''); }
   };
 
+  const rollMaterials = queue.materials.filter((m) => Number(m.remaining_length_m) > 0.01);
+  const availableOffcuts = queue.offcuts.filter((o) => o.status === 'tersedia');
+
   const openStock = () => {
     const material = rollMaterials[0];
     setStockTab('roll');
@@ -299,9 +305,6 @@ export default function OperatorPage() {
   }, [complete, completeForm.used_length_m, completeForm.used_width_m]);
 
   if (loading) return <PageLoader label="Menyiapkan workspace operator..." />;
-
-  const rollMaterials = queue.materials.filter((m) => Number(m.remaining_length_m) > 0.01);
-  const availableOffcuts = queue.offcuts.filter((o) => o.status === 'tersedia');
 
   return (
     <div className="stack-lg">
@@ -525,7 +528,7 @@ export default function OperatorPage() {
                               >
                                 Proses Print
                               </Button>
-                              <button className="icon-btn danger" title="Hapus grup" onClick={() => removeGroup(group)}><Trash2 size={16} /></button>
+                              <button className="icon-btn danger" title="Hapus grup" onClick={() => setDeleteTarget(group)}><Trash2 size={16} /></button>
                             </>
                           )}
                           {group.status === 'proses' && (
@@ -757,6 +760,24 @@ export default function OperatorPage() {
           )}
           <div className="alert alert-amber"><AlertTriangle size={17} /><p>Koreksi manual akan tercatat pada riwayat pergerakan bahan agar stok fisik dan sistem tetap sinkron.</p></div>
         </div>
+      </Modal>
+
+      <Modal
+        open={!!deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        title="Hapus Grup Cetak?"
+        subtitle={deleteTarget ? `${deleteTarget.code} • ${deleteTarget.name}` : ''}
+        size="sm"
+        footer={(
+          <>
+            <Button variant="secondary" onClick={() => setDeleteTarget(null)}>Batal</Button>
+            <Button variant="danger" loading={busy === `delete-${deleteTarget?.id}`} icon={<Trash2 size={15} />} onClick={confirmDeleteGroup}>
+              Hapus Grup
+            </Button>
+          </>
+        )}
+      >
+        <p className="muted">Item di dalam grup ini akan dikembalikan ke daftar antrean cetak untuk ditata ulang.</p>
       </Modal>
     </div>
   );

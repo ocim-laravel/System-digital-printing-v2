@@ -7,7 +7,7 @@ import {
 import { useAdvertising } from '../context/AdvertisingContext';
 import { useToast } from '../context/ToastContext';
 import { api } from '../lib/api';
-import type { Customer, Finishing, Product } from '../lib/types';
+import type { Customer, Finishing, Order, Product } from '../lib/types';
 import { fmtDate, rp, todayISO } from '../lib/format';
 import { Button, Field, Modal, PageHeader, PageLoader } from '../components/ui';
 import ImportOrderModal from '../components/ImportOrderModal';
@@ -42,9 +42,12 @@ export default function CreateOrderPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const fromSurveyId = searchParams.get('from_survey') || '';
+  const repeatOrderId = searchParams.get('repeat') || '';
   const { getTask, getOrder: getAdvOrder, updateTaskStatus } = useAdvertising();
   const [surveyBanner, setSurveyBanner] = useState<{ code: string; label: string; customerHint?: string } | null>(null);
+  const [repeatBanner, setRepeatBanner] = useState<string | null>(null);
   const surveyAppliedRef = useRef(false);
+  const repeatAppliedRef = useRef(false);
 
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -252,16 +255,63 @@ export default function CreateOrderPage() {
     }
   }, [loading, fromSurveyId, getTask, getAdvOrder, customers, products]);
 
+  useEffect(() => {
+    if (loading || !repeatOrderId || fromSurveyId || repeatAppliedRef.current) return;
+    repeatAppliedRef.current = true;
+    let cancelled = false;
+    api<{ order: Order }>(`/api/orders/${repeatOrderId}`)
+      .then((res) => {
+        if (cancelled || !res.order) return;
+        const src = res.order;
+        const matchedCustomer = customers.find((c) => Number(c.id) === Number(src.customer_id));
+        if (matchedCustomer) {
+          setCustomerId(matchedCustomer.id);
+          setCustomerQuery(`${matchedCustomer.name}${matchedCustomer.company ? ` • ${matchedCustomer.company}` : ''} • ${matchedCustomer.phone}`);
+        } else if (src.customer_name) {
+          setCustomerId(src.customer_id);
+          setCustomerQuery(`${src.customer_name}${src.customer_company ? ` • ${src.customer_company}` : ''} • ${src.customer_phone || ''}`);
+        }
+        setPriority(src.priority === 'express' ? 'express' : 'normal');
+        setDiscount(Number(src.discount || 0));
+        setTaxPercent(Number(src.tax_percent || 0));
+        setBrief(src.design_brief || '');
+        setNotes(src.notes ? `[Repeat ${src.no_nota}] ${src.notes}` : `[Repeat dari ${src.no_nota}]`);
+        setFileNote(src.customer_file_note || '');
+        if (Array.isArray(src.items) && src.items.length > 0) {
+          setItems(src.items.map((it, idx) => ({
+            uid: Date.now() + idx,
+            product_id: Number(it.product_id) || '',
+            name: it.name,
+            finishing_id: it.finishing_id ? Number(it.finishing_id) : '',
+            width_m: Number(it.width_m) > 0 ? Number(it.width_m) : '',
+            height_m: Number(it.height_m) > 0 ? Number(it.height_m) : '',
+            qty: Math.max(1, Number(it.qty) || 1),
+            unit_price: Number(it.unit_price || 0),
+            notes: it.notes || '',
+          })));
+        }
+        setRepeatBanner(src.no_nota);
+        toast.info('Order diduplikasi', `Item dari ${src.no_nota} siap disesuaikan dan disimpan.`);
+      })
+      .catch((error) => {
+        if (!cancelled) toast.error('Gagal menduplikasi order', (error as Error).message);
+      });
+    return () => { cancelled = true; };
+  }, [loading, repeatOrderId, fromSurveyId, customers, toast]);
+
   const updateItem = (uid: number, patch: Partial<DraftItem>) => {
     setItems((prev) => prev.map((item) => item.uid === uid ? { ...item, ...patch } : item));
   };
 
   const pickProduct = (uid: number, productId: number) => {
+    if (!productId) {
+      updateItem(uid, { product_id: '', unit_price: 0 });
+      return;
+    }
     const product = products.find((p) => p.id === productId);
     if (!product) return;
     updateItem(uid, {
       product_id: productId,
-      name: product.name,
       unit_price: Number(product.price),
       ...(product.category === 'satuan' ? { width_m: '', height_m: '' } : {}),
     });
@@ -354,16 +404,19 @@ export default function CreateOrderPage() {
           dp_amount: safeDp,
           dp_method: dpMethod,
           attachments,
-          items: validItems.map((item) => ({
-            product_id: item.product_id,
-            name: item.name,
-            finishing_id: item.finishing_id || null,
-            width_m: item.width_m || 0,
-            height_m: item.height_m || 0,
-            qty: item.qty,
-            unit_price: item.unit_price,
-            notes: item.notes,
-          })),
+          items: validItems.map((item) => {
+            const product = products.find((p) => p.id === Number(item.product_id));
+            return {
+              product_id: item.product_id,
+              name: item.name.trim() || product?.name || '',
+              finishing_id: item.finishing_id || null,
+              width_m: item.width_m || 0,
+              height_m: item.height_m || 0,
+              qty: item.qty,
+              unit_price: item.unit_price,
+              notes: item.notes,
+            };
+          }),
         }),
       });
       if (fromSurveyId && getTask(fromSurveyId)) {
@@ -396,6 +449,15 @@ export default function CreateOrderPage() {
           </>
         )}
       />
+
+      {repeatBanner && (
+        <div className="alert alert-teal">
+          <Copy size={18} />
+          <div style={{ flex: 1 }}>
+            <strong>Repeat / Duplikat dari {repeatBanner}</strong> — Pelanggan, daftar item, ukuran, dan catatan sudah disalin otomatis. Sesuaikan deadline atau qty sebelum menyimpan.
+          </div>
+        </div>
+      )}
 
       {surveyBanner && (
         <div className="alert alert-indigo">

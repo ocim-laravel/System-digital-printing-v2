@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
-  ArrowLeft, ArrowRight, CheckCircle2, Clock, Download, FileImage, Layers, Printer, RefreshCw, Ruler,
+  AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, Clock, Download, FileImage, Layers, Printer, RefreshCw, Ruler,
 } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import { api, apiDownload } from '../lib/api';
@@ -16,20 +16,28 @@ export default function OperatorOrderPage() {
   const navigate = useNavigate();
   const [order, setOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState('');
   const [selected, setSelected] = useState<Record<number, boolean>>({});
   const [acceptOpen, setAcceptOpen] = useState(false);
 
   const load = useCallback(async () => {
     try {
+      setLoadError('');
       const data = await api<{ order: Order }>(`/api/operator/orders/${id}`);
       setOrder(data.order);
     } catch (error) {
-      toast.error('Gagal memuat order', (error as Error).message);
+      const msg = (error as Error).message || 'Order tidak ditemukan.';
+      setLoadError(msg);
+      toast.error('Gagal memuat order', msg);
     } finally { setLoading(false); }
   }, [id, toast]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    setLoading(true);
+    setOrder(null);
+    load();
+  }, [load]);
   useRealtime(() => load(), [load]);
 
   const items = order?.items || [];
@@ -75,7 +83,26 @@ export default function OperatorOrderPage() {
     } finally { setBusy(''); }
   };
 
-  if (loading || !order) return <PageLoader label="Memuat order operator..." />;
+  if (loading) return <PageLoader label="Memuat order operator..." />;
+  if (!order) {
+    return (
+      <div className="card">
+        <Empty
+          icon={<AlertTriangle size={28} />}
+          title="Order operator tidak ditemukan"
+          message={loadError || 'Data order tidak ditemukan atau Anda tidak memiliki akses.'}
+          action={(
+            <div className="row-gap">
+              <Button variant="secondary" icon={<ArrowLeft size={15} />} onClick={() => navigate('/operator')}>
+                Workspace Operator
+              </Button>
+              <Button onClick={() => { setLoading(true); load(); }}>Coba Lagi</Button>
+            </div>
+          )}
+        />
+      </div>
+    );
+  }
 
   const timeline = order.timeline || [];
   const materialCounts = items.reduce<Record<string, number>>((acc, item) => {

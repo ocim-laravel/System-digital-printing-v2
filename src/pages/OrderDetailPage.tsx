@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
-  ArrowLeft, BadgeCheck, Banknote, CalendarDays, Camera, CheckCircle2, Clock, Copy, Download,
+  AlertTriangle, ArrowLeft, BadgeCheck, Banknote, CalendarDays, Camera, CheckCircle2, Clock, Copy, Download,
   ExternalLink, FileCheck2, FileImage, Info, Layers, MessageCircle, PackageCheck, Palette, Pencil, PencilRuler,
   Plus, Printer, QrCode, ReceiptText, RotateCcw, Ruler, Scissors, Send, ShieldCheck, ShoppingBag, Trash2, Truck, Upload, User, XCircle,
 } from 'lucide-react';
@@ -14,7 +14,7 @@ import {
 } from '../lib/format';
 import { useRealtime } from '../lib/realtime';
 import {
-  Avatar, Badge, Button, CopyButton, DesignStatusBadge, Field, ItemStatusBadge, Modal,
+  Avatar, Badge, Button, CopyButton, DesignStatusBadge, Empty, Field, ItemStatusBadge, Modal,
   OrderStatusBadge, PageLoader, PaymentBadge, Stepper, Thumb,
 } from '../components/ui';
 import Barcode128 from '../components/Barcode128';
@@ -40,6 +40,7 @@ export default function OrderDetailPage() {
   const navigate = useNavigate();
   const [order, setOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [upload, setUpload] = useState<{ mode: UploadMode; item: OrderItem | null }>({ mode: null, item: null });
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadNote, setUploadNote] = useState('');
@@ -83,18 +84,44 @@ export default function OrderDetailPage() {
 
   const load = useCallback(async () => {
     try {
+      setLoadError('');
       const data = await api<{ order: Order }>(`/api/orders/${id}`);
       setOrder(data.order);
       setApproveName((prev) => prev || data.order.customer_name || '');
     } catch (error) {
-      toast.error('Gagal memuat order', (error as Error).message);
+      const msg = (error as Error).message || 'Order tidak ditemukan.';
+      setLoadError(msg);
+      toast.error('Gagal memuat order', msg);
     } finally { setLoading(false); }
   }, [id, toast]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    setLoading(true);
+    setOrder(null);
+    load();
+  }, [load]);
   useRealtime((event) => { if (!event.orderId || Number(event.orderId) === Number(id)) load(); }, [load, id]);
 
-  if (loading || !order) return <PageLoader label="Memuat detail order..." />;
+  if (loading) return <PageLoader label="Memuat detail order..." />;
+  if (!order) {
+    return (
+      <div className="card">
+        <Empty
+          icon={<AlertTriangle size={28} />}
+          title="Order tidak dapat dibuka"
+          message={loadError || 'Data order tidak ditemukan atau Anda tidak memiliki akses.'}
+          action={(
+            <div className="row-gap">
+              <Button variant="secondary" icon={<ArrowLeft size={15} />} onClick={() => navigate('/orders')}>
+                Daftar Order
+              </Button>
+              <Button onClick={() => { setLoading(true); load(); }}>Coba Lagi</Button>
+            </div>
+          )}
+        />
+      </div>
+    );
+  }
 
   const role = user?.role || '';
   const canAdmin = ['admin', 'super_admin'].includes(role);
@@ -1009,7 +1036,7 @@ export default function OrderDetailPage() {
                 const first = catalogProducts[0];
                 setEditItems((prev) => [...prev, {
                   product_id: first ? first.id : (editItems[0]?.product_id || 1),
-                  name: first ? first.name : 'Item Baru',
+                  name: '',
                   finishing_id: '',
                   width_m: '1',
                   height_m: '1',
@@ -1037,7 +1064,7 @@ export default function OrderDetailPage() {
                           const pid = Number(e.target.value);
                           const p = catalogProducts.find((x) => Number(x.id) === pid);
                           setEditItems((prev) => prev.map((row, i) => i === idx ? {
-                            ...row, product_id: pid, name: p ? p.name : row.name, unit_price: p ? String(p.price) : row.unit_price,
+                            ...row, product_id: pid, unit_price: p ? String(p.price) : row.unit_price,
                           } : row));
                         }}
                       >
@@ -1048,7 +1075,7 @@ export default function OrderDetailPage() {
                       </select>
                     </Field>
                     <Field label="Nama item">
-                      <input className="input" value={it.name} onChange={(e) => setEditItems((prev) => prev.map((row, i) => i === idx ? { ...row, name: e.target.value } : row))} />
+                      <input className="input" value={it.name} placeholder={prod?.name || 'Contoh: Spanduk Gate Depan'} onChange={(e) => setEditItems((prev) => prev.map((row, i) => i === idx ? { ...row, name: e.target.value } : row))} />
                     </Field>
                     <Field label="Finishing">
                       <select

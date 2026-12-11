@@ -396,7 +396,7 @@ export default function ImportOrderModal({
     updateRow(row.key, {
       product_id: product?.id ?? null,
       product_raw: product?.name || '',
-      nama_item: product?.name || row.nama_item,
+      nama_item: row.nama_item.trim() ? row.nama_item : (product?.name || ''),
     });
   };
 

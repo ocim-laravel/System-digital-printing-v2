@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import QRCode from 'qrcode';
 import {
   ArrowLeft, Bell, Download, ExternalLink, Mail, MapPin, MessageCircle, Phone, Printer,
   QrCode, ReceiptText, Send,
@@ -10,7 +11,7 @@ import { api, apiDownload } from '../lib/api';
 import type { Order, WaMessage } from '../lib/types';
 import { fmtDate, fmtDateTime, rp } from '../lib/format';
 import {
-  Button, CopyButton, Empty, Field, Modal, OrderStatusBadge, PageLoader, PaymentBadge,
+  Button, CopyButton, Empty, Field, Modal, PageLoader,
 } from '../components/ui';
 import Barcode128 from '../components/Barcode128';
 
@@ -49,6 +50,7 @@ export default function NotaPage() {
   const [attachPdf, setAttachPdf] = useState(true);
   const [notifySending, setNotifySending] = useState(false);
   const [fallbackMsg, setFallbackMsg] = useState<WaMessage | null>(null);
+  const [kasirQrUrl, setKasirQrUrl] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -69,6 +71,16 @@ export default function NotaPage() {
   }, [token, toast]);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    if (!order?.no_nota) {
+      setKasirQrUrl('');
+      return;
+    }
+    QRCode.toDataURL(order.no_nota, { width: 160, margin: 1 })
+      .then((url) => setKasirQrUrl(url))
+      .catch(() => setKasirQrUrl(''));
+  }, [order?.no_nota]);
 
   if (loading) return <PageLoader label="Menyiapkan nota..." />;
   if (!order) {
@@ -212,16 +224,31 @@ export default function NotaPage() {
         </header>
 
         <div className="nota-title-row">
-          <div>
+          <div className="nota-title-info">
             <span className="nota-eyebrow"><ReceiptText size={14} /> NOTA DIGITAL</span>
             <h2>{order.no_nota}</h2>
             <p>Diterbitkan {fmtDateTime(order.created_at)}</p>
           </div>
-          <div className="nota-status">
-            <OrderStatusBadge status={order.status} />
-            <PaymentBadge status={order.payment_status} />
-            {order.priority === 'express' && <span className="badge badge-orange">Express</span>}
+          <div className="nota-barcode-box">
+            <Barcode128 value={order.no_nota} height={44} />
+            <span>Barcode scan kasir</span>
           </div>
+          {(kasirQrUrl || order.qrcodes?.self) && (
+            <div className="nota-title-qrs">
+              {kasirQrUrl && (
+                <div className="nota-title-qr">
+                  <img src={kasirQrUrl} alt={`QR scan kasir ${order.no_nota}`} />
+                  <span>QR scan kasir</span>
+                </div>
+              )}
+              {order.qrcodes?.self && (
+                <div className="nota-title-qr">
+                  <img src={order.qrcodes.self} alt="QR pelanggan" />
+                  <span>Portal pelanggan</span>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="nota-parties">
@@ -296,13 +323,6 @@ export default function NotaPage() {
         </div>
 
         <div className="nota-foot">
-          <div className="nota-qrs">
-            {order.qrcodes?.self && <div><img src={order.qrcodes.self} alt="QR pelanggan" /><span>Portal pelanggan</span></div>}
-            <div className="nota-barcode-box">
-              <Barcode128 value={order.no_nota} height={44} />
-              <span>Barcode scan kasir</span>
-            </div>
-          </div>
           <div className="nota-sign">
             <div>
               <span>Status produksi</span>

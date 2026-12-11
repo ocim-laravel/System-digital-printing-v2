@@ -237,6 +237,7 @@ export interface Order {
   priority: 'normal' | 'express';
   notes?: string;
   design_brief?: string;
+  customer_file_note?: string | null;
   due_date?: string | null;
   deadline?: string | null;
   approval_token: string;

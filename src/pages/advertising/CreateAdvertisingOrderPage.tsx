@@ -118,6 +118,12 @@ export default function CreateAdvertisingOrderPage() {
   // isRevisual = source === 'printing' && !frameProduction
   const isRevisual = source === 'printing' && !frameProduction;
 
+  useEffect(() => {
+    if (source === 'printing' && !selectedPrintingId && combinedPrintingOrders.length > 0) {
+      setSelectedPrintingId(String(combinedPrintingOrders[0].id));
+    }
+  }, [source, selectedPrintingId, combinedPrintingOrders]);
+
   // Terapkan penarikan data otomatis ketika source = 'printing'
   useEffect(() => {
     if (source !== 'printing') return;

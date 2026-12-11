@@ -319,6 +319,16 @@ export default function PickupPage() {
       {/* Search & Status Tabs */}
       <div className="pickup-toolbar">
         <div className="pickup-search-group">
+          <button
+            type="button"
+            className="pickup-qr-btn"
+            onClick={() => setQrScanOpen(true)}
+            title="Scan QR Code / Barcode Nota"
+            aria-label="Scan QR Code / Barcode Nota"
+          >
+            <QrCode size={18} />
+            <span>Scan QR</span>
+          </button>
           <div className="search-box pickup-search">
             <Search size={16} />
             <input
@@ -333,16 +343,6 @@ export default function PickupPage() {
               </button>
             )}
           </div>
-          <button
-            type="button"
-            className="pickup-qr-btn"
-            onClick={() => setQrScanOpen(true)}
-            title="Scan QR Code / Barcode Nota"
-            aria-label="Scan QR Code / Barcode Nota"
-          >
-            <QrCode size={18} />
-            <span>Scan QR</span>
-          </button>
         </div>
 
         <div className="segmented-tabs">

@@ -30,6 +30,8 @@ export default function CustomersPage() {
   const [saving, setSaving] = useState(false);
   const [detail, setDetail] = useState<{ customer: Customer; orders: CustomerOrder[] } | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [rotateTarget, setRotateTarget] = useState<Customer | null>(null);
+  const [rotating, setRotating] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -82,16 +84,20 @@ export default function CustomersPage() {
     } finally { setDetailLoading(false); }
   };
 
-  const rotate = async (customer: Customer) => {
-    if (!window.confirm('Buat ulang link akses pelanggan? Link lama tidak akan berlaku.')) return;
+  const confirmRotate = async () => {
+    if (!rotateTarget) return;
+    setRotating(true);
     try {
-      const data = await api<{ access_token: string }>(`/api/customers/${customer.id}/rotate-token`, { method: 'POST' });
+      const data = await api<{ access_token: string }>(`/api/customers/${rotateTarget.id}/rotate-token`, { method: 'POST' });
       toast.success('Link diperbarui', 'Bagikan link baru ke pelanggan.');
-      setCustomers((prev) => prev.map((c) => c.id === customer.id ? { ...c, access_token: data.access_token } : c));
-      if (detail) setDetail({ ...detail, customer: { ...detail.customer, access_token: data.access_token } });
+      setCustomers((prev) => prev.map((c) => c.id === rotateTarget.id ? { ...c, access_token: data.access_token } : c));
+      if (detail && detail.customer.id === rotateTarget.id) {
+        setDetail({ ...detail, customer: { ...detail.customer, access_token: data.access_token } });
+      }
+      setRotateTarget(null);
     } catch (error) {
       toast.error('Gagal membuat ulang link', (error as Error).message);
-    }
+    } finally { setRotating(false); }
   };
 
   const selfUrl = (token: string) => `${window.location.origin}/self/c/${token}`;
@@ -165,7 +171,7 @@ export default function CustomersPage() {
                     <td className="row-action" onClick={(e) => e.stopPropagation()}>
                       <button className="icon-btn" title="Chat WhatsApp CRM" onClick={() => openCrmChat(customer)}><MessageCircle size={16} /></button>
                       <button className="icon-btn" title="Edit" onClick={() => openEdit(customer)}><Pencil size={16} /></button>
-                      <button className="icon-btn" title="Buka portal" onClick={() => window.open(selfUrl(customer.access_token), '_blank')}><ExternalLink size={16} /></button>
+                      <a className="icon-btn" title="Buka portal" href={selfUrl(customer.access_token)} target="_blank" rel="noreferrer"><ExternalLink size={16} /></a>
                     </td>
                   </tr>
                 ))}
@@ -220,7 +226,7 @@ export default function CustomersPage() {
               <div className="customer-detail-actions">
                 <Button variant="soft" size="sm" icon={<MessageCircle size={14} />} onClick={() => openCrmChat(detail.customer)}>Chat WA</Button>
                 <CopyButton value={selfUrl(detail.customer.access_token)} label="Link portal" />
-                <Button variant="ghost" size="sm" icon={<RefreshCw size={14} />} onClick={() => rotate(detail.customer)}>Reset link</Button>
+                <Button variant="ghost" size="sm" icon={<RefreshCw size={14} />} onClick={() => setRotateTarget(detail.customer)}>Reset link</Button>
               </div>
             </div>
             <div className="link-box">
@@ -250,6 +256,24 @@ export default function CustomersPage() {
             </div>
           </div>
         )}
+      </Modal>
+
+      <Modal
+        open={!!rotateTarget}
+        onClose={() => setRotateTarget(null)}
+        title="Reset Link Portal Pelanggan?"
+        subtitle={rotateTarget ? (rotateTarget.company || rotateTarget.name) : ''}
+        size="sm"
+        footer={(
+          <>
+            <Button variant="secondary" onClick={() => setRotateTarget(null)}>Batal</Button>
+            <Button variant="danger" loading={rotating} icon={<RefreshCw size={14} />} onClick={confirmRotate}>
+              Buat Link Baru
+            </Button>
+          </>
+        )}
+      >
+        <p className="muted">Link akses pelanggan yang lama tidak akan berlaku lagi setelah direset. Pastikan Anda membagikan link yang baru ke pelanggan.</p>
       </Modal>
     </div>
   );
