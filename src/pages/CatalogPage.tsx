@@ -5,7 +5,7 @@ import { useToast } from '../context/ToastContext';
 import { api } from '../lib/api';
 import { rp } from '../lib/format';
 import type { Finishing, Product } from '../lib/types';
-import { Badge, Button, Empty, Field, Modal, PageHeader, PageLoader, Tabs } from '../components/ui';
+import { Badge, Button, Empty, Field, Modal, PageHeader, ErrorState, PageLoader, Tabs } from '../components/ui';
 
 const emptyProduct = {
   name: '',
@@ -40,6 +40,7 @@ export default function CatalogPage() {
   const [search, setSearch] = useState('');
   const [activeOnly, setActiveOnly] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
 
   const [productModal, setProductModal] = useState<{ open: boolean; id?: number }>({ open: false });
@@ -50,6 +51,7 @@ export default function CatalogPage() {
   const canEdit = ['admin', 'super_admin'].includes(user?.role || '');
 
   const load = useCallback(async () => {
+    setLoadError('');
     try {
       const [pRes, fRes] = await Promise.all([
         api<{ products: Product[] }>('/api/products'),
@@ -58,6 +60,7 @@ export default function CatalogPage() {
       setProducts(pRes.products);
       setFinishings(fRes.finishings);
     } catch (error) {
+      setLoadError((error as Error).message);
       toast.error('Gagal memuat katalog', (error as Error).message);
     } finally {
       setLoading(false);
@@ -164,6 +167,7 @@ export default function CatalogPage() {
   };
 
   if (loading) return <PageLoader label="Memuat katalog produk & finishing..." />;
+  if (loadError) return <ErrorState message={loadError} onRetry={() => { setLoading(true); void load(); }} />;
 
   return (
     <div className="stack-lg">

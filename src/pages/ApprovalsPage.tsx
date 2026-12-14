@@ -9,7 +9,7 @@ import type { Order, Payroll } from '../lib/types';
 import { fmtDate, monthLabel, relativeTime, rp } from '../lib/format';
 import { useRealtime } from '../lib/realtime';
 import {
-  Avatar, Badge, Button, Empty, OrderStatusBadge, PageHeader, PageLoader,
+  Avatar, Badge, Button, Empty, OrderStatusBadge, PageHeader, ErrorState, PageLoader,
 } from '../components/ui';
 
 interface ApprovalData {
@@ -23,12 +23,15 @@ export default function ApprovalsPage() {
   const navigate = useNavigate();
   const [data, setData] = useState<ApprovalData>({ payrolls: [], orders: [], pending: 0 });
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState('');
 
   const load = useCallback(async () => {
+    setLoadError('');
     try {
       setData(await api<ApprovalData>('/api/approvals'));
     } catch (error) {
+      setLoadError((error as Error).message);
       toast.error('Gagal memuat persetujuan', (error as Error).message);
     } finally { setLoading(false); }
   }, [toast]);
@@ -48,6 +51,7 @@ export default function ApprovalsPage() {
   };
 
   if (loading) return <PageLoader label="Memuat daftar persetujuan..." />;
+  if (loadError) return <ErrorState message={loadError} onRetry={() => { setLoading(true); void load(); }} />;
 
   const payrollTotal = data.payrolls.reduce((sum, p) => sum + Number(p.total), 0);
 

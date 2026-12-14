@@ -8,11 +8,11 @@ Dibangun dengan **React + Vite + Express + MySQL (MariaDB)** dan realtime **SSE*
 
 ```bash
 npm install
-npm run dev
+npm run dev        # build frontend lalu jalankan server
 ```
 
-- Frontend dev: http://localhost:5173
-- API: http://localhost:3000
+- Aplikasi (frontend + API): http://localhost:3000
+- Mode pengembangan frontend terpisah (opsional): `npx vite` → http://localhost:5173 (proxy ke API 3000)
 - Database dibuat otomatis: `DB-reffo_digital_printing` (MySQL lokal)
 
 Build produksi:
@@ -22,7 +22,14 @@ npm run build
 npm start
 ```
 
-Lalu buka http://localhost:3000 (server menyajikan frontend hasil build).
+Verifikasi wajib sebelum commit/deploy:
+
+```bash
+npm run check      # tsc --noEmit
+npm test           # unit & integrasi (Vitest)
+npm run test:e2e   # alur order end-to-end di database uji terisolasi
+npm run build
+```
 
 Reset database + data demo:
 
@@ -30,8 +37,9 @@ Reset database + data demo:
 npm run db:reset
 ```
 
-> Pastikan MySQL/MariaDB aktif (XAMPP) dan kredensial di `.env` sesuai.
+> Salin `.env.example` menjadi `.env` lalu sesuaikan. Pastikan MySQL/MariaDB aktif (XAMPP).
 > Default proyek ini: host `127.0.0.1`, user `root`, password kosong.
+> Saat `NODE_ENV=production`, `JWT_SECRET` **wajib** diisi (server menolak start bila kosong).
 
 ## Akun Demo
 
@@ -43,6 +51,9 @@ npm run db:reset
 | Desainer | designer@reffo.id | designer123 |
 | Operator Cetak | operator@reffo.id | operator123 |
 | Finishing | finishing@reffo.id | finishing123 |
+| Advertising | advertising@reffo.id | advertising123 |
+
+Pada database yang sudah berisi data, akun demo untuk role baru hanya ditambahkan bila `SEED_DEMO_USERS=1`.
 
 ## Link Demo Pelanggan
 
@@ -56,7 +67,9 @@ Portal self-service (ACC desain, tagihan, nota PDF):
 - `http://localhost:3000/self/c/demo-cust-lari`
 
 Halaman ACC: `http://localhost:3000/acc/acc-demo-maju-001` (token lain ada di detail order).
-Verifikasi nota: `http://localhost:3000/verify/INV-260201-001`.
+Nota internal: `/nota/<nota_token>` (menu admin). Pelanggan mengunduh PDF lewat portal atau
+`/api/public/orders/<id>/nota.pdf?token=<customer_token>` setelah lunas & selesai.
+Panduan aplikasi: `http://localhost:3000/about`.
 
 ## Alur Produksi
 
@@ -157,3 +170,11 @@ Teknologi: React + Vite + Express + MySQL (MariaDB), realtime SSE, tanpa socket.
 - Desainer: desain, preview, TIF.
 - Operator Cetak: cetak, grup, stok.
 - Finishing: finishing & packing.
+
+## Absensi Berbasis Lokasi
+
+- Clock in/out dilakukan dari halaman **Absensi** (role admin, operator cetak, desainer, finishing, advertising).
+- Lokasi kantor & radius diatur **owner/super admin** di /attendance/settings (atau tombol "Lokasi Kantor" di halaman Absensi).
+- Absensi di luar radius, atau saat GPS tidak tersedia, **wajib** keterangan (min. 10 karakter) + foto lokasi.
+- Foto absensi disimpan privat di /uploads/attendance/ (hanya admin/owner atau pemilik catatan).
+- GPS browser hanya aktif pada **HTTPS atau localhost**; akses lewat IP LAN (http://192.168.x.x) tidak memberi lokasi.

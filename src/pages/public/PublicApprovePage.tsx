@@ -23,7 +23,7 @@ interface PublicPreview {
 }
 interface PublicOrder {
   id: number; no_nota: string; status: string; payment_status: string; design_status: string;
-  total: number; paid: number; remaining: number; approval_token: string;
+  total: number; paid: number; remaining: number;
   approved_name?: string; approved_at?: string; revision_note?: string; design_brief?: string;
   deadline?: string; created_at: string;
   preview_active?: PublicPreview | null;

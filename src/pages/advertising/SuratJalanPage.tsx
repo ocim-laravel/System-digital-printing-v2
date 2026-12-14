@@ -1,6 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import QRCode from 'qrcode';
+type QrEncoder = { toDataURL: (text: string, options?: Record<string, unknown>) => Promise<string> };
+let qrPromise: Promise<QrEncoder> | null = null;
+const loadQr = (): Promise<QrEncoder> => {
+  if (!qrPromise) {
+    qrPromise = import('qrcode').then((mod) => (mod as unknown as { default?: QrEncoder }).default ?? (mod as unknown as QrEncoder));
+  }
+  return qrPromise;
+};
 import {
   ArrowLeft, ExternalLink, Mail, MapPin, Phone, Printer, Truck,
 } from 'lucide-react';
@@ -28,9 +35,12 @@ export default function SuratJalanPage() {
   useEffect(() => {
     if (!order) return;
     const qrTarget = order.maps_url || `${window.location.origin}/advertising/${order.id}`;
-    QRCode.toDataURL(qrTarget, { width: 160, margin: 1 })
-      .then((url) => setQrUrl(url))
-      .catch(() => setQrUrl(''));
+    let cancelled = false;
+    loadQr()
+      .then((qr) => qr.toDataURL(qrTarget, { width: 160, margin: 1 }))
+      .then((url) => { if (!cancelled) setQrUrl(url); })
+      .catch(() => { if (!cancelled) setQrUrl(''); });
+    return () => { cancelled = true; };
   }, [order]);
 
   if (!order) {

@@ -1,0 +1,26 @@
+/* Section collapsible (paket H3) — memakai padding .card agar identik secara visual. */
+.section-card { padding: 18px; }
+.section-card > .card-head { margin-bottom: 15px; }
+.section-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  font-weight: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.section-toggle svg { color: var(--teal); }
+.section-chevron { transition: transform .18s ease; color: var(--muted); }
+.section-chevron.open { transform: rotate(90deg); }
+
+/* Toggle tema (paket H4) */
+.theme-icon { opacity: .45; }
+.theme-icon.active { opacity: 1; color: var(--teal); }
+.theme-sun, .theme-moon { opacity: .45; }
+.theme-sun.active, .theme-moon.active { opacity: 1; color: var(--teal); }

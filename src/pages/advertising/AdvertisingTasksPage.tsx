@@ -17,7 +17,8 @@ import type {
   AdvertisingTaskType,
 } from '../../lib/types';
 import {
-  Badge, Button, Empty, Field, Modal, PageHeader, SearchBox, Tabs,
+  Badge, Button, Empty, ErrorState, Field, Modal, PageHeader, SearchBox, Tabs,
+  ConfirmDialog,
 } from '../../components/ui';
 import SketchPad from '../../components/SketchPad';
 import {
@@ -55,7 +56,7 @@ const emptyTaskForm = (defaultStaffId: string): TaskFormState => ({
 });
 
 export default function AdvertisingTasksPage() {
-  const { tasks, staff, addTask, updateTask, updateTaskStatus, deleteTask } = useAdvertising();
+  const { tasks, staff, addTask, updateTask, updateTaskStatus, deleteTask, error } = useAdvertising();
   const { user } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
@@ -65,6 +66,8 @@ export default function AdvertisingTasksPage() {
   const [tab, setTab] = useState(user?.role === 'advertising' ? 'saya' : 'semua');
   const [q, setQ] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
+  const [confirmTask, setConfirmTask] = useState<{ id: string; code: string; title: string } | null>(null);
+  const [deletingTask, setDeletingTask] = useState(false);
   const [creatingTask, setCreatingTask] = useState(false);
   const [gettingGps, setGettingGps] = useState(false);
   const [form, setForm] = useState<TaskFormState>(() => emptyTaskForm(staff[0]?.id || 'staff-1'));
@@ -404,6 +407,9 @@ export default function AdvertisingTasksPage() {
 
   return (
     <div className="stack-lg">
+      {error && tasks.length === 0 && (
+        <ErrorState message={error} onRetry={() => window.location.reload()} />
+      )}
       <PageHeader
         eyebrow="Divisi Advertising"
         title="Survei Outlet & Tugas Tim"
@@ -1111,6 +1117,28 @@ export default function AdvertisingTasksPage() {
           )}
         </div>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(confirmTask)}
+        title="Hapus tugas ini?"
+        message={confirmTask ? `${confirmTask.code} — ${confirmTask.title}. Tindakan ini tidak dapat dibatalkan.` : ''}
+        confirmLabel="Hapus tugas"
+        loading={deletingTask}
+        onClose={() => { if (!deletingTask) setConfirmTask(null); }}
+        onConfirm={async () => {
+          if (!confirmTask) return;
+          setDeletingTask(true);
+          try {
+            await deleteTask(confirmTask.id);
+            toast.info('Tugas dihapus', confirmTask.code);
+            setConfirmTask(null);
+          } catch (error) {
+            toast.error('Gagal menghapus tugas', (error as Error).message);
+          } finally {
+            setDeletingTask(false);
+          }
+        }}
+      />
     </div>
   );
 }

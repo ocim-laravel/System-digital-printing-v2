@@ -12,7 +12,7 @@ import type { Order } from '../lib/types';
 import { fmtDate, greeting, orderProgress, ORDER_STATUS, relativeTime, rp, todayISO } from '../lib/format';
 import { useRealtime } from '../lib/realtime';
 import {
-  BarChart, Button, Empty, OrderStatusBadge, PageLoader, ProgressBar, Thumb,
+  BarChart, Button, Empty, OrderStatusBadge, ErrorState, PageLoader, ProgressBar, Thumb,
 } from '../components/ui';
 import { AdvStatusBadge } from './advertising/shared';
 
@@ -52,9 +52,11 @@ export default function DashboardPage() {
     files_downloaded?: number;
   }>>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const role = user?.role || 'admin';
 
   const load = useCallback(async () => {
+    setLoadError('');
     try {
       const [dashRes, finRes, opRes] = await Promise.all([
         api<DashboardData>('/api/dashboard'),
@@ -65,6 +67,7 @@ export default function DashboardPage() {
       if (finRes) setFinishingOrders(finRes.orders || []);
       if (opRes) setOperatorOrders(opRes.orders || []);
     } catch (error) {
+      setLoadError((error as Error).message);
       toast.error('Gagal memuat dashboard', (error as Error).message);
     } finally {
       setLoading(false);
@@ -74,7 +77,9 @@ export default function DashboardPage() {
   useEffect(() => { load(); }, [load]);
   useRealtime(() => load(), [load]);
 
-  if (loading || !data) return <PageLoader label="Menyiapkan dashboard..." />;
+  if (loading) return <PageLoader label="Menyiapkan dashboard..." />;
+  if (loadError) return <ErrorState message={loadError} onRetry={() => { setLoading(true); void load(); }} />;
+  if (!data) return <Empty title="Data belum tersedia" />;
   const isAdvOnly = role === 'advertising';
   const isFinishing = role === 'finishing';
   const isOperator = role === 'operator_cetak';

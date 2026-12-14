@@ -13,5 +13,17 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     sourcemap: false,
+    // xlsx-js-style (~870 kB) sengaja dimuat lazy saat pengguna membuka impor Excel.
+    chunkSizeWarningLimit: 900,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          if (/[\\/]node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/.test(id)) return 'vendor-react';
+          if (id.includes('lucide-react')) return 'vendor-icons';
+          return undefined;
+        },
+      },
+    },
   },
 });

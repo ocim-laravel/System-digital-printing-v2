@@ -14,62 +14,14 @@ import { fmtDate, fmtDateTime, relativeTime, rp } from '../lib/format';
 import { useRealtime } from '../lib/realtime';
 import {
   Avatar, Badge, Button, CopyButton, Empty, Field, Modal, OrderStatusBadge, PageHeader,
-  PageLoader, PaymentBadge, SearchBox, Tabs,
+  ErrorState, PageLoader, PaymentBadge, SearchBox, Tabs,
 } from '../components/ui';
 
-const TEMPLATE_LABEL: Record<string, string> = {
-  nota: 'Nota baru',
-  tagihan: 'Rincian tagihan',
-  reminder: 'Pengingat tagihan',
-  reminder_auto: 'Jatuh tempo otomatis',
-  preview_acc: 'Preview desain',
-  ready: 'Siap diambil',
-  completed: 'Selesai',
-  approved: 'Desain disetujui',
-  revision: 'Revisi',
-  chat: 'Chat CRM',
-  manual: 'Manual',
-};
-
-const QUICK_REPLIES = [
-  { label: 'Sapaan', text: 'Halo {nama}, terima kasih sudah menghubungi Reffo Digital Printing. Ada yang bisa kami bantu?' },
-  { label: 'Cek order', text: 'Halo {nama}, pesanan Anda sedang kami proses. Kami akan kabari lagi jika ada update produksi.' },
-  { label: 'File kurang', text: 'Halo {nama}, file desain Anda belum lengkap. Mohon kirim ulang file dengan resolusi tinggi ya. Terima kasih.' },
-  { label: 'Siap diambil', text: 'Halo {nama}, pesanan Anda sudah siap diambil di toko. Silakan datang pada jam operasional. Terima kasih.' },
-  { label: 'Tagihan', text: 'Halo {nama}, berikut kami ingatkan sisa pembayaran pesanan Anda. Jika sudah transfer, mohon kirim bukti bayar ya. Terima kasih.' },
-  { label: 'Terima kasih', text: 'Terima kasih {nama} sudah mempercayakan cetakan Anda ke Reffo Digital Printing. Kami tunggu order berikutnya!' },
-];
-
-const SOURCE_LABEL: Record<string, string> = {
-  auto_order: 'Order baru',
-  auto_due: 'Jatuh tempo',
-  nota: 'Halaman Nota',
-  billing: 'Tagihan',
-  design: 'Desain',
-  chat: 'Live Chat',
-  manual: 'Manual',
-};
-
-const TEMPLATE_VARS = [
-  '{nama}', '{no_nota}', '{total}', '{dibayar}', '{sisa}', '{jatuh_tempo}', '{link_nota}', '{perusahaan}',
-];
-
-const DEFAULT_DUE_SETTINGS: DueReminderSettings = {
-  wa_auto_due_enabled: '0',
-  wa_auto_due_days_before: '1',
-  wa_auto_due_include_overdue: '1',
-  wa_auto_due_hour: '09:00',
-  wa_auto_due_cooldown_days: '3',
-  wa_auto_due_template: '',
-};
-
-interface ThreadData {
-  chat: WaChat;
-  messages: WaChatMessage[];
-  customer: Customer | null;
-  orders: Order[];
-}
-
+import {
+  DEFAULT_DUE_SETTINGS, QUICK_REPLIES, SOURCE_LABEL, TEMPLATE_LABEL, TEMPLATE_VARS, type ThreadData,
+} from './whatsapp/shared';
+import HistoryTab from './whatsapp/HistoryTab';
+import AutomationTab from './whatsapp/AutomationTab';
 export default function WhatsAppPage() {
   const toast = useToast();
   const navigate = useNavigate();
@@ -77,6 +29,7 @@ export default function WhatsAppPage() {
 
   const [mainTab, setMainTab] = useState<'chat' | 'history' | 'automation'>('chat');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState('');
 
   // Session state
@@ -175,12 +128,14 @@ export default function WhatsAppPage() {
   }, []);
 
   const loadAll = useCallback(async () => {
+    setLoadError('');
     try {
       await Promise.all([loadSession(), loadChats(), loadHistory(), loadDueReminders()]);
       if (selectedChatRef.current) {
         await loadThread(selectedChatRef.current, true);
       }
     } catch (error) {
+      setLoadError((error as Error).message);
       toast.error('Gagal memuat WhatsApp Center', (error as Error).message);
     } finally {
       setLoading(false);
@@ -501,6 +456,7 @@ export default function WhatsAppPage() {
   const waActive = waConnected || gatewayConfigured;
 
   if (loading) return <PageLoader label="Memuat WhatsApp CRM Center..." />;
+  if (loadError) return <ErrorState message={loadError} onRetry={() => { setLoading(true); void loadAll(); }} />;
 
   return (
     <div className="stack-lg">
@@ -919,253 +875,39 @@ export default function WhatsAppPage() {
 
       {/* TAB 2: DELIVERY HISTORY */}
       {mainTab === 'history' && (
-        <section className="card">
-          <div className="filter-bar">
-            <Tabs
-              tabs={[
-                { key: 'all', label: 'Semua', count: historyStats.total },
-                { key: 'dikirim', label: 'Terkirim', count: historyStats.sent },
-                { key: 'pending', label: 'Pending', count: historyStats.pending },
-                { key: 'gagal', label: 'Gagal', count: historyStats.failed },
-              ]}
-              active={historyTab}
-              onChange={setHistoryTab}
-            />
-            <div className="filter-actions wa-history-filters">
-              <SearchBox value={historySearch} onChange={setHistorySearch} placeholder="Cari nomor, pelanggan, nota..." />
-              <select
-                className="input select-sm"
-                aria-label="Filter sumber pesan"
-                value={historySource}
-                onChange={(e) => setHistorySource(e.target.value)}
-              >
-                <option value="all">Semua sumber</option>
-                <option value="nota">Halaman Nota</option>
-                <option value="chat">Live Chat</option>
-                <option value="auto_due">Jatuh Tempo Otomatis</option>
-                <option value="billing">Tagihan</option>
-                <option value="design">Desain</option>
-                <option value="auto_order">Order Baru</option>
-                <option value="manual">Manual</option>
-              </select>
-            </div>
-          </div>
-
-          {filteredHistory.length === 0 ? (
-            <Empty icon={<MessageCircle size={30} />} title="Belum ada riwayat pengiriman" message="Semua nota, notifikasi, pengingat jatuh tempo, dan chat keluar tercatat di sini." />
-          ) : (
-            <div className="wa-list">
-              {filteredHistory.map((message) => (
-                <article className={`wa-row ${message.status}`} key={message.id}>
-                  <div className={`wa-icon tone-${message.status}`}><MessageCircle size={18} /></div>
-                  <div className="wa-main" onClick={() => setViewMsg(message)}>
-                    <div className="wa-title">
-                      <strong>{message.customer_name || message.phone}</strong>
-                      <Badge tone={message.status === 'dikirim' ? 'green' : message.status === 'gagal' ? 'red' : 'amber'}>
-                        {message.status}
-                      </Badge>
-                      <span className="badge badge-gray">{TEMPLATE_LABEL[message.template] || message.template}</span>
-                      {message.source && (
-                        <span className="badge badge-indigo">{SOURCE_LABEL[message.source] || message.source}</span>
-                      )}
-                    </div>
-                    <span className="wa-phone">
-                      {message.phone}
-                      {message.no_nota ? ` • ${message.no_nota}` : ''}
-                    </span>
-                    <p>{message.message.replace(/\n/g, ' ').slice(0, 170)}{message.message.length > 170 ? '…' : ''}</p>
-                    {message.error_message && <span className="wa-error-note">{message.error_message}</span>}
-                    <small>
-                      {relativeTime(message.sent_at || message.created_at)} • {fmtDateTime(message.sent_at || message.created_at)}
-                    </small>
-                  </div>
-                  <div className="wa-actions">
-                    {message.order_id && (
-                      <Button size="sm" variant="ghost" onClick={() => navigate(`/orders/${message.order_id}`)}>Order</Button>
-                    )}
-                    <Button size="sm" variant="ghost" icon={<ExternalLink size={13} />} onClick={() => setViewMsg(message)}>Lihat</Button>
-                    {message.status !== 'dikirim' && (
-                      <Button size="sm" loading={busy === `send-${message.id}`} icon={<Send size={13} />} onClick={() => deliverHistoryMsg(message)}>
-                        Kirim Ulang
-                      </Button>
-                    )}
-                    {message.status === 'pending' && (
-                      <Button size="sm" variant="secondary" onClick={() => markSent(message)}>Tandai</Button>
-                    )}
-                  </div>
-                </article>
-              ))}
-            </div>
-          )}
-        </section>
+        <HistoryTab
+          stats={historyStats}
+          tab={historyTab}
+          onTab={setHistoryTab}
+          search={historySearch}
+          onSearch={setHistorySearch}
+          source={historySource}
+          onSource={setHistorySource}
+          messages={filteredHistory}
+          busy={busy}
+          onView={setViewMsg}
+          onDeliver={deliverHistoryMsg}
+          onMarkSent={markSent}
+          onOpenOrder={(orderId) => navigate(`/orders/${orderId}`)}
+        />
       )}
 
       {/* TAB 3: AUTO DUE REMINDER */}
       {mainTab === 'automation' && (
-        <div className="stack-lg">
-          <section className="card">
-            <div className="card-head">
-              <div>
-                <h3><BellRing size={17} /> Pengingat Jatuh Tempo Otomatis</h3>
-                <p>Sistem mengecek tagihan yang mendekati atau melewati jatuh tempo setiap menit dan mengirim WhatsApp sesuai jadwal.</p>
-              </div>
-              <Badge tone={dueSettings.wa_auto_due_enabled === '1' ? 'green' : 'gray'} dot>
-                {dueSettings.wa_auto_due_enabled === '1' ? 'Otomasi Aktif' : 'Nonaktif'}
-              </Badge>
-            </div>
-
-            <div className="stack">
-              <div className="form-grid g-2">
-                <label className="wa-check-row">
-                  <input
-                    type="checkbox"
-                    checked={dueSettings.wa_auto_due_enabled === '1'}
-                    onChange={(e) => setDueSettings({ ...dueSettings, wa_auto_due_enabled: e.target.checked ? '1' : '0' })}
-                  />
-                  <span>Aktifkan pengiriman pengingat jatuh tempo otomatis</span>
-                </label>
-                <label className="wa-check-row">
-                  <input
-                    type="checkbox"
-                    checked={dueSettings.wa_auto_due_include_overdue === '1'}
-                    onChange={(e) => setDueSettings({ ...dueSettings, wa_auto_due_include_overdue: e.target.checked ? '1' : '0' })}
-                  />
-                  <span>Sertakan tagihan yang sudah lewat jatuh tempo (overdue)</span>
-                </label>
-              </div>
-
-              <div className="form-grid g-3">
-                <Field label="Kirim H-berapa hari sebelum jatuh tempo" hint="0 = hanya di hari H dan overdue">
-                  <input
-                    className="input"
-                    type="number"
-                    min="0"
-                    max="30"
-                    value={dueSettings.wa_auto_due_days_before}
-                    onChange={(e) => setDueSettings({ ...dueSettings, wa_auto_due_days_before: e.target.value })}
-                  />
-                </Field>
-                <Field label="Jam pengiriman otomatis" hint="Format 24 jam (HH:MM)">
-                  <input
-                    className="input"
-                    type="time"
-                    value={dueSettings.wa_auto_due_hour}
-                    onChange={(e) => setDueSettings({ ...dueSettings, wa_auto_due_hour: e.target.value })}
-                  />
-                </Field>
-                <Field label="Jeda minimal kirim ulang (hari)" hint="Agar pelanggan tidak dikirim berulang tiap jam">
-                  <input
-                    className="input"
-                    type="number"
-                    min="1"
-                    max="30"
-                    value={dueSettings.wa_auto_due_cooldown_days}
-                    onChange={(e) => setDueSettings({ ...dueSettings, wa_auto_due_cooldown_days: e.target.value })}
-                  />
-                </Field>
-              </div>
-
-              <Field label="Template pesan jatuh tempo">
-                <textarea
-                  className="input textarea"
-                  rows={5}
-                  value={dueSettings.wa_auto_due_template}
-                  onChange={(e) => setDueSettings({ ...dueSettings, wa_auto_due_template: e.target.value })}
-                />
-              </Field>
-
-              <div className="stack-tight">
-                <span className="muted small">Klik variabel untuk menyisipkan ke template:</span>
-                <div className="wa-template-vars">
-                  {TEMPLATE_VARS.map((token) => (
-                    <button key={token} type="button" className="wa-var-chip" onClick={() => insertDueVar(token)}>
-                      {token}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {!waActive && (
-                <div className="alert alert-amber">
-                  <AlertCircle size={18} />
-                  <div>
-                    <strong>WhatsApp belum terhubung</strong>
-                    <p>Pengingat tetap dijadwalkan sebagai <b>pending</b>. Hubungkan QR WhatsApp agar pesan otomatis terkirim ke pelanggan.</p>
-                  </div>
-                </div>
-              )}
-
-              <div className="wa-auto-actions">
-                <Button variant="secondary" loading={busy === 'save-due'} onClick={saveDueSettings}>
-                  Simpan Pengaturan
-                </Button>
-                <Button loading={busy === 'run-due'} icon={<Send size={15} />} onClick={runDueNow}>
-                  Kirim Pengingat Sekarang ({eligibleDueCount})
-                </Button>
-              </div>
-            </div>
-          </section>
-
-          <section className="card">
-            <div className="card-head">
-              <div>
-                <h3>Pratinjau Tagihan Jatuh Tempo</h3>
-                <p>Daftar order belum lunas yang memenuhi kriteria hari jatuh tempo saat ini.</p>
-              </div>
-              <span className="badge badge-teal">{dueCandidates.length} order terdeteksi</span>
-            </div>
-
-            {dueCandidates.length === 0 ? (
-              <Empty icon={<CheckCircle2 size={28} />} title="Tidak ada tagihan jatuh tempo" message="Tidak ada tagihan belum lunas dalam rentang jatuh tempo yang diatur." />
-            ) : (
-              <div className="table-wrap">
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>Nota</th>
-                      <th>Pelanggan</th>
-                      <th>Jatuh Tempo</th>
-                      <th>Sisa Tagihan</th>
-                      <th>Status Pengingat</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {dueCandidates.map((item) => (
-                      <tr key={item.id}>
-                        <td>
-                          <button className="link-strong" onClick={() => navigate(`/orders/${item.id}`)}>{item.no_nota}</button>
-                        </td>
-                        <td>
-                          <strong>{item.customer_name}</strong>
-                          <div className="cell-sub">{item.customer_phone}</div>
-                        </td>
-                        <td>
-                          <span className={item.is_overdue ? 'text-danger' : ''}>{fmtDate(item.due_date)}</span>
-                          <div className="cell-sub">{item.is_overdue ? 'Lewat jatuh tempo' : 'Mendekati jatuh tempo'}</div>
-                        </td>
-                        <td className="money text-danger">{rp(item.remaining)}</td>
-                        <td>
-                          {item.eligible ? (
-                            <Badge tone="amber" dot>Siap dikirim</Badge>
-                          ) : (
-                            <Badge tone="green">Sudah diingatkan</Badge>
-                          )}
-                          {item.last_reminded_at && (
-                            <div className="cell-sub">Terakhir {relativeTime(item.last_reminded_at)}</div>
-                          )}
-                        </td>
-                        <td className="row-action">
-                          <Button size="sm" variant="ghost" onClick={() => navigate(`/orders/${item.id}`)}>Detail</Button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-        </div>
+        <AutomationTab
+          settings={dueSettings}
+          onChange={setDueSettings}
+          candidates={dueCandidates}
+          busy={busy}
+          saving={busy === 'save-due'}
+          running={busy === 'run-due'}
+          onSave={saveDueSettings}
+          onRun={runDueNow}
+          onOpenOrder={(orderId) => navigate(`/orders/${orderId}`)}
+          onInsertVar={insertDueVar}
+          waActive={waActive}
+          eligibleCount={eligibleDueCount}
+        />
       )}
 
       {/* Modal: Detail Pesan Riwayat */}

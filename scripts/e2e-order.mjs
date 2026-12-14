@@ -1,0 +1,266 @@
+// E2E: alur order penuh pada API Reffo Digital Printing.
+const BASE = process.env.BASE_URL || 'http://127.0.0.1:3000';
+let pass = 0, fail = 0;
+const log = (ok, label, extra = '') => {
+  console.log(`${ok ? '[OK]  ' : '[FAIL]'} ${label}${extra ? ' :: ' + extra : ''}`);
+  ok ? pass++ : fail++;
+};
+const expect = (cond, label, extra) => log(!!cond, label, extra);
+
+async function req(path, { token, method = 'GET', body, form } = {}) {
+  const headers = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  let payload;
+  if (form) payload = form;
+  else if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
+  const res = await fetch(BASE + path, { method, headers, body: payload });
+  const text = await res.text();
+  let data = null;
+  try { data = JSON.parse(text); } catch { data = text; }
+  return { status: res.status, data, text, ct: res.headers.get('content-type') || '' };
+}
+
+async function login(email, password) {
+  const r = await req('/api/auth/login', { method: 'POST', body: { email, password } });
+  if (r.status !== 200) throw new Error(`login ${email} gagal: ${r.status} ${r.text.slice(0, 200)}`);
+  return r.data.token;
+}
+
+const blob = (bytes, type, name, field = 'file') => {
+  const form = new FormData();
+  form.append(field, new Blob([bytes], { type }), name);
+  return form;
+};
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+
+(async () => {
+  try {
+    // 0. Login semua role
+    const admin = await login('admin@reffo.id', 'admin123');
+    const designer = await login('designer@reffo.id', 'designer123');
+    const operator = await login('operator@reffo.id', 'operator123');
+    const finishing = await login('finishing@reffo.id', 'finishing123');
+    expect(true, '0. Login 4 role (admin, desainer, operator, finishing)');
+
+    // 1. Data referensi
+    const products = (await req('/api/products', { token: admin })).data.products;
+    const customers = (await req('/api/customers', { token: admin })).data.customers;
+    const finishings = (await req('/api/finishings', { token: admin })).data.finishings;
+    const product = products.find((p) => p.category === 'meteran') || products[0];
+    const customer = customers[0];
+    const finishingRef = finishings[0];
+    expect(product && customer, '1. Referensi produk/pelanggan tersedia', `produk=${product?.name}, pelanggan=${customer?.name}`);
+
+    // 2. Admin buat order + DP
+    const created = await req('/api/orders', {
+      token: admin, method: 'POST',
+      body: {
+        customer_id: customer.id,
+        priority: 'normal',
+        notes: 'E2E test otomatis',
+        items: [{ product_id: product.id, width_m: 1, height_m: 2, qty: 1, finishing_id: finishingRef?.id || null }],
+        dp_amount: 25000, dp_method: 'Transfer', send_wa: false,
+      },
+    });
+    expect(created.status === 201, '2. Admin membuat order', `status=${created.status} ${created.status !== 201 ? created.text.slice(0, 160) : ''}`);
+    const order = created.data.order;
+    const orderId = order.id;
+    const itemId = order.items[0].id;
+    expect(order.status === 'baru' && order.design_status === 'belum', '2b. Status awal order baru / desain belum', `${order.status}/${order.design_status}`);
+    expect(order.payment_status === 'dp' && Number(order.paid) === 25000, '2c. DP tercatat', `${order.payment_status} / paid=${order.paid}`);
+    console.log(`       no_nota=${order.no_nota} total=${order.total} approval_token=${order.approval_token ? 'ada' : 'TIDAK ADA'}`);
+
+    // 3. Desainer terima order
+    const acc = await req(`/api/orders/${orderId}/design/accept`, { token: designer, method: 'POST', body: {} });
+    expect(acc.status === 200, '3. Desainer menerima order', `status=${acc.status}`);
+
+    // 3b. Negatif: TIF sebelum ACC harus ditolak
+    const early = await req(`/api/orders/${orderId}/design/ready`, {
+      token: designer, method: 'POST', form: (() => { const f = blob(PNG, 'image/png', 'cetak.png'); f.append('item_id', String(itemId)); return f; })(),
+    });
+    expect(early.status === 400, '3b. Validasi: TIF ditolak sebelum ACC', `status=${early.status}`);
+
+    // 4. Desainer unggah preview
+    const preview = await req(`/api/orders/${orderId}/design/preview`, {
+      token: designer, method: 'POST', form: (() => { const f = blob(PNG, 'image/png', 'preview-v1.png'); f.append('note', 'Preview E2E'); return f; })(),
+    });
+    expect(preview.status === 200, '4. Desainer unggah preview', `status=${preview.status}`);
+    expect(preview.data?.order?.design_status === 'menunggu_acc', '4b. Status desain menunggu ACC', preview.data?.order?.design_status);
+
+    // 5. Pelanggan ACC lewat link publik
+    const approvalToken = order.approval_token;
+    const pubOrder = await req(`/api/public/order/${approvalToken}`);
+    expect(pubOrder.status === 200, '5. Halaman publik pelanggan terbuka', `status=${pubOrder.status}`);
+    const publicApprove = await req(`/api/public/order/${approvalToken}/approve`, { method: 'POST', body: { name: customer.name } });
+    expect(publicApprove.status === 200, '5b. Pelanggan menyetujui desain', `status=${publicApprove.status}`);
+
+    // 6. Desainer unggah TIF
+    const ready = await req(`/api/orders/${orderId}/design/ready`, {
+      token: designer, method: 'POST', form: (() => { const f = blob(PNG, 'image/tiff', 'cetak.tif'); f.append('item_id', String(itemId)); return f; })(),
+    });
+    expect(ready.status === 200, '6. Desainer unggah file TIF', `status=${ready.status}`);
+    const readyItem = ready.data?.order?.items?.find((i) => i.id === itemId);
+    expect(readyItem?.status === 'siap_cetak', '6b. Item siap cetak', readyItem?.status);
+
+    // 7. Operator terima order + download file
+    const opAccept = await req('/api/operator/accept', { token: operator, method: 'POST', body: { order_id: orderId } });
+    expect(opAccept.status === 200, '7. Operator menerima order', `status=${opAccept.status}`);
+
+    const available = (await req('/api/operator/available', { token: operator })).data;
+    const availItem = available.items.find((i) => i.order_id === orderId);
+    expect(!!availItem, '7b. Item muncul di antrean bahan', availItem ? `gross=${availItem.gross_width_m}x${availItem.gross_height_m}m` : 'tidak muncul');
+
+    const dl = await fetch(`${BASE}/api/orders/${orderId}/items/${itemId}/file`, { headers: { Authorization: `Bearer ${operator}` } });
+    expect(dl.status === 200, '7c. Operator unduh file TIF', `status=${dl.status} bytes=${(await dl.arrayBuffer()).byteLength}`);
+
+    // 8. Operator buat grup & proses cetak
+    const material = (available.materials || []).find((m) => Number(m.width_m) >= Number(availItem.gross_width_m) && Number(m.remaining_length_m) > 1);
+    expect(!!material, '8. Bahan roll yang cukup tersedia', material ? `${material.code} ${material.width_m}m sisa ${material.remaining_length_m}m` : 'tidak ada bahan');
+
+    const group = await req('/api/operator/groups', {
+      token: operator, method: 'POST',
+      body: { name: `E2E ${Date.now()}`, material_id: material.id, items: [{ id: itemId, qty: 1 }] },
+    });
+    expect(group.status === 201, '8b. Operator membuat grup cetak', `status=${group.status}`);
+    const groupId = group.data.group.id;
+
+    const start = await req(`/api/operator/groups/${groupId}/start`, { token: operator, method: 'POST', body: {} });
+    expect(start.status === 200, '8c. Proses print dimulai', `status=${start.status}`);
+
+    const usedLength = Math.min(Number(material.remaining_length_m) - 0.1, 2.2);
+    const usedWidth = Math.min(Number(material.width_m), Number(availItem.gross_width_m) + 0.05);
+    const done = await req(`/api/operator/groups/${groupId}/complete`, {
+      token: operator, method: 'POST',
+      body: { material_id: material.id, source: 'roll', used_length_m: usedLength, used_width_m: usedWidth },
+    });
+    expect(done.status === 200, '8d. Cetak selesai & stok terpotong', `status=${done.status}${done.status !== 200 ? ' ' + done.text.slice(0, 160) : ''}`);
+    if (done.status === 200) console.log(`       efisiensi=${done.data.run.efficiency}% waste=${done.data.run.wasteM2}m2`);
+
+    // 9. Finishing
+    const orderAfterPrint = (await req(`/api/orders/${orderId}`, { token: admin })).data.order;
+    expect(orderAfterPrint.status === 'antrean_finishing', '9. Order masuk antrean finishing', orderAfterPrint.status);
+
+    const finAccept = await req('/api/finishing/accept', { token: finishing, method: 'POST', body: { order_id: orderId } });
+    expect(finAccept.status === 200, '9b. Finishing menerima order', `status=${finAccept.status}`);
+
+    const finDetail = await req(`/api/finishing/orders/${orderId}`, { token: finishing });
+    const finItem = finDetail.data.order.items[0];
+    expect(!!finItem && finItem.price === undefined && finItem.subtotal === undefined, '9c. Finishing tidak melihat harga', finItem ? 'data harga disembunyikan' : 'item kosong');
+
+    const noCheck = await req('/api/finishing/complete', {
+      token: finishing, method: 'POST', form: (() => { const f = blob(PNG, 'image/png', 'packing.png', 'photo'); f.append('order_id', String(orderId)); return f; })(),
+    });
+    expect(noCheck.status === 400, '9d. Validasi: complete ditolak sebelum checklist', `status=${noCheck.status}`);
+
+    const check = await req('/api/finishing/check', {
+      token: finishing, method: 'POST',
+      body: { order_id: orderId, items: [{ item_id: finItem.id, qty_checked: finItem.qty, checked: true }] },
+    });
+    expect(check.status === 200 && check.data.all_match === true, '9e. Checklist item & qty cocok', `all_match=${check.data?.all_match}`);
+
+    const finDone = await req('/api/finishing/complete', {
+      token: finishing, method: 'POST',
+      form: (() => { const f = blob(PNG, 'image/png', 'packing.png', 'photo'); f.append('order_id', String(orderId)); f.append('note', 'Packing E2E'); return f; })(),
+    });
+    expect(finDone.status === 200, '9f. Finishing & packing selesai', `status=${finDone.status}${finDone.status !== 200 ? ' ' + finDone.text.slice(0, 160) : ''}`);
+
+    // 10. Pembayaran pelunasan
+    const detail = (await req(`/api/orders/${orderId}`, { token: admin })).data.order;
+    expect(detail.status === 'siap_diambil', '10. Order siap diambil', detail.status);
+    const remaining = Number(detail.total) - Number(detail.paid);
+    const pay = await req(`/api/orders/${orderId}/payments`, { token: admin, method: 'POST', body: { amount: remaining, method: 'Tunai', note: 'Pelunasan E2E' } });
+    expect(pay.status === 201 && pay.data.order.payment_status === 'lunas', '10b. Pelunasan -> lunas', `status=${pay.status} / ${pay.data?.order?.payment_status}`);
+
+    // 11. Nota PDF
+    const pdf = await fetch(`${BASE}/api/orders/${orderId}/nota.pdf`, { headers: { Authorization: `Bearer ${admin}` } });
+    const pdfBuf = Buffer.from(await pdf.arrayBuffer());
+    expect(pdf.status === 200 && pdfBuf.slice(0, 4).toString() === '%PDF', '11. Nota PDF terunduh', `status=${pdf.status} ${pdfBuf.length} bytes`);
+
+    // 12. Serah terima
+    const pickup = await req(`/api/orders/${orderId}/pickup`, {
+      token: admin, method: 'POST',
+      form: (() => { const f = blob(PNG, 'image/png', 'pickup.png', 'photo'); f.append('pickup_name', 'Pelanggan E2E'); f.append('note', 'Diambil langsung'); return f; })(),
+    });
+    expect(pickup.status === 200, '12. Serah terima + foto bukti', `status=${pickup.status}`);
+
+    const finalOrder = (await req(`/api/orders/${orderId}`, { token: admin })).data.order;
+    expect(finalOrder.status === 'selesai', '12b. Status akhir selesai', finalOrder.status);
+    expect(Array.isArray(finalOrder.timeline) && finalOrder.timeline.length >= 8, '12c. Timeline lengkap', `${finalOrder.timeline?.length} entri`);
+
+    // 13. Portal pelanggan & laporan
+    const portal = await req(`/api/public/customer/${customer.access_token}`);
+    expect(portal.status === 200, '13. Portal pelanggan terbuka', `status=${portal.status}`);
+    const found = (portal.data?.orders || []).some((o) => o.id === orderId);
+    expect(found, '13b. Order tampil di portal pelanggan');
+
+    const report = await req('/api/reports/summary', { token: await login('owner@reffo.id', 'owner123') });
+    expect(report.status === 200, '13c. Laporan owner terbuka', `status=${report.status}`);
+
+    // 14. Absensi berbasis lokasi
+    const owner = await login('owner@reffo.id', 'owner123');
+    const setOffice = await req('/api/attendance/location-settings', {
+      token: owner, method: 'PUT',
+      body: { lat: -7.9666, lng: 112.6326, radius_m: 150, label: 'Kantor E2E', accuracy_max_m: 100 },
+    });
+    expect(setOffice.status === 200, '14. Owner menyimpan lokasi & radius kantor', `status=${setOffice.status}`);
+
+    const adminRead = await req('/api/attendance/location-settings', { token: admin });
+    expect(adminRead.status === 403, '14b. Admin ditolak membaca pengaturan lokasi (403)', `status=${adminRead.status}`);
+
+    const insideClock = await req('/api/attendance/clock', { token: admin, method: 'POST', body: { type: 'in', lat: -7.9666, lng: 112.6326, accuracy: 10 } });
+    expect(insideClock.status === 200 && insideClock.data.location_status === 'dalam_radius', '14c. Clock in dalam radius', `status=${insideClock.status} / ${insideClock.data?.location_status}`);
+
+    const outsideNoProof = await req('/api/attendance/clock', { token: admin, method: 'POST', body: { type: 'in', lat: -7.95, lng: 112.65, accuracy: 10 } });
+    expect(outsideNoProof.status === 400, '14d. Luar radius tanpa bukti ditolak (400)', `status=${outsideNoProof.status}`);
+
+    const outsideProof = await req('/api/attendance/clock', {
+      token: admin, method: 'POST',
+      form: (() => {
+        const form = new FormData();
+        form.append('type', 'in');
+        form.append('lat', '-7.95');
+        form.append('lng', '112.65');
+        form.append('accuracy', '10');
+        form.append('note', 'Kunjungan klien di luar kantor');
+        form.append('photo', new Blob([PNG], { type: 'image/png' }), 'lokasi.png');
+        return form;
+      })(),
+    });
+    expect(outsideProof.status === 200 && outsideProof.data.location_status === 'luar_radius', '14e. Luar radius dengan keterangan + foto diterima', `status=${outsideProof.status} / ${outsideProof.data?.location_status}`);
+    const photoUrl = outsideProof.data?.photo_url || '';
+    expect(/^\/uploads\/attendance\//.test(photoUrl), '14f. Foto absensi tersimpan di folder privat', photoUrl);
+
+    const photoNoAuth = await fetch(`${BASE}${photoUrl}`);
+    expect(photoNoAuth.status === 401, '14g. Foto absensi tanpa login ditolak (401)', `status=${photoNoAuth.status}`);
+
+    const photoWithAuth = await fetch(`${BASE}${photoUrl}`, { headers: { Authorization: `Bearer ${admin}` } });
+    expect(photoWithAuth.status === 200, '14h. Foto absensi dapat diakses admin', `status=${photoWithAuth.status}`);
+
+    const ownerClock = await req('/api/attendance/clock', { token: owner, method: 'POST', body: { type: 'in', lat: -7.9666, lng: 112.6326, accuracy: 10 } });
+    expect(ownerClock.status === 403, '14i. Owner tidak boleh clock in (403)', `status=${ownerClock.status}`);
+
+    const noGpsNoProof = await req('/api/attendance/clock', { token: admin, method: 'POST', body: { type: 'out' } });
+    expect(noGpsNoProof.status === 400, '14j. Tanpa GPS & tanpa bukti ditolak (400)', `status=${noGpsNoProof.status}`);
+
+    const noGpsWithProof = await req('/api/attendance/clock', {
+      token: admin, method: 'POST',
+      form: (() => {
+        const form = new FormData();
+        form.append('type', 'out');
+        form.append('note', 'GPS tidak aktif di perangkat ini');
+        form.append('photo', new Blob([PNG], { type: 'image/png' }), 'lokasi.png');
+        return form;
+      })(),
+    });
+    expect(noGpsWithProof.status === 200 && noGpsWithProof.data.location_status === 'tidak_diketahui', '14k. Tanpa GPS dengan keterangan + foto diterima', `status=${noGpsWithProof.status} / ${noGpsWithProof.data?.location_status}`);
+
+    const myAttendance = await req('/api/attendance/me', { token: admin });
+    expect(myAttendance.status === 200 && Boolean(myAttendance.data.today), '14l. Ringkasan absensi pribadi tersedia', `status=${myAttendance.status}`);
+
+    console.log(`\n=== RINGKASAN: ${pass} OK, ${fail} GAGAL (order #${orderId} / ${order.no_nota}) ===`);
+    process.exit(fail ? 1 : 0);
+  } catch (err) {
+    console.error('\n[FATAL]', err.message);
+    process.exit(2);
+  }
+})();

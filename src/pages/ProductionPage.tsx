@@ -11,7 +11,7 @@ import type { Order } from '../lib/types';
 import { fmtDate, orderProgress, ORDER_STATUS, rp } from '../lib/format';
 import { useRealtime } from '../lib/realtime';
 import {
-  Badge, Empty, OrderStatusBadge, PageHeader, PageLoader, ProgressBar, SearchBox, Thumb,
+  Badge, Empty, OrderStatusBadge, PageHeader, ErrorState, PageLoader, ProgressBar, SearchBox, Thumb,
 } from '../components/ui';
 
 interface BoardData {
@@ -33,15 +33,18 @@ export default function ProductionPage() {
   const navigate = useNavigate();
   const [data, setData] = useState<BoardData>({ orders: [], stage_counts: {} });
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [search, setSearch] = useState('');
   const [onlyExpress, setOnlyExpress] = useState(false);
   const isReadOnly = user?.role === 'finishing';
   const canFinance = ['super_admin', 'admin', 'owner'].includes(user?.role || '');
 
   const load = useCallback(async () => {
+    setLoadError('');
     try {
       setData(await api<BoardData>('/api/production/board'));
     } catch (error) {
+      setLoadError((error as Error).message);
       toast.error('Gagal memuat monitoring', (error as Error).message);
     } finally { setLoading(false); }
   }, [toast]);
@@ -65,6 +68,7 @@ export default function ProductionPage() {
   const wip = data.orders.filter((o) => ['proses_cetak', 'proses_finishing', 'antrean_cetak', 'antrean_finishing'].includes(o.status)).length;
 
   if (loading) return <PageLoader label="Memuat papan produksi..." />;
+  if (loadError) return <ErrorState message={loadError} onRetry={() => { setLoading(true); void load(); }} />;
 
   return (
     <div className="stack-lg">

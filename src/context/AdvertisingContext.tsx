@@ -52,6 +52,7 @@ interface AdvertisingContextValue {
   staff: AdvertisingStaff[];
   printingOrders: AdvertisingPrintingOrder[];
   loading: boolean;
+  error: string;
   refresh: () => Promise<void>;
   getOrder: (id: string) => AdvertisingOrder | undefined;
   getTask: (id: string) => AdvertisingTask | undefined;
@@ -96,6 +97,7 @@ export function AdvertisingProvider({ children }: { children: React.ReactNode })
     printingOrders: [],
   });
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
   const canAccess = Boolean(user && ALLOWED_ROLES.has(user.role));
 
@@ -113,8 +115,9 @@ export function AdvertisingProvider({ children }: { children: React.ReactNode })
         staff: Array.isArray(data.staff) ? data.staff : [],
         printingOrders: Array.isArray(data.printingOrders) ? data.printingOrders : [],
       });
-    } catch {
-      // ignore background refresh error
+      setError('');
+    } catch (err) {
+      setError((err as Error).message || 'Gagal memuat data advertising.');
     } finally {
       setLoading(false);
     }
@@ -346,6 +349,7 @@ export function AdvertisingProvider({ children }: { children: React.ReactNode })
         staff: state.staff,
         printingOrders: state.printingOrders,
         loading,
+    error,
         refresh,
         getOrder,
         getTask,

@@ -10,7 +10,7 @@ import type { FinishingCheck, Order } from '../lib/types';
 import { finishExtra, fmtDate, fmtDateTime, grossSize, itemSize } from '../lib/format';
 import { useRealtime } from '../lib/realtime';
 import {
-  Button, Empty, Field, Modal, OrderStatusBadge, PageHeader, PageLoader,
+  Button, Empty, Field, Modal, OrderStatusBadge, PageHeader, ErrorState, PageLoader,
 } from '../components/ui';
 
 interface FinishingData { orders: Order[] }
@@ -21,6 +21,7 @@ export default function FinishingPage() {
   const navigate = useNavigate();
   const [data, setData] = useState<FinishingData>({ orders: [] });
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState('');
   const [complete, setComplete] = useState<Order | null>(null);
   const [modalTab, setModalTab] = useState<ModalTab>('checklist');
@@ -33,9 +34,11 @@ export default function FinishingPage() {
   const [verifying, setVerifying] = useState(false);
 
   const load = useCallback(async () => {
+    setLoadError('');
     try {
       setData(await api<FinishingData>('/api/finishing/queue'));
     } catch (error) {
+      setLoadError((error as Error).message);
       toast.error('Gagal memuat antrean finishing', (error as Error).message);
     } finally { setLoading(false); }
   }, [toast]);
@@ -202,6 +205,7 @@ export default function FinishingPage() {
   };
 
   if (loading) return <PageLoader label="Memuat antrean finishing..." />;
+  if (loadError) return <ErrorState message={loadError} onRetry={() => { setLoading(true); void load(); }} />;
 
   const modalPreviewUrl = complete
     ? (complete.preview_active?.file_url || complete.items.find((i) => i.preview_url)?.preview_url || null)

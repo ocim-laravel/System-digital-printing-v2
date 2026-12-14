@@ -1,19 +1,20 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity, BadgeCheck, BarChart3, Bell, BookOpen, Boxes, CalendarCheck, ChevronDown, ClipboardCheck, ClipboardList, Compass,
   LayoutDashboard, Layers, LogOut, Menu, MessageCircle, PackageCheck, Palette, PanelLeftClose, PanelLeftOpen, Printer, ReceiptText,
-  Search, Settings, ShieldCheck, ShoppingBag, Users, Wallet, Wifi, Wrench, X, KeyRound, Plus, Command, ScanLine,
+  Search, Settings, ShieldCheck, ShoppingBag, Users, Wallet, Wifi, Wrench, X, KeyRound, Plus, Command, ScanLine, Moon, Sun, MapPin,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useAdvertising } from '../context/AdvertisingContext';
 import { useToast } from '../context/ToastContext';
-import { api, getToken } from '../lib/api';
+import { api } from '../lib/api';
 import { parseScanInput, playScanBeep } from '../lib/barcode';
 import type { NotificationItem, Order } from '../lib/types';
 import { ROLE_DESC, ROLE_LABEL, relativeTime, rp } from '../lib/format';
 import { emitRealtime, useRealtime } from '../lib/realtime';
-import { Avatar, Button, Field, Modal, OrderStatusBadge, PaymentBadge } from './ui';
+import { Avatar, Button, Field, Modal, OrderStatusBadge, PaymentBadge, Skeleton } from './ui';
+import ErrorBoundary from './ErrorBoundary';
 import ScanNotaModal from './ScanNotaModal';
 
 interface NavItem { to: string; label: string; icon: React.ReactNode; roles: string[]; badge?: 'design' | 'operator' | 'finishing' | 'pickup' | 'wa'; end?: boolean }
@@ -52,7 +53,8 @@ const NAV: NavGroup[] = [
   {
     title: 'Operasional',
     items: [
-      { to: '/attendance', label: 'Absensi', icon: <CalendarCheck size={18} />, roles: ['super_admin', 'owner', 'admin'] },
+      { to: '/attendance', label: 'Absensi', icon: <CalendarCheck size={18} />, roles: ['super_admin', 'owner', 'admin', 'operator_cetak', 'desainer', 'finishing', 'advertising'] },
+      { to: '/attendance/settings', label: 'Lokasi Absensi', icon: <MapPin size={18} />, roles: ['super_admin', 'owner'] },
       { to: '/payroll', label: 'Penggajian', icon: <Wallet size={18} />, roles: ['super_admin', 'owner', 'admin'] },
       { to: '/stock', label: 'Stok Bahan', icon: <Boxes size={18} />, roles: ['super_admin', 'owner', 'admin', 'operator_cetak'] },
       { to: '/catalog', label: 'Produk & Finishing', icon: <Layers size={18} />, roles: ['super_admin', 'owner', 'admin'] },
@@ -87,6 +89,7 @@ const PAGE_TITLE: Record<string, string> = {
   '/finishing': 'Finishing & Packing',
   '/production': 'Monitoring Produksi',
   '/attendance': 'Absensi',
+  '/attendance/settings': 'Lokasi Absensi',
   '/payroll': 'Penggajian',
   '/stock': 'Stok Bahan',
   '/catalog': 'Produk & Finishing',
@@ -119,9 +122,7 @@ function useNotificationFeed() {
 
   useEffect(() => {
     if (!user) return;
-    const token = getToken();
-    if (!token) return;
-    const source = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
+    const source = new EventSource('/api/events');
     source.onmessage = (event) => {
       try {
         const payload = JSON.parse(event.data);
@@ -157,6 +158,15 @@ function useNotificationFeed() {
 }
 
 export default function AppShell() {
+  const [theme, setTheme] = React.useState<"light" | "dark">(() => {
+    const saved = typeof window !== "undefined" ? window.localStorage.getItem("reffo_theme") : null;
+    return saved === "dark" ? "dark" : "light";
+  });
+  React.useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    window.localStorage.setItem("reffo_theme", theme);
+  }, [theme]);
+  const toggleTheme = () => setTheme((value) => (value === "dark" ? "light" : "dark"));
   const { user, logout } = useAuth();
   const { orders: advOrders } = useAdvertising();
   const toast = useToast();
@@ -500,7 +510,7 @@ export default function AppShell() {
                     <Avatar name={user?.name} size={44} />
                     <div><strong>{user?.name}</strong><span>{user?.email}</span><small>{ROLE_DESC[role]}</small></div>
                   </div>
-                  <button onClick={() => { setPasswordOpen(true); setProfileOpen(false); }}><KeyRound size={16} /> Ubah Password</button>
+                  <button onClick={() => { setPasswordOpen(true); setProfileOpen(false); }}><KeyRound size={16} /> Ubah Password</button>                  <button onClick={toggleTheme}><Sun size={16} className={"theme-icon" + (theme === "light" ? " active" : "")} /><Moon size={16} className={"theme-icon" + (theme === "dark" ? " active" : "")} /> Tema: {theme === "dark" ? "Gelap" : "Terang"}</button>
                   <button className="danger" onClick={() => { logout(); navigate('/login'); }}><LogOut size={16} /> Keluar</button>
                 </div>
               )}
@@ -508,7 +518,11 @@ export default function AppShell() {
           </div>
         </header>
         <main className="page">
-          <Outlet />
+          <ErrorBoundary key={location.pathname} compact>
+            <Suspense fallback={<div className="page-skeleton"><Skeleton lines={8} /></div>}>
+              <Outlet />
+            </Suspense>
+          </ErrorBoundary>
         </main>
       </div>
       <PasswordModal open={passwordOpen} onClose={() => setPasswordOpen(false)} />

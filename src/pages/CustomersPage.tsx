@@ -8,7 +8,7 @@ import { api } from '../lib/api';
 import type { Customer } from '../lib/types';
 import { fmtDate, relativeTime, rp } from '../lib/format';
 import {
-  Avatar, Button, CopyButton, Empty, Field, Modal, PageHeader, PageLoader, SearchBox,
+  Avatar, Button, CopyButton, Empty, Field, Modal, PageHeader, ErrorState, PageLoader, SearchBox,
 } from '../components/ui';
 
 interface CustomerOrder {
@@ -23,6 +23,7 @@ export default function CustomersPage() {
   const navigate = useNavigate();
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Customer | null>(null);
@@ -34,10 +35,12 @@ export default function CustomersPage() {
   const [rotating, setRotating] = useState(false);
 
   const load = useCallback(async () => {
+    setLoadError('');
     try {
       const data = await api<{ customers: Customer[] }>(`/api/customers?q=${encodeURIComponent(search)}`);
       setCustomers(data.customers);
     } catch (error) {
+      setLoadError((error as Error).message);
       toast.error('Gagal memuat pelanggan', (error as Error).message);
     } finally { setLoading(false); }
   }, [search, toast]);
@@ -115,6 +118,7 @@ export default function CustomersPage() {
   };
 
   if (loading) return <PageLoader label="Memuat pelanggan..." />;
+  if (loadError) return <ErrorState message={loadError} onRetry={() => { setLoading(true); void load(); }} />;
 
   return (
     <div className="stack-lg">

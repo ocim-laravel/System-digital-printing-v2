@@ -169,3 +169,17 @@ mysqldump -u reffo -p DB-reffo_digital_printing > backup-$(date +%F).sql
   Periksa kembali `DB_USER`, `DB_PASSWORD`, dan `DB_NAME` di `.env`, lalu pastikan layanan MySQL aktif (`sudo systemctl status mysql`).
 - **Upload file desain besar gagal (`413 Request Entity Too Large`)**
   Pastikan `/etc/nginx/sites-available/reffo-printing` memakai `client_max_body_size 500M;` (sudah tersedia di `deploy/nginx.conf`) dan sudah `sudo systemctl reload nginx`.
+
+## Konfigurasi tambahan (pembaruan 13 Des 2026)
+
+- Gunakan .env.example sebagai acuan; salin menjadi .env di server.
+- JWT_SECRET **wajib** di produksi — server menolak start bila kosong.
+- Samakan APP_URL dengan domain/HTTPS yang dipakai. Bila TLS diterminasi di depan nginx, pastikan
+  header X-Forwarded-Proto diteruskan (nginx bawaan proyek sudah melakukannya).
+- CORS_ORIGINS (opsional): origin tambahan dipisah koma.
+- SEED_DEMO_USERS biarkan kosong/0 di produksi (mencegah akun demo dibuat otomatis).
+- Sebelum deploy yang menyentuh skema/seeder, jalankan mysqldump database produksi.
+- Migrasi berjalan otomatis saat restart (tabel schema_migrations), aman dijalankan berulang.
+- Simpan hash commit sebelum sync untuk rollback: git checkout <hash> → 
+pm run build → pm2 restart reffo-printing.
+- File runtime di uploads/ sekarang diabaikan git; aset demo yang sudah ter-track tetap dipertahankan.

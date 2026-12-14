@@ -9,7 +9,7 @@ import { useToast } from '../context/ToastContext';
 import { api } from '../lib/api';
 import type { Customer, Finishing, Order, Product } from '../lib/types';
 import { fmtDate, rp, todayISO } from '../lib/format';
-import { Button, Field, Modal, PageHeader, PageLoader } from '../components/ui';
+import { Button, Field, Modal, PageHeader, PageLoader, Section } from '../components/ui';
 import ImportOrderModal from '../components/ImportOrderModal';
 
 interface DraftItem {
@@ -483,10 +483,12 @@ export default function CreateOrderPage() {
 
       <form className="order-builder" onSubmit={submit}>
         <div className="stack">
-          <section className="card">
-            <div className="card-head"><div><h3><Users size={17} /> Pelanggan</h3><p>Pilih pelanggan yang sudah terdaftar atau tambahkan baru.</p></div>
-              <Button type="button" variant="soft" size="sm" icon={<UserPlus size={15} />} onClick={() => setCustomerModal(true)}>Pelanggan Baru</Button>
-            </div>
+          <Section
+            title="Pelanggan"
+            subtitle="Pilih pelanggan yang sudah terdaftar atau tambahkan baru."
+            icon={<Users size={17} />}
+            actions={<Button type="button" variant="soft" size="sm" icon={<UserPlus size={15} />} onClick={() => setCustomerModal(true)}>Pelanggan Baru</Button>}
+          >
             <div className="customer-picker">
               <input
                 className="input"
@@ -520,7 +522,7 @@ export default function CreateOrderPage() {
                 </div>
               )}
             </div>
-          </section>
+          </Section>
 
           <section className="card">
             <div className="card-head"><div><h3><Package size={17} /> Item Order</h3><p>Ukuran netto adalah ukuran jadi. Sistem otomatis menambahkan ekstra finishing.</p></div>
@@ -624,8 +626,11 @@ export default function CreateOrderPage() {
             </Field>
           </section>
 
-          <section className="card">
-            <div className="card-head"><div><h3><CalendarDays size={17} /> Jadwal & Brief Desain</h3><p>Deadline produksi dan instruksi untuk desainer.</p></div></div>
+          <Section
+            title="Jadwal & Brief Desain"
+            subtitle="Deadline produksi dan instruksi untuk desainer."
+            icon={<CalendarDays size={17} />}
+          >
             <div className="stack">
               <div className="form-grid g-3">
                 <Field label="Deadline produksi"><input className="input" type="date" value={deadline} onChange={(e) => setDeadline(e.target.value)} /></Field>
@@ -639,7 +644,7 @@ export default function CreateOrderPage() {
                 <textarea className="input textarea" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Catatan tambahan..." />
               </Field>
             </div>
-          </section>
+          </Section>
         </div>
 
         <aside className="order-summary card">

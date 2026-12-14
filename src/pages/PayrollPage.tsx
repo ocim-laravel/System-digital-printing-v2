@@ -8,7 +8,7 @@ import { api } from '../lib/api';
 import type { Payroll, Role, User } from '../lib/types';
 import { fmtDateTime, monthLabel, rp, thisMonth } from '../lib/format';
 import {
-  Avatar, Badge, Button, Empty, Field, Modal, PageHeader, PageLoader,
+  Avatar, Badge, Button, Empty, Field, Modal, PageHeader, ErrorState, PageLoader,
 } from '../components/ui';
 
 interface PayrollData {
@@ -36,12 +36,14 @@ export default function PayrollPage() {
   const [data, setData] = useState<PayrollData>({ payrolls: [], summary: [] });
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [modal, setModal] = useState(false);
   const [form, setForm] = useState({ user_id: '', period: thisMonth(), base_salary: '', allowance: '', deduction: '', note: '', submit: true });
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState('');
 
   const load = useCallback(async () => {
+    setLoadError('');
     try {
       const [payrolls, staff] = await Promise.all([
         api<PayrollData>(`/api/payrolls?period=${period}`),
@@ -50,6 +52,7 @@ export default function PayrollPage() {
       setData(payrolls);
       setUsers(staff.users.filter((u) => u.active && u.role !== 'owner' && u.role !== 'super_admin'));
     } catch (error) {
+      setLoadError((error as Error).message);
       toast.error('Gagal memuat payroll', (error as Error).message);
     } finally { setLoading(false); }
   }, [period, toast]);
@@ -122,6 +125,7 @@ export default function PayrollPage() {
   };
 
   if (loading) return <PageLoader label="Memuat payroll..." />;
+  if (loadError) return <ErrorState message={loadError} onRetry={() => { setLoading(true); void load(); }} />;
 
   const isOwner = user?.role === 'owner';
   const isAdmin = ['admin', 'super_admin'].includes(user?.role || '');

@@ -16,7 +16,7 @@ import type {
   AdvertisingStatus,
   Order,
 } from '../../lib/types';
-import { Badge, Button, Field, PageHeader } from '../../components/ui';
+import { Badge, Button, Field, PageHeader, Section } from '../../components/ui';
 import { ADV_SERVICE_LABELS, captureGpsUrl, fmtDim } from './shared';
 
 const makeDraftItem = (idx = 1): AdvertisingItem => ({
@@ -314,14 +314,11 @@ export default function CreateAdvertisingOrderPage() {
 
       <form className="order-builder" onSubmit={handleSubmit}>
         <div className="stack">
-          <section className="card">
-            <div className="card-head">
-              <div>
-                <h3><FileText size={17} /> Sumber Data SPK</h3>
-                <p>Pilih asal data pekerjaan untuk mengisi item dan lokasi secara otomatis.</p>
-              </div>
-            </div>
-
+          <Section
+            title="Sumber Data SPK"
+            subtitle="Pilih asal data pekerjaan untuk mengisi item dan lokasi secara otomatis."
+            icon={<FileText size={17} />}
+          >
             <div className="adv-source-tabs">
               <button
                 type="button"
@@ -401,7 +398,7 @@ export default function CreateAdvertisingOrderPage() {
                 </Field>
               </div>
             )}
-          </section>
+          </Section>
 
           <section className="card">
             <div className="card-head">

@@ -10,7 +10,7 @@ import type { Material, Offcut, Order, OrderItem, PrintGroup } from '../lib/type
 import { fmtDate, fmtDateTime, rp } from '../lib/format';
 import { useRealtime } from '../lib/realtime';
 import {
-  Badge, Button, Empty, Field, GroupStatusBadge, Modal, PageHeader, PageLoader, Thumb,
+  Badge, Button, Empty, Field, GroupStatusBadge, Modal, PageHeader, ErrorState, PageLoader, Section, Thumb,
 } from '../components/ui';
 
 interface AvailableItem extends OrderItem {
@@ -63,6 +63,7 @@ export default function OperatorPage() {
   const [available, setAvailable] = useState<AvailableData>({ items: [], materials: [], offcuts: [] });
   const [groups, setGroups] = useState<PrintGroup[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState('');
   const [picked, setPicked] = useState<Record<number, number>>({});
   const [groupForm, setGroupForm] = useState({ name: '', notes: '' });
@@ -82,6 +83,7 @@ export default function OperatorPage() {
   const [expanded, setExpanded] = useState<Record<number, boolean>>({});
 
   const loadAll = useCallback(async () => {
+    setLoadError('');
     try {
       const [q, a, g] = await Promise.all([
         api<QueueData>('/api/operator/orders'),
@@ -92,6 +94,7 @@ export default function OperatorPage() {
       setAvailable(a);
       setGroups(g.groups);
     } catch (error) {
+      setLoadError((error as Error).message);
       toast.error('Gagal memuat data operator', (error as Error).message);
     } finally { setLoading(false); }
   }, [toast]);
@@ -305,6 +308,7 @@ export default function OperatorPage() {
   }, [complete, completeForm.used_length_m, completeForm.used_width_m]);
 
   if (loading) return <PageLoader label="Menyiapkan workspace operator..." />;
+  if (loadError) return <ErrorState message={loadError} onRetry={() => { setLoading(true); void loadAll(); }} />;
 
   return (
     <div className="stack-lg">
@@ -329,11 +333,12 @@ export default function OperatorPage() {
       </div>
 
       {phase === 'terima' && (
-        <section className="card">
-          <div className="card-head">
-            <div><h3><Download size={17} /> Fase 1 — Terima Order & Unduh TIF</h3><p>Order yang sudah siap dicetak. Terima order lalu buka detail untuk mengunduh file TIF per item atau sekaligus dalam ZIP.</p></div>
-            <Badge tone="blue">{queue.orders.length} order</Badge>
-          </div>
+        <Section
+          title="Fase 1 — Terima Order & Unduh TIF"
+          subtitle="Order yang sudah siap dicetak. Terima order lalu buka detail untuk mengunduh file TIF per item atau sekaligus dalam ZIP."
+          icon={<Download size={17} />}
+          actions={<Badge tone="blue">{queue.orders.length} order</Badge>}
+        >
           {queue.orders.length === 0 ? (
             <Empty icon={<Printer size={30} />} title="Tidak ada order siap cetak" message="Order baru muncul setelah desainer mengunggah file TIF dan desain disetujui." />
           ) : (
@@ -408,7 +413,7 @@ export default function OperatorPage() {
               })}
             </div>
           )}
-        </section>
+        </Section>
       )}
 
       {phase === 'grup' && (
@@ -490,14 +495,17 @@ export default function OperatorPage() {
 
       {phase === 'cetak' && (
         <div className="stack">
-          <section className="card">
-            <div className="card-head">
-              <div><h3><Printer size={17} /> Fase 3 — Grup Aktif</h3><p>Hanya satu grup boleh berstatus proses print. Catat pemakaian bahan roll atau sisa bahan.</p></div>
-              <div className="card-head-actions">
+          <Section
+            title="Fase 3 — Grup Aktif"
+            subtitle="Hanya satu grup boleh berstatus proses print. Catat pemakaian bahan roll atau sisa bahan."
+            icon={<Printer size={17} />}
+            actions={(
+              <>
                 <Button size="sm" variant="secondary" icon={<Wrench size={14} />} onClick={openStock}>Koreksi Stok</Button>
                 <Badge tone="blue">{activeGroups.length} grup aktif</Badge>
-              </div>
-            </div>
+              </>
+            )}
+          >
             {activeGroups.length === 0 ? (
               <Empty icon={<Printer size={30} />} title="Tidak ada grup aktif" message="Buat grup pada fase 2 untuk mulai mencetak." />
             ) : (
@@ -587,7 +595,7 @@ export default function OperatorPage() {
                 })}
               </div>
             )}
-          </section>
+          </Section>
 
           {doneGroups.length > 0 && (
             <section className="card">

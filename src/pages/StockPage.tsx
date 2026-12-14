@@ -9,7 +9,7 @@ import type { Material, Offcut } from '../lib/types';
 import { fmtDateTime } from '../lib/format';
 import { useRealtime } from '../lib/realtime';
 import {
-  Badge, Button, Empty, Field, Modal, PageHeader, PageLoader, SearchBox, Tabs,
+  Badge, Button, Empty, Field, Modal, PageHeader, ErrorState, PageLoader, SearchBox, Tabs,
 } from '../components/ui';
 
 interface MaterialsData { materials: Material[]; offcuts: Offcut[] }
@@ -30,6 +30,7 @@ export default function StockPage() {
   const [offcuts, setOffcuts] = useState<Offcut[]>([]);
   const [movements, setMovements] = useState<Movement[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [tab, setTab] = useState('materials');
   const [search, setSearch] = useState('');
   const [addOpen, setAddOpen] = useState(false);
@@ -39,6 +40,7 @@ export default function StockPage() {
   const [restockForm, setRestockForm] = useState({ length_m: '', note: '' });
 
   const load = useCallback(async () => {
+    setLoadError('');
     try {
       const [m, mv] = await Promise.all([
         api<MaterialsData>('/api/materials'),
@@ -48,6 +50,7 @@ export default function StockPage() {
       setOffcuts(m.offcuts);
       setMovements(mv.movements);
     } catch (error) {
+      setLoadError((error as Error).message);
       toast.error('Gagal memuat stok', (error as Error).message);
     } finally { setLoading(false); }
   }, [toast]);
@@ -108,6 +111,7 @@ export default function StockPage() {
   };
 
   if (loading) return <PageLoader label="Memuat stok bahan..." />;
+  if (loadError) return <ErrorState message={loadError} onRetry={() => { setLoading(true); void load(); }} />;
 
   return (
     <div className="stack-lg">

@@ -9,7 +9,7 @@ import { api } from '../lib/api';
 import type { Finishing, Product, Role, User } from '../lib/types';
 import { rp } from '../lib/format';
 import {
-  Avatar, Badge, Button, Empty, Field, Modal, PageHeader, PageLoader, Tabs,
+  Avatar, Badge, Button, Empty, Field, Modal, PageHeader, ErrorState, PageLoader, Tabs,
 } from '../components/ui';
 
 const ROLE_LABEL: Record<string, string> = {
@@ -38,6 +38,7 @@ export default function SettingsPage() {
   const { user } = useAuth();
   const [tab, setTab] = useState('company');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [users, setUsers] = useState<User[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -52,6 +53,7 @@ export default function SettingsPage() {
   const [finishingForm, setFinishingForm] = useState({ ...emptyFinishing });
 
   const load = useCallback(async () => {
+    setLoadError('');
     try {
       const [s, u, p, f] = await Promise.all([
         api<{ settings: Record<string, string> }>('/api/settings'),
@@ -64,6 +66,7 @@ export default function SettingsPage() {
       setProducts(p.products);
       setFinishings(f.finishings);
     } catch (error) {
+      setLoadError((error as Error).message);
       toast.error('Gagal memuat pengaturan', (error as Error).message);
     } finally { setLoading(false); }
   }, [toast]);
@@ -169,6 +172,7 @@ export default function SettingsPage() {
   };
 
   if (loading) return <PageLoader label="Memuat pengaturan sistem..." />;
+  if (loadError) return <ErrorState message={loadError} onRetry={() => { setLoading(true); void load(); }} />;
 
   return (
     <div className="stack-lg">

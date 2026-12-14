@@ -11,7 +11,7 @@ import type { Order, OrderItem } from '../lib/types';
 import { fmtDate, fmtDateTime } from '../lib/format';
 import { useRealtime } from '../lib/realtime';
 import {
-  Button, DesignStatusBadge, Empty, Field, Modal, OrderStatusBadge, PageHeader, PageLoader,
+  Button, DesignStatusBadge, Empty, Field, Modal, OrderStatusBadge, PageHeader, ErrorState, PageLoader,
   SearchBox, Thumb,
 } from '../components/ui';
 
@@ -54,6 +54,7 @@ export default function DesignPage() {
   const navigate = useNavigate();
   const [data, setData] = useState<QueueData>({ orders: [], stats: { baru: 0, proses: 0, menunggu_acc: 0, revisi: 0 } });
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [tab, setTab] = useState('all');
   const [search, setSearch] = useState('');
   const [previewOrder, setPreviewOrder] = useState<Order | null>(null);
@@ -74,9 +75,11 @@ export default function DesignPage() {
   const [waLoading, setWaLoading] = useState(false);
 
   const load = useCallback(async () => {
+    setLoadError('');
     try {
       setData(await api<QueueData>('/api/design/queue'));
     } catch (error) {
+      setLoadError((error as Error).message);
       toast.error('Gagal memuat antrean desain', (error as Error).message);
     } finally { setLoading(false); }
   }, [toast]);
@@ -247,6 +250,7 @@ export default function DesignPage() {
   };
 
   if (loading) return <PageLoader label="Memuat workspace desain..." />;
+  if (loadError) return <ErrorState message={loadError} onRetry={() => { setLoading(true); void load(); }} />;
 
   const revisiBaru = data.stats.revisi_baru || 0;
 

@@ -12,7 +12,16 @@
     "start:prod": "npm run build && node server/index.js",
     "db:reset": "node server/reset-db.js",
     "check": "tsc --noEmit",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "node scripts/run-e2e.mjs",
+    "test:visual:baseline": "node scripts/visual-baseline.mjs baseline",
+    "test:visual:capture": "node scripts/visual-baseline.mjs current",
+    "test:visual": "node scripts/visual-compare.mjs baseline current",
+    "test:visual:dark": "node scripts/visual-baseline.mjs current-dark --theme=dark && node scripts/visual-theme-check.mjs current-dark",
+    "test:chunk": "node scripts/check-chunk-recovery.mjs",
+    "test:responsive": "node scripts/check-responsive.mjs"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "^7.0.0",
@@ -36,7 +45,12 @@
     "@types/react-dom": "^19.0.2",
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.0",
+    "pixelmatch": "^8.0.0",
+    "playwright": "^1.66.0",
+    "pngjs": "^7.0.0",
+    "supertest": "^7.3.2",
     "typescript": "^5.7.2",
-    "vite": "^6.0.5"
+    "vite": "^6.0.5",
+    "vitest": "^5.1.2"
   }
 }

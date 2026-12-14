@@ -1,6 +1,6 @@
 import QRCode from 'qrcode';
 import { query, one } from './db.js';
-import { broadcast } from './realtime.js';
+import { broadcast, broadcastScoped } from './realtime.js';
 import { isWaConnected, sendWaText, sendWaDocument } from './wa-client.js';
 
 let settingsCache = null;
@@ -65,7 +65,7 @@ export async function addTimeline(orderId, stage, title, description, actor, met
     'INSERT INTO timeline (order_id,stage,title,description,actor_id,actor_name,preview_url,preview_version,event_tag) VALUES (?,?,?,?,?,?,?,?,?)',
     [orderId, stage, title, description || null, actor?.id ?? null, actor?.name ?? 'Sistem', previewUrl, previewVersion, eventTag],
   );
-  broadcast({ type: 'order:changed', orderId: Number(orderId) });
+  broadcastScoped({ type: 'order:changed', orderId: Number(orderId) });
 }
 
 export async function notify({ role = null, userId = null, title, message = '', type = 'info', link = null }) {
@@ -408,7 +408,20 @@ export async function createWaMessage({
       error_message: res.error || null,
     };
   }
-  if (deliver) deliverWa(row, { pdfBuffer, pdfFileName }).catch(() => {});
+  if (deliver) {
+    deliverWa(row, { pdfBuffer, pdfFileName })
+      .then((result) => {
+        if (result?.error) {
+          return query("UPDATE wa_messages SET status='gagal', error_message=? WHERE id=? AND status='pending'", [
+            String(result.error).slice(0, 240), row.id,
+          ]).catch(() => {});
+        }
+        return null;
+      })
+      .catch((error) => query("UPDATE wa_messages SET status='gagal', error_message=? WHERE id=? AND status='pending'", [
+        String(error?.message || 'Gagal mengirim WhatsApp').slice(0, 240), row.id,
+      ]).catch(() => {}));
+  }
   return row;
 }
 
@@ -509,7 +522,6 @@ export function sanitizePublicOrder(order) {
     design_brief: order.design_brief,
     due_date: order.due_date,
     deadline: order.deadline,
-    approval_token: order.approval_token,
     approved_name: order.approved_name,
     approved_at: order.approved_at,
     revision_note: order.revision_note,

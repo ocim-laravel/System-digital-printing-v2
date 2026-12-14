@@ -322,6 +322,25 @@ export interface Attendance {
   check_out?: string | null;
   status: 'hadir' | 'izin' | 'sakit' | 'alpha' | 'libur';
   note?: string | null;
+  check_in_lat?: number | string | null;
+  check_in_lng?: number | string | null;
+  check_in_accuracy?: number | string | null;
+  check_out_lat?: number | string | null;
+  check_out_lng?: number | string | null;
+  check_out_accuracy?: number | string | null;
+  check_in_photo_url?: string | null;
+  check_out_photo_url?: string | null;
+  location_status?: 'dalam_radius' | 'luar_radius' | 'tidak_diketahui' | null;
+  distance_m?: number | null;
+}
+
+export interface AttendanceOffice {
+  lat: number | string;
+  lng: number | string;
+  radius_m: number | string;
+  label?: string;
+  accuracy_max_m?: number | string;
+  configured?: boolean;
 }
 
 export interface Payroll {

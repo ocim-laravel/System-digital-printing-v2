@@ -14,7 +14,7 @@ import { useRealtime } from '../lib/realtime';
 import type { Order } from '../lib/types';
 import ScanNotaModal from '../components/ScanNotaModal';
 import {
-  Badge, Button, Empty, Field, Modal, OrderStatusBadge, PageHeader, PageLoader, PaymentBadge,
+  Badge, Button, Empty, ErrorState, Field, Modal, OrderStatusBadge, PageHeader, PageLoader, PaymentBadge,
 } from '../components/ui';
 
 interface PickupListResponse {
@@ -36,6 +36,7 @@ export default function PickupPage() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [counts, setCounts] = useState({ ready: 0, done: 0 });
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   // Modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -71,7 +72,9 @@ export default function PickupPage() {
       const data = await api<PickupListResponse>(`/api/pickup/orders?${qs.toString()}`);
       setOrders(data.orders || []);
       setCounts(data.counts || { ready: 0, done: 0 });
+      setLoadError('');
     } catch (error) {
+      setLoadError((error as Error).message);
       toast.error('Gagal memuat daftar serah terima', (error as Error).message);
     } finally {
       setLoading(false);
@@ -379,6 +382,8 @@ export default function PickupPage() {
 
         {loading && orders.length === 0 ? (
           <PageLoader label="Memuat daftar order serah terima…" />
+        ) : loadError && orders.length === 0 ? (
+          <ErrorState message={loadError} onRetry={() => loadList()} />
         ) : orders.length === 0 ? (
           <Empty
             icon={<PackageCheck size={28} />}

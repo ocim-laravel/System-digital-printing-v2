@@ -663,49 +663,6 @@ router.post('/payrolls/:id/pay', auth, allow('admin'), ah(async (req, res) => {
   res.json({ payroll: await one('SELECT * FROM payrolls WHERE id=?', [id]) });
 }));
 
-router.get('/attendance', auth, allow('admin', 'owner'), ah(async (req, res) => {
-  const date = String(req.query.date || todayStr());
-  const month = date.slice(0, 7);
-  const [users, records, monthSummary, todaySummary] = await Promise.all([
-    query("SELECT id,name,role,phone,base_salary FROM users WHERE active=1 AND role<>'owner' AND role<>'super_admin' ORDER BY FIELD(role,'admin','desainer','operator_cetak','finishing','advertising'), name"),
-    query('SELECT * FROM attendance WHERE date=?', [date]),
-    query("SELECT user_id,status,COUNT(*) AS total FROM attendance WHERE DATE_FORMAT(date,'%Y-%m')=? GROUP BY user_id,status", [month]),
-    query('SELECT status,COUNT(*) AS total FROM attendance WHERE date=? GROUP BY status', [date]),
-  ]);
-  res.json({ users, records, date, month, month_summary: monthSummary, today_summary: todaySummary });
-}));
-
-router.post('/attendance', auth, allow('admin'), ah(async (req, res) => {
-  const b = req.body || {};
-  const userId = Number(b.user_id);
-  const date = String(b.date || todayStr());
-  if (!userId) return res.status(400).json({ error: 'Karyawan wajib dipilih.' });
-  const status = ['hadir', 'izin', 'sakit', 'alpha', 'libur'].includes(b.status) ? b.status : 'hadir';
-  await query(
-    `INSERT INTO attendance (user_id,date,check_in,check_out,status,note,created_by) VALUES (?,?,?,?,?,?,?)
-     ON DUPLICATE KEY UPDATE check_in=VALUES(check_in),check_out=VALUES(check_out),status=VALUES(status),note=VALUES(note)`,
-    [userId, date, b.check_in || null, b.check_out || null, status, b.note || null, req.user.id],
-  );
-  await audit(req, 'absensi', 'attendance', userId, `${date} • ${status}`);
-  res.json({ ok: true });
-}));
-
-router.post('/attendance/clock', auth, ah(async (req, res) => {
-  const date = todayStr();
-  const type = req.body?.type === 'out' ? 'out' : 'in';
-  const exists = await one('SELECT * FROM attendance WHERE user_id=? AND date=?', [req.user.id, date]);
-  const nowTime = new Date().toTimeString().slice(0, 8);
-  if (!exists) {
-    await query('INSERT INTO attendance (user_id,date,check_in,status) VALUES (?,?,?,?)', [req.user.id, date, nowTime, 'hadir']);
-  } else if (type === 'in') {
-    await query('UPDATE attendance SET check_in=?,status=? WHERE id=?', [nowTime, 'hadir', exists.id]);
-  } else {
-    await query('UPDATE attendance SET check_out=? WHERE id=?', [nowTime, exists.id]);
-  }
-  await notifyRoles(['admin'], { title: 'Absensi karyawan', message: `${req.user.name} clock ${type === 'in' ? 'in' : 'out'} pukul ${nowTime}.`, type: 'info', link: '/attendance' });
-  res.json({ ok: true, time: nowTime, type });
-}));
-
 // ─── APPROVALS ──────────────────────────────────────────────────────────────
 router.get('/approvals', auth, allow('owner'), ah(async (_req, res) => {
   const [payrolls, orders, summary] = await Promise.all([

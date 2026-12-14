@@ -31,7 +31,12 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
   const push = useCallback((title: string, message?: string, tone: Tone = 'info') => {
     const id = ++seq.current;
-    setItems((prev) => [...prev.slice(-3), { id, title, message, tone }]);
+    setItems((prev) => {
+      // Gabungkan notifikasi identik yang datang beruntun agar tidak saling menimpa.
+      const duplicate = prev.find((item) => item.title === title && item.message === message && item.tone === tone);
+      if (duplicate) return prev;
+      return [...prev.slice(-3), { id, title, message, tone }];
+    });
     window.setTimeout(() => remove(id), 6000);
   }, [remove]);
 

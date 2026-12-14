@@ -9,14 +9,14 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { fmtDate, todayISO } from '../../lib/format';
 import {
-  Badge, Button, Empty, PageHeader, SearchBox, StatCard, Tabs,
+  Badge, Button, ConfirmDialog, Empty, ErrorState, PageHeader, SearchBox, StatCard, Tabs,
 } from '../../components/ui';
 import {
   ADV_SERVICE_LABELS, AdvSourceBadge, AdvStatusBadge, AdvTeam,
 } from './shared';
 
 export default function AdvertisingOrdersPage() {
-  const { orders, tasks, staff, resetDemo } = useAdvertising();
+  const { orders, tasks, staff, resetDemo, error } = useAdvertising();
   const { user } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
@@ -59,14 +59,25 @@ export default function AdvertisingOrdersPage() {
     });
   }, [orders, tab, q]);
 
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
+
   const handleReset = async () => {
+    setResetting(true);
     try {
       await resetDemo();
       toast.info('Data demo Advertising direset', 'Seluruh SPK dan tugas survei dikembalikan ke kondisi awal.');
+      setConfirmReset(false);
     } catch (error) {
       toast.error('Gagal mereset data', (error as Error).message);
+    } finally {
+      setResetting(false);
     }
   };
+
+  if (error && orders.length === 0) {
+    return <ErrorState message={error} onRetry={() => window.location.reload()} />;
+  }
 
   return (
     <div className="stack-lg">
@@ -77,7 +88,7 @@ export default function AdvertisingOrdersPage() {
         actions={(
           <>
             {isSuperAdmin && (
-              <Button variant="ghost" size="sm" icon={<RotateCcw size={15} />} onClick={handleReset}>Reset Demo</Button>
+              <Button variant="ghost" size="sm" icon={<RotateCcw size={15} />} onClick={() => setConfirmReset(true)}>Reset Demo</Button>
             )}
             <Button variant="secondary" icon={<ClipboardList size={16} />} onClick={() => navigate('/advertising/tasks')}>
               Survei & Tugas Tim
@@ -247,6 +258,16 @@ export default function AdvertisingOrdersPage() {
           </div>
         )}
       </section>
+
+      <ConfirmDialog
+        open={confirmReset}
+        title="Reset data demo Advertising?"
+        message="Seluruh SPK dan tugas survei akan dikembalikan ke kondisi awal. Perubahan yang sudah dibuat akan hilang."
+        confirmLabel="Reset demo"
+        loading={resetting}
+        onClose={() => { if (!resetting) setConfirmReset(false); }}
+        onConfirm={() => { void handleReset(); }}
+      />
     </div>
   );
 }

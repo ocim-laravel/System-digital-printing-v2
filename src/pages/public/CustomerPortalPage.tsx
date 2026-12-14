@@ -17,7 +17,7 @@ interface PublicOrder {
   id: number; no_nota: string; status: string; payment_status: string; design_status: string;
   subtotal: number; discount: number; tax_amount: number; total: number; paid: number; remaining: number;
   priority: string; notes?: string; design_brief?: string; due_date?: string; deadline?: string;
-  approval_token: string; approved_name?: string; approved_at?: string; revision_note?: string;
+  approved_name?: string; approved_at?: string; revision_note?: string;
   picked_up_at?: string; created_at: string;
   preview_active?: { id: number; file_url: string; note?: string | null; version: number; is_active: number; created_at: string } | null;
   customer: { name: string; phone: string; company?: string; address?: string; category?: string };
@@ -167,7 +167,7 @@ export default function CustomerPortalPage() {
                         <strong>Desain siap ditinjau</strong>
                         <p>Preview desain sudah diunggah. Mohon periksa dan setujui, atau ajukan revisi bila perlu.</p>
                       </div>
-                      <a className="btn btn-primary btn-md" href={`/acc/${order.approval_token}`}>
+                      <a className="btn btn-primary btn-md" href={order.links?.approval || `/acc/${order.id}`}>
                         Review Desain <ArrowRight size={15} />
                       </a>
                     </div>

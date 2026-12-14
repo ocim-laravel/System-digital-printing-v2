@@ -12,7 +12,7 @@ import {
 } from '../lib/format';
 import { useRealtime } from '../lib/realtime';
 import {
-  Button, Empty, OrderStatusBadge, PageHeader, PageLoader, PaymentBadge, ProgressBar, SearchBox,
+  Button, Empty, ErrorState, OrderStatusBadge, PageHeader, PageLoader, PaymentBadge, ProgressBar, SearchBox,
 } from '../components/ui';
 import ImportOrderModal from '../components/ImportOrderModal';
 
@@ -34,6 +34,7 @@ export default function OrdersPage() {
   const [params, setParams] = useSearchParams();
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState(params.get('status') || 'all');
   const [payment, setPayment] = useState(params.get('payment') || '');
@@ -57,7 +58,9 @@ export default function OrdersPage() {
       if (overdue) query.set('overdue', '1');
       const data = await api<{ orders: Order[] }>(`/api/orders?${query}`);
       setOrders(data.orders);
+      setLoadError('');
     } catch (error) {
+      setLoadError((error as Error).message);
       toast.error('Gagal memuat order', (error as Error).message);
     } finally {
       setLoading(false);
@@ -153,7 +156,9 @@ export default function OrdersPage() {
           </div>
         </div>
 
-        {loading ? <PageLoader /> : (
+        {loading ? <PageLoader /> : loadError ? (
+          <ErrorState message={loadError} onRetry={() => { setLoading(true); void load(); }} />
+        ) : (
           <div className="table-wrap">
             <table className="table orders-table">
               <thead>

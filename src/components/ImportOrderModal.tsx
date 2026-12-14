@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import * as XLSX from 'xlsx-js-style';
+type XlsxModule = typeof import('xlsx-js-style');
 import {
   AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Download, FileSpreadsheet,
   FileText, FileUp, Paperclip, Trash2, UploadCloud, UserRound, X,
@@ -9,6 +9,12 @@ import { api } from '../lib/api';
 import type { Customer, Finishing, Product } from '../lib/types';
 import { rp, todayISO } from '../lib/format';
 import { Badge, Button, Field, Modal } from './ui';
+
+let xlsxPromise: Promise<XlsxModule> | null = null;
+const loadXlsx = (): Promise<XlsxModule> => {
+  if (!xlsxPromise) xlsxPromise = import('xlsx-js-style');
+  return xlsxPromise;
+};
 
 const TEMPLATE_HEADERS = ['Nama_Item', 'Produk_Bahan', 'Panjang_cm', 'Lebar_cm', 'Qty', 'Finishing', 'Catatan_Item'];
 const ALLOWED_IMPORT = /\.(xlsx|xls|csv)$/i;
@@ -63,7 +69,7 @@ const toNumber = (value: unknown) => {
 
 const cellText = (value: unknown) => String(value ?? '').trim();
 
-const buildTemplate = (products: Product[], finishings: Finishing[]) => {
+const buildTemplate = (XLSX: XlsxModule, products: Product[], finishings: Finishing[]) => {
   const wb = XLSX.utils.book_new();
 
   const headerStyle = {
@@ -272,11 +278,12 @@ export default function ImportOrderModal({
 
   const templateFileBase = () => `Template_Order_${sanitizeFilePart(customerName)}_${todayISO()}`;
 
-  const downloadTemplate = (kind: 'xlsx' | 'csv') => {
+  const downloadTemplate = async (kind: 'xlsx' | 'csv') => {
     if (!customer) return toast.warning('Pilih pelanggan dulu', 'Nama file templat mengikuti pelanggan yang dipilih.');
     if (!refs) return toast.warning('Referensi belum siap', 'Tunggu data master selesai dimuat.');
     try {
-      const wb = buildTemplate(refs.products, refs.finishings);
+      const XLSX = await loadXlsx();
+      const wb = buildTemplate(XLSX, refs.products, refs.finishings);
       const filename = `${templateFileBase()}.${kind}`;
       if (kind === 'xlsx') {
         const data = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
@@ -300,6 +307,7 @@ export default function ImportOrderModal({
     }
     try {
       const buffer = await file.arrayBuffer();
+      const XLSX = await loadXlsx();
       const workbook = XLSX.read(buffer, { type: 'array' });
       const sheetName = workbook.SheetNames[0];
       if (!sheetName) throw new Error('File tidak memiliki sheet data.');

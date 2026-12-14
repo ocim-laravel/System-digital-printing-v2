@@ -10,7 +10,7 @@ import type { Order } from '../lib/types';
 import { fmtDate, rp } from '../lib/format';
 import { useRealtime } from '../lib/realtime';
 import {
-  Button, CopyButton, Empty, Field, Modal, OrderStatusBadge, PageHeader, PageLoader,
+  Button, CopyButton, Empty, Field, Modal, OrderStatusBadge, PageHeader, ErrorState, PageLoader,
   PaymentBadge, SearchBox, Tabs,
 } from '../components/ui';
 
@@ -27,6 +27,7 @@ export default function BillingPage() {
   const [params, setParams] = useSearchParams();
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [tab, setTab] = useState('all');
   const [search, setSearch] = useState('');
   const [payOrder, setPayOrder] = useState<Order | null>(null);
@@ -44,10 +45,12 @@ export default function BillingPage() {
   const [drawerBusy, setDrawerBusy] = useState(false);
 
   const load = useCallback(async () => {
+    setLoadError('');
     try {
       const data = await api<{ orders: Order[] }>('/api/orders?limit=100');
       setOrders(data.orders);
     } catch (error) {
+      setLoadError((error as Error).message);
       toast.error('Gagal memuat tagihan', (error as Error).message);
     } finally { setLoading(false); }
   }, [toast]);
@@ -197,6 +200,7 @@ export default function BillingPage() {
   };
 
   if (loading) return <PageLoader label="Memuat tagihan..." />;
+  if (loadError) return <ErrorState message={loadError} onRetry={() => { setLoading(true); void load(); }} />;
 
   return (
     <div className="stack-lg">

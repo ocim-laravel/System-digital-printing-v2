@@ -9,7 +9,7 @@ import { useToast } from '../context/ToastContext';
 import { api, apiDownload } from '../lib/api';
 import { fmtDate, ORDER_STATUS, ROLE_LABEL, rp, todayISO } from '../lib/format';
 import {
-  BarChart, Badge, Button, Empty, OrderStatusBadge, PageHeader, PageLoader, PaymentBadge, ProgressBar,
+  BarChart, Badge, Button, Empty, ErrorState, OrderStatusBadge, PageHeader, PageLoader, PaymentBadge, ProgressBar,
 } from '../components/ui';
 
 interface ProfitLoss {
@@ -129,13 +129,17 @@ export default function ReportsPage() {
   const [data, setData] = useState<ReportsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState<'pdf' | 'csv' | null>(null);
+  const [loadError, setLoadError] = useState('');
   const [detailTab, setDetailTab] = useState<'orders' | 'payrolls' | 'products'>('orders');
 
   const loadWithRange = useCallback(async (f: string, t: string) => {
     try {
       setLoading(true);
-      setData(await api<ReportsData>(`/api/reports/summary?from=${encodeURIComponent(f)}&to=${encodeURIComponent(t)}`));
+      const summary = await api<ReportsData>(`/api/reports/summary?from=${encodeURIComponent(f)}&to=${encodeURIComponent(t)}`);
+      setData(summary);
+      setLoadError('');
     } catch (error) {
+      setLoadError((error as Error).message);
       toast.error('Gagal memuat laporan', (error as Error).message);
     } finally {
       setLoading(false);
@@ -177,6 +181,7 @@ export default function ReportsPage() {
   const compact = (value: number) => new Intl.NumberFormat('id-ID', { notation: 'compact', maximumFractionDigits: 1 }).format(value);
 
   if (loading && !data) return <PageLoader label="Menyusun laporan & laba rugi..." />;
+  if (loadError) return <ErrorState message={loadError} onRetry={() => loadWithRange(from, to)} />;
   if (!data) return <Empty title="Laporan tidak tersedia" />;
 
   const pl = data.profit_loss;

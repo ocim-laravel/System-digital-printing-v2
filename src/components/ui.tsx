@@ -1,7 +1,7 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Check, ChevronRight, Copy, FileImage, Inbox, Loader2, X,
+  AlertTriangle, Check, ChevronRight, Copy, FileImage, Inbox, Loader2, X,
 } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import {
@@ -65,22 +65,49 @@ export function Modal({
   size?: 'sm' | 'md' | 'lg' | 'xl';
   className?: string;
 }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     if (!open) return;
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    document.addEventListener('keydown', handler);
-    const previous = document.body.style.overflow;
+    const previousFocus = document.activeElement as HTMLElement | null;
+    const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+
+    const focusable = () => Array.from(
+      dialogRef.current?.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), textarea, input, select, [tabindex]:not([tabindex="-1"])',
+      ) || [],
+    ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+
+    const timer = window.setTimeout(() => {
+      const items = focusable();
+      (items[0] || dialogRef.current)?.focus();
+    }, 0);
+
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { onClose(); return; }
+      if (e.key !== 'Tab') return;
+      const items = focusable();
+      if (!items.length) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    };
+    document.addEventListener('keydown', handler);
+
     return () => {
+      window.clearTimeout(timer);
       document.removeEventListener('keydown', handler);
-      document.body.style.overflow = previous;
+      document.body.style.overflow = previousOverflow;
+      previousFocus?.focus?.();
     };
   }, [open, onClose]);
 
   if (!open) return null;
   return createPortal(
     <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className={`modal modal-${size} ${className}`} role="dialog" aria-modal="true">
+      <div ref={dialogRef} className={`modal modal-${size} ${className}`} role="dialog" aria-modal="true" tabIndex={-1}>
         {(title || subtitle) && (
           <div className="modal-head">
             <div>
@@ -95,6 +122,60 @@ export function Modal({
       </div>
     </div>,
     document.body,
+  );
+}
+
+export function Skeleton({ lines = 3, className = '' }: { lines?: number; className?: string }) {
+  return (
+    <div className={`skeleton-stack ${className}`} aria-hidden="true">
+      {Array.from({ length: lines }).map((_, index) => (
+        <div key={index} className="skeleton-line" style={{ width: `${Math.max(35, 100 - index * 12)}%` }} />
+      ))}
+    </div>
+  );
+}
+
+export function ErrorState({
+  title = 'Gagal memuat data', message, onRetry, icon,
+}: { title?: string; message?: string; onRetry?: () => void; icon?: React.ReactNode }) {
+  return (
+    <div className="empty state-error" role="alert">
+      <div className="empty-icon">{icon || <AlertTriangle size={26} />}</div>
+      <strong>{title}</strong>
+      {message && <p>{message}</p>}
+      {onRetry && <Button variant="secondary" size="sm" onClick={onRetry}>Coba lagi</Button>}
+    </div>
+  );
+}
+
+export function ConfirmDialog({
+  open, title, message, confirmLabel = 'Ya, lanjutkan', cancelLabel = 'Batal', tone = 'danger', loading, onConfirm, onClose,
+}: {
+  open: boolean;
+  title: React.ReactNode;
+  message?: React.ReactNode;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  tone?: 'danger' | 'primary';
+  loading?: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={title}
+      size="sm"
+      footer={(
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={loading}>{cancelLabel}</Button>
+          <Button variant={tone === 'danger' ? 'danger' : 'primary'} loading={loading} onClick={onConfirm}>{confirmLabel}</Button>
+        </>
+      )}
+    >
+      <p className="muted">{message}</p>
+    </Modal>
   );
 }
 
@@ -285,4 +366,39 @@ export function BarChart({ data, height = 150, format }: { data: Array<{ label: 
 
 export function DataRow({ label, value, strong }: { label: string; value: React.ReactNode; strong?: boolean }) {
   return <div className={`data-row ${strong ? 'strong' : ''}`}><span>{label}</span><b>{value}</b></div>;
+}
+
+export function Section({
+  title, subtitle, icon, children, defaultOpen = true, className = '', actions,
+}: {
+  title: React.ReactNode;
+  subtitle?: React.ReactNode;
+  icon?: React.ReactNode;
+  children: React.ReactNode;
+  defaultOpen?: boolean;
+  className?: string;
+  actions?: React.ReactNode;
+}) {
+  const [open, setOpen] = React.useState(defaultOpen);
+  return (
+    <section className={`card section-card ${className}`}>
+      <div className="section-head">
+        <button
+          type="button"
+          className="section-toggle"
+          onClick={() => setOpen((value) => !value)}
+          aria-expanded={open}
+        >
+          {icon}
+          <span>
+            <strong>{title}</strong>
+            {subtitle && <small className="muted">{subtitle}</small>}
+          </span>
+          <ChevronRight size={16} className={`section-chevron ${open ? 'open' : ''}`} />
+        </button>
+        {actions && <div className="row-gap">{actions}</div>}
+      </div>
+      {open && <div className="section-body">{children}</div>}
+    </section>
+  );
 }

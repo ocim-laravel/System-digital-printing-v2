@@ -454,6 +454,16 @@ const schema = [
     status ENUM('hadir','izin','sakit','alpha','libur') NOT NULL DEFAULT 'hadir',
     note VARCHAR(255) NULL,
     created_by INT NULL,
+    check_in_lat DECIMAL(10,7) NULL,
+    check_in_lng DECIMAL(10,7) NULL,
+    check_in_accuracy DECIMAL(8,2) NULL,
+    check_out_lat DECIMAL(10,7) NULL,
+    check_out_lng DECIMAL(10,7) NULL,
+    check_out_accuracy DECIMAL(8,2) NULL,
+    check_in_photo_url VARCHAR(255) NULL,
+    check_out_photo_url VARCHAR(255) NULL,
+    location_status ENUM('dalam_radius','luar_radius','tidak_diketahui') NULL,
+    distance_m INT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uq_attendance (user_id, date),
     CONSTRAINT fk_attendance_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -562,12 +572,24 @@ export async function initDatabase() {
 
     const p = getPool();
     for (const statement of schema) await p.query(statement);
-    await ensureColumns(p);
+    await migrateSchema(p);
     for (const [key, value] of Object.entries(defaultSettings)) {
       await p.execute('INSERT IGNORE INTO settings (setting_key, value) VALUES (?,?)', [key, value]);
     }
     const [countRows] = await p.query('SELECT COUNT(*) AS total FROM users');
-    if (Number(countRows[0].total) === 0) await seedDatabase();
+    if (Number(countRows[0].total) === 0) {
+      await seedDatabase();
+    } else if (String(process.env.SEED_DEMO_USERS || '0') === '1') {
+      const added = await ensureSeedUsers(p);
+      if (added.length) console.log(`[seed] Akun demo ditambahkan: ${added.join(', ')}`);
+    } else {
+      const [roleRows] = await p.query(
+        "SELECT COUNT(DISTINCT role) AS total FROM users WHERE active=1",
+      );
+      if (Number(roleRows[0].total) < SEED_USERS.length) {
+        console.warn('[seed] Sebagian role belum punya akun. Buat lewat menu Pengguna atau set SEED_DEMO_USERS=1 untuk akun demo.');
+      }
+    }
     const [advCountRows] = await p.query('SELECT COUNT(*) AS total FROM advertising_orders');
     if (Number(advCountRows[0].total) === 0) await seedAdvertisingTables(p);
     return { database: DB_NAME };
@@ -576,6 +598,30 @@ export async function initDatabase() {
     useMock = true;
     return { database: `${DB_NAME} (in-memory mock)` };
   }
+}
+
+export function getDbMode() {
+  return useMock ? 'mock' : 'mysql';
+}
+
+// Migrasi berversi: kolom baru hanya diperiksa sekali per versi skema.
+export const SCHEMA_VERSION = '2026-12-14-01';
+
+async function migrateSchema(p) {
+  await p.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
+    version VARCHAR(40) NOT NULL PRIMARY KEY,
+    description VARCHAR(160) NULL,
+    applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  const [rows] = await p.query('SELECT version FROM schema_migrations WHERE version=? LIMIT 1', [SCHEMA_VERSION]);
+  if (rows.length) return;
+  await ensureColumns(p);
+  // Baris lama belum punya status lokasi → tandai 'tidak_diketahui' (aman, tidak menghapus data).
+  await p.query("UPDATE attendance SET location_status='tidak_diketahui' WHERE location_status IS NULL").catch(() => {});
+  await p.execute('INSERT IGNORE INTO schema_migrations (version, description) VALUES (?,?)', [
+    SCHEMA_VERSION,
+    'Kolom lokasi & foto absensi, token order, timeline preview, pembayaran void, enum role advertising',
+  ]);
 }
 
 // Menambah kolom baru pada database yang sudah ada tanpa perlu reset manual.
@@ -598,6 +644,16 @@ async function ensureColumns(p) {
     ['timeline', 'preview_url', 'VARCHAR(255) NULL AFTER actor_name'],
     ['timeline', 'preview_version', 'INT NULL AFTER preview_url'],
     ['timeline', 'event_tag', 'VARCHAR(40) NULL AFTER preview_version'],
+    ['attendance', 'check_in_lat', 'DECIMAL(10,7) NULL AFTER created_by'],
+    ['attendance', 'check_in_lng', 'DECIMAL(10,7) NULL AFTER check_in_lat'],
+    ['attendance', 'check_in_accuracy', 'DECIMAL(8,2) NULL AFTER check_in_lng'],
+    ['attendance', 'check_out_lat', 'DECIMAL(10,7) NULL AFTER check_in_accuracy'],
+    ['attendance', 'check_out_lng', 'DECIMAL(10,7) NULL AFTER check_out_lat'],
+    ['attendance', 'check_out_accuracy', 'DECIMAL(8,2) NULL AFTER check_out_lng'],
+    ['attendance', 'check_in_photo_url', 'VARCHAR(255) NULL AFTER check_out_accuracy'],
+    ['attendance', 'check_out_photo_url', 'VARCHAR(255) NULL AFTER check_in_photo_url'],
+    ['attendance', 'location_status', "ENUM('dalam_radius','luar_radius','tidak_diketahui') NULL AFTER check_out_photo_url"],
+    ['attendance', 'distance_m', 'INT NULL AFTER location_status'],
   ];
   for (const [table, column, definition] of columns) {
     const [rows] = await p.query(
@@ -655,25 +711,50 @@ const defaultSettings = {
   wa_auto_due_include_overdue: '1',
   wa_auto_due_hour: '09:00',
   wa_auto_due_cooldown_days: '1',
+  attendance_office_lat: '',
+  attendance_office_lng: '',
+  attendance_office_radius_m: '100',
+  attendance_office_label: '',
+  attendance_gps_required: '1',
+  attendance_accuracy_max_m: '100',
   wa_auto_due_template: 'Halo *{nama}* 👋\nKami ingin mengingatkan tagihan nota *{no_nota}* jatuh tempo pada *{jatuh_tempo}*.\nTotal: {total}\nDibayar: {dibayar}\nSisa tagihan: *{sisa}*\n\nDetail nota:\n{link_nota}\n\nJika sudah melakukan pembayaran, mohon abaikan pesan ini.',
 };
 
 const hash = (value) => bcrypt.hashSync(value, 10);
 const token = (prefix = '') => prefix + crypto.randomBytes(18).toString('hex');
 
+export const SEED_USERS = [
+  ['Super Admin', 'superadmin@reffo.id', 'admin123', 'super_admin', '081200000001', 0],
+  ['Owner Reffo', 'owner@reffo.id', 'owner123', 'owner', '081200000002', 0],
+  ['Admin Produksi', 'admin@reffo.id', 'admin123', 'admin', '081200000003', 4500000],
+  ['Dimas Desainer', 'designer@reffo.id', 'designer123', 'desainer', '081200000004', 4200000],
+  ['Raka Operator', 'operator@reffo.id', 'operator123', 'operator_cetak', '081200000005', 4300000],
+  ['Sari Finishing', 'finishing@reffo.id', 'finishing123', 'finishing', '081200000006', 4000000],
+  ['Rudi Advertising', 'advertising@reffo.id', 'advertising123', 'advertising', '081200000007', 4300000],
+];
+
+// Menambahkan akun demo untuk role yang belum punya user pada database existing.
+// Hanya berjalan bila SEED_DEMO_USERS=1 (biarkan mati di produksi).
+export async function ensureSeedUsers(p = null) {
+  const pool = p || getPool();
+  const [rows] = await pool.query('SELECT role FROM users WHERE active=1');
+  const existing = new Set(rows.map((row) => String(row.role)));
+  const added = [];
+  for (const [name, email, password, role, phone, baseSalary] of SEED_USERS) {
+    if (existing.has(role)) continue;
+    await pool.execute('INSERT IGNORE INTO users (name,email,password,role,phone,base_salary) VALUES (?,?,?,?,?,?)', [
+      name, email, hash(password), role, phone, baseSalary,
+    ]);
+    added.push(email);
+    existing.add(role);
+  }
+  return added;
+}
+
 async function seedDatabase() {
   const p = getPool();
 
-  const users = [
-    ['Super Admin', 'superadmin@reffo.id', 'admin123', 'super_admin', '081200000001', 0],
-    ['Owner Reffo', 'owner@reffo.id', 'owner123', 'owner', '081200000002', 0],
-    ['Admin Produksi', 'admin@reffo.id', 'admin123', 'admin', '081200000003', 4500000],
-    ['Dimas Desainer', 'designer@reffo.id', 'designer123', 'desainer', '081200000004', 4200000],
-    ['Raka Operator', 'operator@reffo.id', 'operator123', 'operator_cetak', '081200000005', 4300000],
-    ['Sari Finishing', 'finishing@reffo.id', 'finishing123', 'finishing', '081200000006', 4000000],
-    ['Rudi Advertising', 'advertising@reffo.id', 'advertising123', 'advertising', '081200000007', 4300000],
-  ];
-  for (const [name, email, password, role, phone, baseSalary] of users) {
+  for (const [name, email, password, role, phone, baseSalary] of SEED_USERS) {
     await p.execute('INSERT INTO users (name,email,password,role,phone,base_salary) VALUES (?,?,?,?,?,?)', [
       name, email, hash(password), role, phone, baseSalary,
     ]);
@@ -867,20 +948,20 @@ async function seedDatabase() {
 
   // 5. Proses cetak + grup
   const order5 = await insertOrder(
-    { no_nota: 'INV-260201-005', customer_id: 3, designer_id: 4, operator_id: 5, status: 'proses_cetak', payment_status: 'dp', design_status: 'siap_cetak', subtotal: 0, paid: 500000, due_days: 2, deadline_days: 1, created_days: -4, created_hour: 9, notes: 'Spanduk toko dan stiker promo.', design_brief: 'Spanduk promo akhir tahun, warna merah kuning.', approval_token: 'acc-demo-berkah-005', approved_name: 'Ahmad Fauzi', approved_at: dt(-2, 10) },
+    { no_nota: 'INV-260201-005', customer_id: 3, designer_id: 4, operator_id: 5, status: 'antrean_cetak', payment_status: 'dp', design_status: 'siap_cetak', subtotal: 0, paid: 500000, due_days: 2, deadline_days: 1, created_days: -4, created_hour: 9, notes: 'Spanduk toko dan stiker promo.', design_brief: 'Spanduk promo akhir tahun, warna merah kuning.', approval_token: 'acc-demo-berkah-005', approved_name: 'Ahmad Fauzi', approved_at: dt(-2, 10) },
     [
-      { product: 'Flexi Banner 280gr', name: 'Spanduk Promo Akhir Tahun', finishing: 'Mata Ikan + Selongsong', width: 3, height: 1.5, qty: 1, status: 'proses_cetak', preview: '/uploads/demo-preview-1.png', file: '/uploads/demo-cetak-berkah.tif', printed_qty: 0 },
-      { product: 'Sticker Vinyl', name: 'Sticker Promo Kemasan', finishing: 'Potong Press', width: 0.5, height: 0.5, qty: 10, status: 'proses_cetak', preview: '/uploads/demo-preview-2.png', file: '/uploads/demo-cetak-berkah.tif', printed_qty: 0 },
+      { product: 'Flexi Banner 280gr', name: 'Spanduk Promo Akhir Tahun', finishing: 'Mata Ikan + Selongsong', width: 3, height: 1.5, qty: 1, status: 'antrean_cetak', preview: '/uploads/demo-preview-1.png', file: '/uploads/demo-cetak-berkah.tif', printed_qty: 0 },
+      { product: 'Sticker Vinyl', name: 'Sticker Promo Kemasan', finishing: 'Potong Press', width: 0.5, height: 0.5, qty: 10, status: 'antrean_cetak', preview: '/uploads/demo-preview-2.png', file: '/uploads/demo-cetak-berkah.tif', printed_qty: 0 },
     ],
     [
       { stage: 'order', title: 'Order dibuat', desc: 'DP Rp500.000 diterima', actor: 'Admin Produksi', days: -4, hour: 9 },
       { stage: 'desain', title: 'Desain disetujui', desc: 'ACC pelanggan', actor: 'Ahmad Fauzi', days: -2, hour: 10 },
       { stage: 'cetak', title: 'Order diterima operator', desc: 'File TIF berhasil diunduh', actor: 'Raka Operator', days: -1, hour: 8 },
-      { stage: 'cetak', title: 'Proses cetak dimulai', desc: 'Grup CETAK-260201-001 masuk mesin', actor: 'Raka Operator', days: 0, hour: 8 },
+      { stage: 'cetak', title: 'Menunggu proses cetak', desc: 'Grup CETAK-260201-001 siap diproses di mesin', actor: 'Raka Operator', days: 0, hour: 8 },
     ],
     [{ amount: 500000, method: 'Tunai', days: -4, note: 'DP' }],
   );
-  await p.execute(`INSERT INTO print_groups (code,name,material_id,operator_id,status,total_netto_m2,total_used_m2,notes,created_at,started_at) VALUES ('CETAK-260201-001','Spanduk & Stiker Berkah',3,5,'proses',10.5,12.6,'Gabungan bahan flexi + sticker',?,?)`, [dt(-1, 8), dt(0, 8)]);
+  await p.execute(`INSERT INTO print_groups (code,name,material_id,operator_id,status,total_netto_m2,total_used_m2,notes,created_at,started_at) VALUES ('CETAK-260201-001','Spanduk & Stiker Berkah',3,5,'menunggu',10.5,12.6,'Gabungan bahan flexi + sticker',?,NULL)`, [dt(-1, 8)]);
   const [groupRow] = await p.query("SELECT id FROM print_groups WHERE code='CETAK-260201-001'");
   const [items5] = await p.query('SELECT id FROM order_items WHERE order_id=? ORDER BY id', [order5]);
   await p.execute('INSERT INTO print_group_items (group_id,order_item_id,qty,net_width_m,net_height_m,gross_width_m,gross_height_m,netto_m2,status) VALUES (?,?,?,?,?,?,?,?,?)', [groupRow[0].id, items5[0].id, 1, 3, 1.5, 3, 1.58, 4.5, 'menunggu']);

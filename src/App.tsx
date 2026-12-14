@@ -1,39 +1,42 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { useAuth } from './context/AuthContext';
 import AppShell from './components/AppShell';
-import LoginPage from './pages/LoginPage';
-import DashboardPage from './pages/DashboardPage';
-import OrdersPage from './pages/OrdersPage';
-import CreateOrderPage from './pages/CreateOrderPage';
-import OrderDetailPage from './pages/OrderDetailPage';
-import PickupPage from './pages/PickupPage';
-import NotaPage from './pages/NotaPage';
-import CustomersPage from './pages/CustomersPage';
-import BillingPage from './pages/BillingPage';
-import DesignPage from './pages/DesignPage';
-import OperatorPage from './pages/OperatorPage';
-import OperatorOrderPage from './pages/OperatorOrderPage';
-import FinishingPage from './pages/FinishingPage';
-import ProductionPage from './pages/ProductionPage';
-import AttendancePage from './pages/AttendancePage';
-import PayrollPage from './pages/PayrollPage';
-import StockPage from './pages/StockPage';
-import WhatsAppPage from './pages/WhatsAppPage';
-import ReportsPage from './pages/ReportsPage';
-import ApprovalsPage from './pages/ApprovalsPage';
-import CatalogPage from './pages/CatalogPage';
-import SettingsPage from './pages/SettingsPage';
-import AboutGuidePage from './pages/AboutGuidePage';
 import { AdvertisingProvider } from './context/AdvertisingContext';
-import CustomerPortalPage from './pages/public/CustomerPortalPage';
-import PublicApprovePage from './pages/public/PublicApprovePage';
-import AdvertisingOrdersPage from './pages/advertising/AdvertisingOrdersPage';
-import AdvertisingTasksPage from './pages/advertising/AdvertisingTasksPage';
-import CreateAdvertisingOrderPage from './pages/advertising/CreateAdvertisingOrderPage';
-import AdvertisingDetailPage from './pages/advertising/AdvertisingDetailPage';
-import SuratJalanPage from './pages/advertising/SuratJalanPage';
+import ErrorBoundary from './components/ErrorBoundary';
+import LoginPage from './pages/LoginPage';
+
+const DashboardPage = lazy(() => import('./pages/DashboardPage'));
+const OrdersPage = lazy(() => import('./pages/OrdersPage'));
+const CreateOrderPage = lazy(() => import('./pages/CreateOrderPage'));
+const OrderDetailPage = lazy(() => import('./pages/OrderDetailPage'));
+const PickupPage = lazy(() => import('./pages/PickupPage'));
+const NotaPage = lazy(() => import('./pages/NotaPage'));
+const CustomersPage = lazy(() => import('./pages/CustomersPage'));
+const BillingPage = lazy(() => import('./pages/BillingPage'));
+const DesignPage = lazy(() => import('./pages/DesignPage'));
+const OperatorPage = lazy(() => import('./pages/OperatorPage'));
+const OperatorOrderPage = lazy(() => import('./pages/OperatorOrderPage'));
+const FinishingPage = lazy(() => import('./pages/FinishingPage'));
+const ProductionPage = lazy(() => import('./pages/ProductionPage'));
+const AttendancePage = lazy(() => import('./pages/AttendancePage'));
+const AttendanceSettingsPage = lazy(() => import('./pages/AttendanceSettingsPage'));
+const PayrollPage = lazy(() => import('./pages/PayrollPage'));
+const StockPage = lazy(() => import('./pages/StockPage'));
+const WhatsAppPage = lazy(() => import('./pages/WhatsAppPage'));
+const ReportsPage = lazy(() => import('./pages/ReportsPage'));
+const ApprovalsPage = lazy(() => import('./pages/ApprovalsPage'));
+const CatalogPage = lazy(() => import('./pages/CatalogPage'));
+const SettingsPage = lazy(() => import('./pages/SettingsPage'));
+const AboutGuidePage = lazy(() => import('./pages/AboutGuidePage'));
+const CustomerPortalPage = lazy(() => import('./pages/public/CustomerPortalPage'));
+const PublicApprovePage = lazy(() => import('./pages/public/PublicApprovePage'));
+const AdvertisingOrdersPage = lazy(() => import('./pages/advertising/AdvertisingOrdersPage'));
+const AdvertisingTasksPage = lazy(() => import('./pages/advertising/AdvertisingTasksPage'));
+const CreateAdvertisingOrderPage = lazy(() => import('./pages/advertising/CreateAdvertisingOrderPage'));
+const AdvertisingDetailPage = lazy(() => import('./pages/advertising/AdvertisingDetailPage'));
+const SuratJalanPage = lazy(() => import('./pages/advertising/SuratJalanPage'));
 
 function FullScreenLoader() {
   return (
@@ -75,44 +78,49 @@ function NotFound() {
 export default function App() {
   return (
     <AdvertisingProvider>
-      <Routes>
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="/self/c/:token" element={<CustomerPortalPage />} />
-        <Route path="/acc/:token" element={<PublicApprovePage />} />
+      <ErrorBoundary>
+        <Suspense fallback={<FullScreenLoader />}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/self/c/:token" element={<CustomerPortalPage />} />
+          <Route path="/acc/:token" element={<PublicApprovePage />} />
 
-        <Route path="/" element={<Protected><AppShell /></Protected>}>
-          <Route index element={<DashboardPage />} />
-          <Route path="orders" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'desainer', 'operator_cetak', 'finishing']}><OrdersPage /></RoleRoute>} />
-          <Route path="orders/new" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><CreateOrderPage /></RoleRoute>} />
-          <Route path="orders/:id" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'desainer', 'operator_cetak', 'finishing']}><OrderDetailPage /></RoleRoute>} />
-          <Route path="pickup" element={<RoleRoute roles={['admin', 'operator_cetak', 'finishing']}><PickupPage /></RoleRoute>} />
-          <Route path="nota/:token" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><NotaPage /></RoleRoute>} />
-          <Route path="customers" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><CustomersPage /></RoleRoute>} />
-          <Route path="billing" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><BillingPage /></RoleRoute>} />
-          <Route path="design" element={<RoleRoute roles={['super_admin', 'owner', 'desainer']}><DesignPage /></RoleRoute>} />
-          <Route path="operator" element={<RoleRoute roles={['super_admin', 'owner', 'operator_cetak']}><OperatorPage /></RoleRoute>} />
-          <Route path="operator/orders/:id" element={<RoleRoute roles={['super_admin', 'owner', 'operator_cetak']}><OperatorOrderPage /></RoleRoute>} />
-          <Route path="finishing" element={<RoleRoute roles={['super_admin', 'owner', 'finishing']}><FinishingPage /></RoleRoute>} />
-          <Route path="production" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'desainer', 'operator_cetak', 'finishing']}><ProductionPage /></RoleRoute>} />
-          <Route path="advertising" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'advertising']}><AdvertisingOrdersPage /></RoleRoute>} />
-          <Route path="advertising/create" element={<RoleRoute roles={['super_admin', 'owner']}><CreateAdvertisingOrderPage /></RoleRoute>} />
-          <Route path="advertising/tasks" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'advertising']}><AdvertisingTasksPage /></RoleRoute>} />
-          <Route path="advertising/:id" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'advertising']}><AdvertisingDetailPage /></RoleRoute>} />
-          <Route path="advertising/:id/surat-jalan" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'advertising']}><SuratJalanPage /></RoleRoute>} />
-          <Route path="attendance" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><AttendancePage /></RoleRoute>} />
-          <Route path="payroll" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><PayrollPage /></RoleRoute>} />
-          <Route path="stock" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'operator_cetak']}><StockPage /></RoleRoute>} />
-          <Route path="catalog" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><CatalogPage /></RoleRoute>} />
-          <Route path="whatsapp" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><WhatsAppPage /></RoleRoute>} />
-          <Route path="reports" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><ReportsPage /></RoleRoute>} />
-          <Route path="approvals" element={<RoleRoute roles={['owner', 'super_admin']}><ApprovalsPage /></RoleRoute>} />
-          <Route path="settings" element={<RoleRoute roles={['super_admin']}><SettingsPage /></RoleRoute>} />
-          <Route path="about" element={<AboutGuidePage />} />
+          <Route path="/" element={<Protected><AppShell /></Protected>}>
+            <Route index element={<DashboardPage />} />
+            <Route path="orders" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'desainer', 'operator_cetak', 'finishing']}><OrdersPage /></RoleRoute>} />
+            <Route path="orders/new" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><CreateOrderPage /></RoleRoute>} />
+            <Route path="orders/:id" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'desainer', 'operator_cetak', 'finishing']}><OrderDetailPage /></RoleRoute>} />
+            <Route path="pickup" element={<RoleRoute roles={['admin', 'operator_cetak', 'finishing']}><PickupPage /></RoleRoute>} />
+            <Route path="nota/:token" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><NotaPage /></RoleRoute>} />
+            <Route path="customers" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><CustomersPage /></RoleRoute>} />
+            <Route path="billing" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><BillingPage /></RoleRoute>} />
+            <Route path="design" element={<RoleRoute roles={['super_admin', 'owner', 'desainer']}><DesignPage /></RoleRoute>} />
+            <Route path="operator" element={<RoleRoute roles={['super_admin', 'owner', 'operator_cetak']}><OperatorPage /></RoleRoute>} />
+            <Route path="operator/orders/:id" element={<RoleRoute roles={['super_admin', 'owner', 'operator_cetak']}><OperatorOrderPage /></RoleRoute>} />
+            <Route path="finishing" element={<RoleRoute roles={['super_admin', 'owner', 'finishing']}><FinishingPage /></RoleRoute>} />
+            <Route path="production" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'desainer', 'operator_cetak', 'finishing']}><ProductionPage /></RoleRoute>} />
+            <Route path="advertising" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'advertising']}><AdvertisingOrdersPage /></RoleRoute>} />
+            <Route path="advertising/create" element={<RoleRoute roles={['super_admin', 'owner']}><CreateAdvertisingOrderPage /></RoleRoute>} />
+            <Route path="advertising/tasks" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'advertising']}><AdvertisingTasksPage /></RoleRoute>} />
+            <Route path="advertising/:id" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'advertising']}><AdvertisingDetailPage /></RoleRoute>} />
+            <Route path="advertising/:id/surat-jalan" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'advertising']}><SuratJalanPage /></RoleRoute>} />
+            <Route path="attendance" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'operator_cetak', 'desainer', 'finishing', 'advertising']}><AttendancePage /></RoleRoute>} />
+            <Route path="attendance/settings" element={<RoleRoute roles={['super_admin', 'owner']}><AttendanceSettingsPage /></RoleRoute>} />
+            <Route path="payroll" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><PayrollPage /></RoleRoute>} />
+            <Route path="stock" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'operator_cetak']}><StockPage /></RoleRoute>} />
+            <Route path="catalog" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><CatalogPage /></RoleRoute>} />
+            <Route path="whatsapp" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><WhatsAppPage /></RoleRoute>} />
+            <Route path="reports" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><ReportsPage /></RoleRoute>} />
+            <Route path="approvals" element={<RoleRoute roles={['owner', 'super_admin']}><ApprovalsPage /></RoleRoute>} />
+            <Route path="settings" element={<RoleRoute roles={['super_admin']}><SettingsPage /></RoleRoute>} />
+            <Route path="about" element={<AboutGuidePage />} />
+            <Route path="*" element={<NotFound />} />
+          </Route>
+
           <Route path="*" element={<NotFound />} />
-        </Route>
-
-        <Route path="*" element={<NotFound />} />
-      </Routes>
+        </Routes>
+        </Suspense>
+      </ErrorBoundary>
     </AdvertisingProvider>
   );
 }

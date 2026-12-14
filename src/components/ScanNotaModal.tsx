@@ -1,6 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
+type Html5QrcodeType = import('html5-qrcode').Html5Qrcode;
+type Html5QrcodeModule = typeof import('html5-qrcode');
+let qrcodePromise: Promise<Html5QrcodeModule> | null = null;
+const loadQrCode = (): Promise<Html5QrcodeModule> => {
+  if (!qrcodePromise) qrcodePromise = import('html5-qrcode');
+  return qrcodePromise;
+};
+const SCAN_FORMATS = ['QR_CODE', 'CODE_128', 'CODE_39', 'CODE_93', 'EAN_13', 'EAN_8', 'UPC_A', 'UPC_E', 'ITF', 'CODABAR'] as const;
+const scanFormats = (mod: Html5QrcodeModule) => SCAN_FORMATS.map((key) => mod.Html5QrcodeSupportedFormats[key]);
 import {
   Camera, CameraOff, CheckCircle2, ExternalLink, Flashlight, History, ImagePlus,
   Keyboard, ReceiptText, RotateCcw, ScanBarcode, ScanLine, SwitchCamera, Volume2, VolumeX, Wrench, X,
@@ -41,19 +49,6 @@ interface ScanApiResponse {
 const RECENT_KEY = 'reffo_recent_scans_v1';
 const AUTO_OPEN_KEY = 'reffo_scan_auto_open_v1';
 const SOUND_KEY = 'reffo_scan_sound_v1';
-
-const SUPPORTED_FORMATS = [
-  Html5QrcodeSupportedFormats.QR_CODE,
-  Html5QrcodeSupportedFormats.CODE_128,
-  Html5QrcodeSupportedFormats.CODE_39,
-  Html5QrcodeSupportedFormats.CODE_93,
-  Html5QrcodeSupportedFormats.EAN_13,
-  Html5QrcodeSupportedFormats.EAN_8,
-  Html5QrcodeSupportedFormats.UPC_A,
-  Html5QrcodeSupportedFormats.UPC_E,
-  Html5QrcodeSupportedFormats.ITF,
-  Html5QrcodeSupportedFormats.CODABAR,
-];
 
 function loadRecentScans(): RecentScan[] {
   try {
@@ -122,7 +117,7 @@ export default function ScanNotaModal({
 
   const inputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const scannerRef = useRef<Html5Qrcode | null>(null);
+  const scannerRef = useRef<Html5QrcodeType | null>(null);
   const readerIdRef = useRef(`reffo-scan-reader-${Math.random().toString(36).slice(2, 8)}`);
   const lastDecodedRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
   const burstTimerRef = useRef<number | null>(null);
@@ -333,7 +328,8 @@ export default function ScanNotaModal({
     }
 
     try {
-      const devices = await Html5Qrcode.getCameras().catch(() => []);
+      const mod = await loadQrCode();
+      const devices = await mod.Html5Qrcode.getCameras().catch(() => []);
       if (devices.length) {
         setCameras(devices.map((d, i) => ({ id: d.id, label: d.label || `Kamera ${i + 1}` })));
       }
@@ -344,8 +340,8 @@ export default function ScanNotaModal({
         setCameraId(targetCameraId);
       }
 
-      const instance = new Html5Qrcode(readerIdRef.current, {
-        formatsToSupport: SUPPORTED_FORMATS,
+      const instance = new mod.Html5Qrcode(readerIdRef.current, {
+        formatsToSupport: scanFormats(mod),
         verbose: false,
         experimentalFeatures: { useBarCodeDetectorIfSupported: true },
       });
@@ -442,8 +438,9 @@ export default function ScanNotaModal({
         host.style.display = 'none';
         document.body.appendChild(host);
       }
-      const fileScanner = new Html5Qrcode(tempId, {
-        formatsToSupport: SUPPORTED_FORMATS,
+      const mod = await loadQrCode();
+      const fileScanner = new mod.Html5Qrcode(tempId, {
+        formatsToSupport: scanFormats(mod),
         verbose: false,
       });
       const decoded = await fileScanner.scanFile(file, false);

@@ -9,9 +9,11 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { compressImageToDataUrl } from '../../lib/imageCompressor';
 import { fmtDate, fmtDateTime } from '../../lib/format';
+import PhotoGrid from './PhotoGrid';
+import SketchGrid from './SketchGrid';
 import type { AdvertisingItem, AdvertisingStatus } from '../../lib/types';
 import {
-  Badge, Button, Empty, Field, Modal, PageHeader, Tabs,
+  Badge, Button, ConfirmDialog, Empty, ErrorState, Field, Modal, PageHeader, Tabs,
 } from '../../components/ui';
 import {
   ADV_SERVICE_LABELS, ADV_STATUS_META, AdvSourceBadge, AdvStatusBadge, AdvTeam,
@@ -38,10 +40,13 @@ export default function AdvertisingDetailPage() {
     removePhoto,
     addPin,
     completeOrder,
+    error,
   } = useAdvertising();
 
   const order = id ? getOrder(id) : undefined;
   const [tab, setTab] = useState('items');
+  const [confirm, setConfirm] = useState<{ title: string; message?: string; run: () => Promise<void> } | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
 
   // Edit Survey / Lokasi PIC Modal
   const [surveyOpen, setSurveyOpen] = useState(false);
@@ -109,12 +114,16 @@ export default function AdvertisingDetailPage() {
   if (!order) {
     return (
       <div className="stack-lg">
-        <Empty
-          icon={<Compass size={28} />}
-          title="SPK Advertising tidak ditemukan"
-          message="SPK yang Anda cari mungkin belum dibuat atau sudah direset."
-          action={<Button icon={<ArrowLeft size={16} />} onClick={() => navigate('/advertising')}>Kembali ke Daftar SPK</Button>}
-        />
+        {error ? (
+          <ErrorState message={error} onRetry={() => window.location.reload()} />
+        ) : (
+          <Empty
+            icon={<Compass size={28} />}
+            title="SPK Advertising tidak ditemukan"
+            message="SPK yang Anda cari mungkin belum dibuat atau sudah direset."
+            action={<Button icon={<ArrowLeft size={16} />} onClick={() => navigate('/advertising')}>Kembali ke Daftar SPK</Button>}
+          />
+        )}
       </div>
     );
   }
@@ -127,6 +136,26 @@ export default function AdvertisingDetailPage() {
   const hasValidCompletionDocs = () => {
     if (order.mode === 'multi_pin') return order.photos.length > 0;
     return beforePhotos.length > 0 && afterPhotos.length > 0;
+  };
+  const handleDeleteSketch = (sketch: { id: string }) => {
+    setConfirm({
+      title: 'Hapus sketsa ini?',
+      message: 'Sketsa akan dihapus dari SPK ini.',
+      run: async () => {
+        await removePhoto(order.id, sketch.id);
+        toast.info('Sketsa dihapus');
+      },
+    });
+  };
+  const handleDeletePhoto = (photo: { id: string; caption?: string | null }) => {
+    setConfirm({
+      title: 'Hapus foto dokumentasi?',
+      message: `${photo.caption || 'Foto'} akan dihapus dari SPK ini.`,
+      run: async () => {
+        await removePhoto(order.id, photo.id);
+        toast.info('Foto dihapus');
+      },
+    });
   };
   const ownerWaUrl = isOwner
     ? buildOwnerWaUrl(
@@ -545,14 +574,14 @@ export default function AdvertisingDetailPage() {
                       type="button"
                       className="icon-btn danger"
                       title="Hapus item"
-                      onClick={async () => {
-                        try {
+                      onClick={() => setConfirm({
+                        title: 'Hapus item ini?',
+                        message: `${item.name} — ${item.qty} pcs. Tindakan ini tidak dapat dibatalkan.`,
+                        run: async () => {
                           await removeItem(order.id, item.id);
                           toast.info('Item dihapus', item.name);
-                        } catch (error) {
-                          toast.error('Gagal menghapus item', (error as Error).message);
-                        }
-                      }}
+                        },
+                      })}
                     >
                       <Trash2 size={15} />
                     </button>
@@ -707,36 +736,12 @@ export default function AdvertisingDetailPage() {
                     />
                   </label>
                   {beforePhotos.length > 0 && (
-                    <div className="adv-photo-grid">
-                      {beforePhotos.map((ph) => (
-                        <div className="adv-photo-card" key={ph.id}>
-                          <img src={ph.data_url} alt={ph.caption || 'Before'} />
-                          <div className="adv-photo-meta">
-                            <div>
-                              <span className="small">{ph.caption || 'Before'}</span>
-                              <small className="muted" style={{ display: 'block' }}>{ph.uploaded_by}</small>
-                            </div>
-                            {isOwner && (
-                              <button
-                                type="button"
-                                className="icon-btn danger"
-                                title="Hapus foto"
-                                onClick={async () => {
-                                  try {
-                                    await removePhoto(order.id, ph.id);
-                                    toast.info('Foto dihapus');
-                                  } catch (error) {
-                                    toast.error('Gagal menghapus foto', (error as Error).message);
-                                  }
-                                }}
-                              >
-                                <Trash2 size={13} />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                    <PhotoGrid
+                      photos={beforePhotos}
+                      alt="Before"
+                      canDelete={isOwner}
+                      onDelete={handleDeletePhoto}
+                    />
                   )}
                 </div>
 
@@ -766,36 +771,12 @@ export default function AdvertisingDetailPage() {
                     </>
                   )}
                   {afterPhotos.length > 0 && (
-                    <div className="adv-photo-grid">
-                      {afterPhotos.map((ph) => (
-                        <div className="adv-photo-card" key={ph.id}>
-                          <img src={ph.data_url} alt={ph.caption || 'After'} />
-                          <div className="adv-photo-meta">
-                            <div>
-                              <span className="small">{ph.caption || 'After'}</span>
-                              <small className="muted" style={{ display: 'block' }}>{ph.uploaded_by}</small>
-                            </div>
-                            {isOwner && (
-                              <button
-                                type="button"
-                                className="icon-btn danger"
-                                title="Hapus foto"
-                                onClick={async () => {
-                                  try {
-                                    await removePhoto(order.id, ph.id);
-                                    toast.info('Foto dihapus');
-                                  } catch (error) {
-                                    toast.error('Gagal menghapus foto', (error as Error).message);
-                                  }
-                                }}
-                              >
-                                <Trash2 size={13} />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                    <PhotoGrid
+                      photos={afterPhotos}
+                      alt="After"
+                      canDelete={isOwner}
+                      onDelete={handleDeletePhoto}
+                    />
                   )}
                 </div>
               </div>
@@ -896,36 +877,13 @@ export default function AdvertisingDetailPage() {
                             </div>
                           </div>
                           {photosForPin.length > 0 ? (
-                            <div className="adv-photo-grid" style={{ marginTop: 10 }}>
-                              {photosForPin.map((ph) => (
-                                <div className="adv-photo-card" key={ph.id}>
-                                  <img src={ph.data_url} alt={ph.caption || pin.label} />
-                                  <div className="adv-photo-meta">
-                                    <div>
-                                      <span className="small">{ph.caption || pin.label}</span>
-                                      <small className="muted" style={{ display: 'block' }}>{ph.uploaded_by}</small>
-                                    </div>
-                                    {isOwner && (
-                                      <button
-                                        type="button"
-                                        className="icon-btn danger"
-                                        title="Hapus foto"
-                                        onClick={async () => {
-                                          try {
-                                            await removePhoto(order.id, ph.id);
-                                            toast.info('Foto dihapus');
-                                          } catch (error) {
-                                            toast.error('Gagal menghapus foto', (error as Error).message);
-                                          }
-                                        }}
-                                      >
-                                        <Trash2 size={13} />
-                                      </button>
-                                    )}
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
+                            <PhotoGrid
+                              photos={photosForPin}
+                              alt={pin.label}
+                              canDelete={isOwner}
+                              onDelete={handleDeletePhoto}
+                              style={{ marginTop: 10 }}
+                            />
                           ) : (
                             <p className="muted small" style={{ margin: '8px 0 0' }}>Belum ada foto dokumentasi pada pin ini.</p>
                           )}
@@ -938,38 +896,12 @@ export default function AdvertisingDetailPage() {
                 {pinPhotos.filter((ph) => !ph.pin_id).length > 0 && (
                   <div className="stack-sm" style={{ marginTop: 14 }}>
                     <strong>Foto Area Umum</strong>
-                    <div className="adv-photo-grid">
-                      {pinPhotos
-                        .filter((ph) => !ph.pin_id)
-                        .map((ph) => (
-                          <div className="adv-photo-card" key={ph.id}>
-                            <img src={ph.data_url} alt={ph.caption || 'Foto Area'} />
-                            <div className="adv-photo-meta">
-                              <div>
-                                <span className="small">{ph.caption || 'Dokumentasi Area'}</span>
-                                <small className="muted" style={{ display: 'block' }}>{ph.uploaded_by}</small>
-                              </div>
-                              {isOwner && (
-                                <button
-                                  type="button"
-                                  className="icon-btn danger"
-                                  title="Hapus foto"
-                                  onClick={async () => {
-                                    try {
-                                      await removePhoto(order.id, ph.id);
-                                      toast.info('Foto dihapus');
-                                    } catch (error) {
-                                      toast.error('Gagal menghapus foto', (error as Error).message);
-                                    }
-                                  }}
-                                >
-                                  <Trash2 size={13} />
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                    </div>
+                    <PhotoGrid
+                      photos={pinPhotos.filter((ph) => !ph.pin_id)}
+                      alt="Dokumentasi Area"
+                      canDelete={isOwner}
+                      onDelete={handleDeletePhoto}
+                    />
                   </div>
                 )}
               </section>
@@ -985,38 +917,7 @@ export default function AdvertisingDetailPage() {
                 </div>
                 <Badge tone="indigo">{sketchPhotos.length} sketsa</Badge>
               </div>
-              <div className="adv-photo-grid">
-                {sketchPhotos.map((sk) => (
-                  <div className="adv-photo-card" key={sk.id}>
-                    <img src={sk.data_url} alt={sk.caption || 'Sketsa'} />
-                    <div className="adv-photo-meta">
-                      <div style={{ minWidth: 0 }}>
-                        <span className="small" style={{ display: 'block', fontWeight: 600 }}>{sk.item_label || 'Sketsa Lokasi'}</span>
-                        <small className="muted" style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {sk.caption || sk.uploaded_by}
-                        </small>
-                      </div>
-                      {isOwner && (
-                        <button
-                          type="button"
-                          className="icon-btn danger"
-                          title="Hapus sketsa"
-                          onClick={async () => {
-                            try {
-                              await removePhoto(order.id, sk.id);
-                              toast.info('Sketsa dihapus');
-                            } catch (error) {
-                              toast.error('Gagal menghapus sketsa', (error as Error).message);
-                            }
-                          }}
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
+              <SketchGrid sketches={sketchPhotos} canDelete={isOwner} onDelete={handleDeleteSketch} />
             </section>
           )}
         </div>
@@ -1209,6 +1110,27 @@ export default function AdvertisingDetailPage() {
           </Field>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(confirm)}
+        title={confirm?.title || 'Konfirmasi'}
+        message={confirm?.message}
+        confirmLabel="Hapus"
+        loading={confirmBusy}
+        onClose={() => { if (!confirmBusy) setConfirm(null); }}
+        onConfirm={async () => {
+          if (!confirm) return;
+          setConfirmBusy(true);
+          try {
+            await confirm.run();
+            setConfirm(null);
+          } catch (error) {
+            toast.error('Gagal memproses', (error as Error).message);
+          } finally {
+            setConfirmBusy(false);
+          }
+        }}
+      />
     </div>
   );
 }

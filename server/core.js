@@ -7,7 +7,8 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import multer from 'multer';
-import { query, one } from './db.js';
+import { query, one, getDbMode } from './db.js';
+import { isWaConnected } from './wa-client.js';
 import { getSettings, audit, notify, notifyRoles } from './helpers.js';
 import { addClient, clientCount } from './realtime.js';
 
@@ -15,7 +16,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const rootDir = path.resolve(__dirname, '..');
 export const uploadsDir = path.join(rootDir, 'uploads');
 export const distDir = path.join(rootDir, 'dist');
+export const attendanceUploadsDir = path.join(uploadsDir, 'attendance');
 fs.mkdirSync(uploadsDir, { recursive: true });
+fs.mkdirSync(attendanceUploadsDir, { recursive: true });
 
 export const app = express();
 app.set('trust proxy', 1);
@@ -25,21 +28,144 @@ if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
 }
 const PORT = Number(process.env.PORT || 3000);
 
+// ID build = hash berkas utama hasil `vite build` (dipakai /api/health & deteksi versi).
+const BUILD_ID = (() => {
+  try {
+    const files = fs.readdirSync(path.join(distDir, 'assets'));
+    const main = files.find((name) => /^index-.*\.js$/.test(name));
+    return main ? main.replace(/^index-/, '').replace(/\.js$/, '') : null;
+  } catch {
+    return null;
+  }
+})();
+
 app.disable('x-powered-by');
-app.use(express.json({ limit: '15mb' }));
-app.use(express.urlencoded({ extended: true, limit: '15mb' }));
+
+// ── CORS: whitelist origin (APP_URL + CORS_ORIGINS + origin dev) ────────────
+const APP_ORIGIN = (() => {
+  try { return new URL(process.env.APP_URL || '').origin; } catch { return ''; }
+})();
+const EXTRA_ORIGINS = String(process.env.CORS_ORIGINS || '')
+  .split(',').map((item) => item.trim()).filter(Boolean);
+const DEV_ORIGINS = process.env.NODE_ENV === 'production'
+  ? []
+  : ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:3000', 'http://127.0.0.1:3000'];
+const ALLOWED_ORIGINS = new Set([APP_ORIGIN, ...EXTRA_ORIGINS, ...DEV_ORIGINS].filter(Boolean));
+
 app.use((req, res, next) => {
   const origin = req.headers.origin;
   if (origin) {
-    res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+    if (ALLOWED_ORIGINS.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+    }
   }
   if (req.method === 'OPTIONS') return res.sendStatus(204);
   next();
 });
-app.use('/uploads', express.static(uploadsDir, { maxAge: '7d', fallthrough: true, setHeaders: (res) => res.setHeader('X-Content-Type-Options', 'nosniff') }));
+
+// ── Rate limiter in-memory (tanpa dependensi) ───────────────────────────────
+export function createLimiter({ windowMs, max, message }) {
+  const hits = new Map();
+  const cleanup = setInterval(() => {
+    const now = Date.now();
+    for (const [key, entry] of hits) if (entry.resetAt <= now) hits.delete(key);
+  }, Math.min(windowMs, 60_000));
+  if (typeof cleanup.unref === 'function') cleanup.unref();
+  return (req, res, next) => {
+    const key = req.ip || req.socket?.remoteAddress || 'unknown';
+    const now = Date.now();
+    let entry = hits.get(key);
+    if (!entry || entry.resetAt <= now) {
+      entry = { count: 0, resetAt: now + windowMs };
+      hits.set(key, entry);
+    }
+    entry.count += 1;
+    if (entry.count > max) {
+      res.setHeader('Retry-After', String(Math.max(1, Math.ceil((entry.resetAt - now) / 1000))));
+      return res.status(429).json({ error: message || 'Terlalu banyak permintaan. Coba lagi nanti.' });
+    }
+    return next();
+  };
+}
+export const loginLimiter = createLimiter({
+  windowMs: 10 * 60 * 1000,
+  max: 30,
+  message: 'Terlalu banyak percobaan login. Coba lagi beberapa menit lagi.',
+});
+export const publicLimiter = createLimiter({
+  windowMs: 60 * 1000,
+  max: 120,
+  message: 'Terlalu banyak permintaan ke halaman publik. Coba lagi sebentar.',
+});
+app.use('/api/public', publicLimiter);
+
+app.use(express.json({ limit: '15mb' }));
+app.use(express.urlencoded({ extended: true, limit: '15mb' }));
+
+// ── Cookie sesi (tanpa cookie-parser) ───────────────────────────────────────
+export const COOKIE_NAME = 'reffo_session';
+export function parseCookies(header = '') {
+  const out = {};
+  for (const part of String(header).split(';')) {
+    const index = part.indexOf('=');
+    if (index < 0) continue;
+    const key = part.slice(0, index).trim();
+    if (!key) continue;
+    const value = part.slice(index + 1).trim();
+    try { out[key] = decodeURIComponent(value); } catch { out[key] = value; }
+  }
+  return out;
+}
+function isSecureRequest(req) {
+  if (req.secure) return true;
+  return String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
+}
+function sessionCookieOptions(req) {
+  return {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isSecureRequest(req),
+    path: '/',
+    maxAge: 14 * 24 * 60 * 60 * 1000,
+  };
+}
+export function setSessionCookie(req, res, token) {
+  res.cookie(COOKIE_NAME, token, sessionCookieOptions(req));
+}
+export function clearSessionCookie(req, res) {
+  res.clearCookie(COOKIE_NAME, { ...sessionCookieOptions(req), maxAge: undefined });
+}
+
+// ── Unggahan: gambar publik, berkas sensitif wajib auth ─────────────────────
+const SENSITIVE_EXT = new Set(['.tif', '.tiff', '.psd', '.ai', '.cdr', '.zip', '.rar', '.pdf']);
+function uploadsGuard(req, res, next) {
+  let rel = '';
+  try { rel = decodeURIComponent(req.path || ''); } catch { rel = req.path || ''; }
+
+  // Foto absensi bersifat pribadi: wajib login, hanya admin/owner/super_admin atau pemilik catatan.
+  if (rel.startsWith('/attendance/')) {
+    return auth(req, res, () => {
+      if (['admin', 'owner', 'super_admin'].includes(req.user.role)) return next();
+      const url = `/uploads${rel}`;
+      return one('SELECT id FROM attendance WHERE user_id=? AND (check_in_photo_url=? OR check_out_photo_url=?) LIMIT 1', [req.user.id, url, url])
+        .then((row) => {
+          if (row) return next();
+          return res.status(403).json({ error: 'Foto absensi hanya dapat diakses admin/owner atau pemiliknya.' });
+        })
+        .catch(() => res.status(500).json({ error: 'Gagal memeriksa akses foto.' }));
+    });
+  }
+
+  let ext = '';
+  try { ext = path.extname(rel).toLowerCase(); } catch { ext = ''; }
+  if (!SENSITIVE_EXT.has(ext)) return next();
+  return auth(req, res, next);
+}
+app.use('/uploads', uploadsGuard, express.static(uploadsDir, { maxAge: '7d', fallthrough: true, setHeaders: (res) => res.setHeader('X-Content-Type-Options', 'nosniff') }));
 
 export const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 export const num = (value, fallback = 0) => {
@@ -52,10 +178,17 @@ export const todayStr = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 export const tokenize = (prefix = '') => prefix + crypto.randomBytes(18).toString('hex');
-export const fileUrl = (file) => (file ? `/uploads/${file.filename}` : null);
+export const fileUrl = (file) => {
+  if (!file) return null;
+  const sub = file.destination === attendanceUploadsDir ? 'attendance/' : '';
+  return `/uploads/${sub}${file.filename}`;
+};
 
 const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, uploadsDir),
+  destination: (req, _file, cb) => {
+    const toAttendance = String(req.originalUrl || '').includes('/attendance/clock');
+    cb(null, toAttendance ? attendanceUploadsDir : uploadsDir);
+  },
   filename: (_req, file, cb) => {
     const safe = path.basename(file.originalname).replace(/[^\w.\-]+/g, '-').slice(-80);
     cb(null, `${Date.now()}-${crypto.randomBytes(4).toString('hex')}-${safe}`);
@@ -98,7 +231,9 @@ export function signUser(user) {
 export function auth(req, res, next) {
   try {
     const header = req.headers.authorization || '';
-    const token = header.startsWith('Bearer ') ? header.slice(7) : (req.query.token || '');
+    const bearer = header.startsWith('Bearer ') ? header.slice(7) : '';
+    const cookieToken = parseCookies(req.headers.cookie || '')[COOKIE_NAME] || '';
+    const token = bearer || cookieToken;
     if (!token) return res.status(401).json({ error: 'Silakan login terlebih dahulu.' });
     req.user = jwt.verify(token, JWT_SECRET);
     next();
@@ -123,26 +258,35 @@ export function allowExact(...roles) {
   };
 }
 
-export function canDownloadInternal(role) {
-  return role !== 'desainer' || true;
-}
-
 function sanitizeUser(user) {
   const { password, ...rest } = user;
   return rest;
 }
 
+export function assertProductionSecret() {
+  if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
+    throw new Error('JWT_SECRET wajib diset di .env saat NODE_ENV=production.');
+  }
+}
+
 // ── AUTH ────────────────────────────────────────────────────────────────────
-app.post('/api/auth/login', ah(async (req, res) => {
+app.post('/api/auth/login', loginLimiter, ah(async (req, res) => {
   const { email, password } = req.body || {};
   if (!email || !password) return res.status(400).json({ error: 'Email dan password wajib diisi.' });
   const user = await one('SELECT * FROM users WHERE email=? AND active=1', [String(email).trim().toLowerCase()]);
   if (!user || !bcrypt.compareSync(password, user.password)) {
     return res.status(401).json({ error: 'Email atau password salah.' });
   }
+  const token = signUser(user);
+  setSessionCookie(req, res, token);
   await audit({ user }, 'login', 'auth', user.id, `${user.name} login`);
-  res.json({ token: signUser(user), user: sanitizeUser(user) });
+  res.json({ token, user: sanitizeUser(user) });
 }));
+
+app.post('/api/auth/logout', (req, res) => {
+  clearSessionCookie(req, res);
+  res.json({ ok: true });
+});
 
 app.get('/api/auth/me', auth, ah(async (req, res) => {
   const user = await one('SELECT id,name,email,role,phone,base_salary,active,created_at FROM users WHERE id=?', [req.user.id]);
@@ -162,10 +306,10 @@ app.post('/api/auth/password', auth, ah(async (req, res) => {
   res.json({ ok: true });
 }));
 
-app.get('/api/events', ah(async (req, res) => {
+app.get('/api/events', (req, res) => {
   let user;
   try {
-    user = jwt.verify(String(req.query.token || ''), JWT_SECRET);
+    user = jwt.verify(parseCookies(req.headers.cookie || '')[COOKIE_NAME] || '', JWT_SECRET);
   } catch {
     return res.status(401).end();
   }
@@ -177,9 +321,17 @@ app.get('/api/events', ah(async (req, res) => {
   });
   const remove = addClient(res, user);
   req.on('close', remove);
-}));
+});
 
-app.get('/api/health', (_req, res) => res.json({ ok: true, realtime_clients: clientCount(), time: new Date().toISOString() }));
+app.get('/api/health', (_req, res) => res.json({
+  ok: true,
+  build: BUILD_ID,
+  db_mode: getDbMode(),
+  realtime_clients: clientCount(),
+  wa_connected: isWaConnected(),
+  uptime_seconds: Math.round(process.uptime()),
+  time: new Date().toISOString(),
+}));
 
 app.get('/api/public/settings', ah(async (_req, res) => {
   const settings = await getSettings();
@@ -545,7 +697,20 @@ app.post('/api/upload', auth, upload.single('file'), ah(async (req, res) => {
 }));
 
 export async function startServer() {
-  await new Promise((resolve) => app.listen(PORT, '0.0.0.0', resolve));
+  assertProductionSecret();
+  await new Promise((resolve, reject) => {
+    const server = app.listen(PORT, '0.0.0.0', () => resolve(server));
+    server.on('error', (error) => {
+      if (error.code === 'EADDRINUSE') {
+        reject(Object.assign(
+          new Error(`Port ${PORT} sudah dipakai proses lain. Hentikan proses tersebut atau ubah PORT di .env.`),
+          { status: 409 },
+        ));
+        return;
+      }
+      reject(error);
+    });
+  });
   console.log(`\n  Reffo Digital Printing API  →  http://0.0.0.0:${PORT}`);
   console.log(`  Mode: ${process.env.NODE_ENV || 'development'}  |  Realtime SSE aktif\n`);
   return app;

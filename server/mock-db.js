@@ -345,16 +345,16 @@ function createInitialState() {
   );
 
   const order5 = insertOrder(
-    { no_nota: 'INV-260201-005', customer_id: 3, designer_id: 4, operator_id: 5, status: 'proses_cetak', payment_status: 'dp', design_status: 'siap_cetak', paid: 500000, due_days: 2, deadline_days: 1, created_days: -4, created_hour: 9, notes: 'Spanduk toko dan stiker promo.', design_brief: 'Spanduk promo akhir tahun, warna merah kuning.', approval_token: 'acc-demo-berkah-005', approved_name: 'Ahmad Fauzi', approved_at: dt(-2, 10) },
+    { no_nota: 'INV-260201-005', customer_id: 3, designer_id: 4, operator_id: 5, status: 'antrean_cetak', payment_status: 'dp', design_status: 'siap_cetak', paid: 500000, due_days: 2, deadline_days: 1, created_days: -4, created_hour: 9, notes: 'Spanduk toko dan stiker promo.', design_brief: 'Spanduk promo akhir tahun, warna merah kuning.', approval_token: 'acc-demo-berkah-005', approved_name: 'Ahmad Fauzi', approved_at: dt(-2, 10) },
     [
-      { product: 'Flexi Banner 280gr', name: 'Spanduk Promo Akhir Tahun', finishing: 'Mata Ikan + Selongsong', width: 3, height: 1.5, qty: 1, status: 'proses_cetak', preview: '/uploads/demo-preview-1.png', file: '/uploads/demo-cetak-berkah.tif', printed_qty: 0 },
-      { product: 'Sticker Vinyl', name: 'Sticker Promo Kemasan', finishing: 'Potong Press', width: 0.5, height: 0.5, qty: 10, status: 'proses_cetak', preview: '/uploads/demo-preview-2.png', file: '/uploads/demo-cetak-berkah.tif', printed_qty: 0 },
+      { product: 'Flexi Banner 280gr', name: 'Spanduk Promo Akhir Tahun', finishing: 'Mata Ikan + Selongsong', width: 3, height: 1.5, qty: 1, status: 'antrean_cetak', preview: '/uploads/demo-preview-1.png', file: '/uploads/demo-cetak-berkah.tif', printed_qty: 0 },
+      { product: 'Sticker Vinyl', name: 'Sticker Promo Kemasan', finishing: 'Potong Press', width: 0.5, height: 0.5, qty: 10, status: 'antrean_cetak', preview: '/uploads/demo-preview-2.png', file: '/uploads/demo-cetak-berkah.tif', printed_qty: 0 },
     ],
     [
       { stage: 'order', title: 'Order dibuat', desc: 'DP Rp500.000 diterima', actor: 'Admin Produksi', days: -4, hour: 9 },
       { stage: 'desain', title: 'Desain disetujui', desc: 'ACC pelanggan', actor: 'Ahmad Fauzi', days: -2, hour: 10 },
       { stage: 'cetak', title: 'Order diterima operator', desc: 'File TIF berhasil diunduh', actor: 'Raka Operator', days: -1, hour: 8 },
-      { stage: 'cetak', title: 'Proses cetak dimulai', desc: 'Grup CETAK-260201-001 masuk mesin', actor: 'Raka Operator', days: 0, hour: 8 },
+      { stage: 'cetak', title: 'Menunggu proses cetak', desc: 'Grup CETAK-260201-001 siap diproses di mesin', actor: 'Raka Operator', days: 0, hour: 8 },
     ],
     [{ amount: 500000, method: 'Tunai', days: -4, note: 'DP' }],
   );
@@ -364,7 +364,7 @@ function createInitialState() {
     name: 'Spanduk & Stiker Berkah',
     material_id: 3,
     operator_id: 5,
-    status: 'proses',
+    status: 'menunggu',
     total_netto_m2: 10.5,
     total_used_m2: 12.6,
     notes: 'Gabungan bahan flexi + sticker',

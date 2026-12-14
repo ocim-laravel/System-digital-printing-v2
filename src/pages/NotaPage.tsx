@@ -1,6 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import QRCode from 'qrcode';
+type QrEncoder = { toDataURL: (text: string, options?: Record<string, unknown>) => Promise<string> };
+let qrPromise: Promise<QrEncoder> | null = null;
+const loadQr = (): Promise<QrEncoder> => {
+  if (!qrPromise) {
+    qrPromise = import('qrcode').then((mod) => (mod as unknown as { default?: QrEncoder }).default ?? (mod as unknown as QrEncoder));
+  }
+  return qrPromise;
+};
 import {
   ArrowLeft, Bell, Download, ExternalLink, Mail, MapPin, MessageCircle, Phone, Printer,
   QrCode, ReceiptText, Send,
@@ -77,9 +84,12 @@ export default function NotaPage() {
       setKasirQrUrl('');
       return;
     }
-    QRCode.toDataURL(order.no_nota, { width: 160, margin: 1 })
-      .then((url) => setKasirQrUrl(url))
-      .catch(() => setKasirQrUrl(''));
+    let cancelled = false;
+    loadQr()
+      .then((qr) => qr.toDataURL(order.no_nota, { width: 160, margin: 1 }))
+      .then((url) => { if (!cancelled) setKasirQrUrl(url); })
+      .catch(() => { if (!cancelled) setKasirQrUrl(''); });
+    return () => { cancelled = true; };
   }, [order?.no_nota]);
 
   if (loading) return <PageLoader label="Menyiapkan nota..." />;
