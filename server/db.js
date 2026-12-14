@@ -618,6 +618,10 @@ export async function initDatabase() {
         );
       }
     }
+    // Bersihkan teks pengingat lama (beremoji) agar template profesional sesuai gaya default berlaku.
+    await p.execute(
+      "UPDATE settings SET value='' WHERE setting_key='wa_auto_due_template' AND value LIKE '%Halo *{nama}*%' AND value LIKE '%Detail nota:%' AND value LIKE '%Jika sudah melakukan pembayaran, mohon abaikan pesan ini.%'",
+    ).catch(() => {});
     return { database: DB_NAME };
   } catch (error) {
     console.warn(`[AI Studio] MySQL not connected (${error.code || error.message}) — using in-memory demo database`);
@@ -744,7 +748,7 @@ const defaultSettings = {
   attendance_office_label: '',
   attendance_gps_required: '1',
   attendance_accuracy_max_m: '100',
-  wa_auto_due_template: 'Halo *{nama}* 👋\nKami ingin mengingatkan tagihan nota *{no_nota}* jatuh tempo pada *{jatuh_tempo}*.\nTotal: {total}\nDibayar: {dibayar}\nSisa tagihan: *{sisa}*\n\nDetail nota:\n{link_nota}\n\nJika sudah melakukan pembayaran, mohon abaikan pesan ini.',
+  wa_auto_due_template: '',
 };
 
 const hash = (value) => bcrypt.hashSync(value, 10);

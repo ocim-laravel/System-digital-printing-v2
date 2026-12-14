@@ -12,6 +12,7 @@ module.exports = {
       env: {
         NODE_ENV: 'production',
         PORT: 3000,
+        TZ: 'Asia/Jakarta',
       },
       out_file: './logs/pm2-out.log',
       error_file: './logs/pm2-error.log',

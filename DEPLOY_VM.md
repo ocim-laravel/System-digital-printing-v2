@@ -108,11 +108,19 @@ Setiap kali ada perubahan kode baru yang sudah di-push ke GitHub, perbarui VM de
 
 ```bash
 cd /var/www/reffo-printing
+# disarankan: script resmi (fetch, pull --ff-only, npm install bila perlu, build, restart, cek health)
+bash deploy/sync-github.sh -y
+
+# atau manual:
 git pull
 npm install
 npm run build
 pm2 restart reffo-printing
 ```
+
+- **Backup dulu** bila update menyentuh skema/seeder: `mysqldump -u reffo -p DB-reffo_digital_printing > backup-$(date +%F).sql` dan catat hash commit lama untuk rollback.
+- `ecosystem.config.cjs` sudah mengatur `TZ=Asia/Jakarta`; setelah `pm2 restart` jam absensi/produksi mengikuti WIB.
+- Setelah update, pastikan **Pengaturan Super Admin → URL aplikasi** (`settings.app_url`) berisi alamat/domain asli, bukan `localhost`.
 - Jika tidak ada penambahan paket baru di `package.json`, langkah `npm install` boleh dilewati.
 - Data berikut **tetap aman** saat update via `git pull`:
   - Database **MySQL** (`DB-reffo_digital_printing`)
