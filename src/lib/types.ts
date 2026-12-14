@@ -427,6 +427,27 @@ export interface DueReminderSettings {
   wa_auto_due_template: string;
 }
 
+export interface WaTemplate {
+  id: number;
+  template_type: string;
+  style: 'formal' | 'santai';
+  name: string;
+  body: string;
+  is_active: number;
+  is_system: number;
+  updated_at?: string | null;
+}
+
+export interface WaTemplateMeta {
+  types: Array<{ key: string; label: string }>;
+  styles: Array<{ key: string; label: string }>;
+  default_style: 'formal' | 'santai';
+  app_url: string;
+  app_url_warning: string;
+  company_name: string;
+  wa_signature: string;
+}
+
 export interface DueReminderCandidate {
   id: number;
   no_nota: string;

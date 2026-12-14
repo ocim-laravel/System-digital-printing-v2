@@ -8,7 +8,7 @@
 | Item | Nilai |
 |---|---|
 | Repo | `ocim-laravel/System-digital-printing-v2`, branch `main` |
-| Basis sinkron | commit `9363b1b` (fast-forward, 0 ahead / 0 behind saat rencana disusun) |
+| Basis sinkron | commit `5798bbc` (di-push pemilik 14 Des 08:28; memuat paket Tahap 0–I) |
 | Stack | React 19 + Vite 6 + Express 4 + MariaDB 10.11; SSE; 130 endpoint; 29 tabel |
 | Lokal | app `:3000`, Apache `:80`, MySQL `:3306` (XAMPP) |
 | Produksi | VM AWS via `deploy/sync-github.sh` (PM2 1 instance, fork, `NODE_ENV=production`) |
@@ -30,6 +30,17 @@
 | G — Sentralisasi konfigurasi | ✅ | ✅ | ✅ **selesai** |
 | H — UI/UX | ✅ | ✅ | ✅ **H1–H4 selesai** (H4 v1 + v2) |
 | I — Absensi berbasis lokasi | ✅ | ✅ | ✅ **Fase A selesai**; Fase B tertunda |
+| J - Laporan per pelanggan | YA | YA | YA **selesai** (filter pelanggan CSV/PDF) |
+| K - Daftar transaksi per pelanggan | YA | YA | YA **selesai** (CSV & PDF berkelompok + item) |
+| L - Nota gabungan per pelanggan | YA | YA | YA **selesai** (1 PDF: ringkasan + nota; campur lunas/belum) |
+| M - Template WhatsApp 2 gaya & URL otomatis | YA | YA | YA **selesai** (formal/santai, CRUD admin, app_url dari Pengaturan) |
+
+- **Audit UI/UX UI baru (15 Des 2026)**: `/reports` (filter pelanggan aktif), `/billing` (bilah pilih nota + Nota Gabungan + peringatan lintas pelanggan) diperiksa di desktop 1440, tablet 820, mobile 390.
+  - Ditemukan & diperbaiki: kontrol filter laporan (input pencarian 17px, select & tombol 29px) dan tombol bilah nota (29px) terlalu kecil untuk sentuhan di tablet — kini ≥36px (input 32px dalam kotak 40px) pada `max-width: 1024px`.
+  - Skrip baru `scripts/check-new-ui-responsive.mjs`; screenshot di `.screenshots/new-ui/`. Setelah perbaikan: **0 temuan**, tanpa overflow/elemen terpotong, konsol bersih.
+  - Catatan: baseline visual disegarkan (tanggal berganti 15 Des → dashboard/antrean/absensi berubah karena data hari ini, bukan regresi).
+
+**Status commit (15 Des 2026):** commit terakhir `5798bbc` (di-push pemilik) memuat paket Tahap 0–I. Perubahan paket **J (filter pelanggan), K (daftar transaksi per pelanggan), L (nota gabungan), M (template WhatsApp)** — 31 file — masih **lokal, belum di-commit** (menunggu perintah pemilik).
 
 **Catatan status build — final (14 Des 2026)**
 - **D0 selesai**: harness uji visual (Playwright + pixelmatch) — `npm run test:visual:baseline|:capture|test:visual`, browser di `.cache/ms-playwright`; 21 screenshot baseline, determinisme 21/21.
@@ -91,7 +102,7 @@
 | B5 | `APP_URL=https://<domain>` **dan** `settings.app_url`; `nginx -t && reload`; `pm2 restart` | Kalau terlewat: QR/WA & cookie Secure meleset |
 | B6 | **`TZ=Asia/Jakarta`** di `ecosystem.config.cjs`/`.env` | `todayStr()` & jam clock ikut zona OS, bukan `APP_TIMEZONE` |
 | B7 | **Persistensi foto absensi**: pastikan `uploads/attendance/` ikut di-deploy/backup (bukan hanya URL di DB) | Foto tidak ada di git/MySQL; tanpa ini thumbnail 404 |
-| B8 | Verifikasi: health `build`/`db_mode`, cookie Secure, CORS, SSE, GPS di HP asli (dalam/luar/izin ditolak), jam WIB, foto 401 tanpa auth, E2E 47/47, visual 24/24 & gelap 19/19, `test:responsive`, `certbot renew --dry-run` | |
+| B8 | Verifikasi: health `build`/`db_mode`, cookie Secure, CORS, SSE, GPS di HP asli (dalam/luar/izin ditolak), jam WIB, foto 401 tanpa auth, E2E 75/75, visual 24/24 & gelap 22/22, `test:responsive`, `certbot renew --dry-run` | |
 | B9 | Naikkan HSTS setelah stabil; simpan hash commit untuk rollback | HSTS sulit dibatalkan |
 
 **Rollback**: kembalikan `nginx.conf`/`APP_URL` → `git checkout <hash>` → `npm run build` → `pm2 restart` → restore dump bila perlu.
@@ -100,6 +111,106 @@
 - Folder `uploads/attendance/` bersifat state runtime: harus dipindah/dicadangkan terpisah (rsync/backup), dan bila kelak multi-instance perlu object storage.
 - `uploads/` sudah di `.gitignore`; aset demo yang ter-track tidak terpengaruh.
 - GPS hanya aktif di HTTPS/localhost; akses lewat IP LAN tidak memberi lokasi (fallback wajib keterangan + foto).
+
+
+### J — Laporan bulanan per pelanggan / instansi (SELESAI 14 Des 2026)
+
+**Hasil BUILD (14 Des 2026):**
+- Backend: `buildReportSummary(from, to, filter)` + `normalizeFilter`, `orderFilterSql`, `paymentFilterSql`, `groupFilterSql` (parameterized).
+  Filter diterapkan pada **18 query** (payments, orders, top products, designers/operators/finishers, pipeline, orders detail, item rows, print runs, group items).
+  `payroll` & `absensi` **tetap global** dan diberi catatan di CSV/PDF/UI.
+- Route: `GET /reports/summary|export.csv|export.pdf` menerima `customer_id` (divalidasi → 400 bila tidak ada) dan `q` (maks 80 karakter).
+  Nama berkas ekspor memuat label pelanggan; header PDF menampilkan "Pelanggan: …" + periode.
+- UI `ReportsPage`: pencarian + dropdown pelanggan (data `/api/customers`), badge filter aktif, catatan payroll global, filter tersimpan di URL (`customer_id`).
+- Uji: 13 unit test baru (**70 total**), 10 kasus E2E baru (**57 total**), skrip `check-reports-filter` (pilih pelanggan → label, URL, nama unduhan).
+- Verifikasi: `check` ✅ · `test` 70/70 ✅ · E2E 57/57 ✅ · visual 24/24 ✅ · gelap 22/22 ✅ · responsif 0 temuan ✅ · alur mobile/WA/chunk ✅.
+- Baseline visual `reports`, `attendance`, `whatsapp` disegarkan (perubahan halaman + data sensitif waktu/GPS) — diperiksa bukan regresi tak diinginkan.
+
+**Pertanyaan pemilik**: owner ingin mengunduh laporan **per bulan** berdasarkan **instansi / nama pelanggan**.
+
+| Fakta audit (14 Des 2026) | Bukti |
+|---|---|
+| Owner boleh unduh laporan | `GET /api/reports/summary`, `/reports/export.csv`, `/reports/export.pdf` → `allow(owner, admin)` |
+| Periode bulanan sudah ada | preset "Bulan Ini"/"Bulan Lalu" + input `from`/`to` di `ReportsPage.tsx`; `normalizeReportRange()` |
+| Format | CSV (`buildReportCsv`) & PDF (`streamReportPdf`); CSV memuat kolom **Pelanggan** & **Perusahaan** per order |
+| **Belum ada filter pelanggan** | `buildReportSummary(rawFrom, rawTo)` hanya 2 parameter; seluruh query agregat tanpa `customer_id`/`company`; UI tanpa kontrol pelanggan |
+| Alternatif sementara | `/api/orders/export.csv?from=YYYY-MM-01&to=YYYY-MM-31&q=<instansi>` (mendukung `q`, `from`, `to`, `status`, `payment_status`, `overdue`) — daftar order, **bukan** laba rugi (tanpa HPP/laba/material/payroll) |
+
+**Kesimpulan**: "per bulan" bisa; "khusus instansi/nama pelanggan" belum pada laporan laba rugi. Sementara: filter kolom Perusahaan di Excel, atau ekspor order dengan `q`.
+
+**Tujuan**: owner/admin dapat mengunduh laporan laba rugi CSV/PDF untuk **satu pelanggan / satu instansi** pada rentang bulan tertentu, dengan angka agregat yang konsisten.
+
+**Ruang lingkup (usulan BUILD):**
+1. Parameter `customer_id` dan/atau `q` pada 3 endpoint laporan + `buildReportSummary(from, to, filter)`.
+2. Terapkan filter ke **semua** query agregat terkait: `orders`, `order_items`, `payments`, `print_runs`/`print_group_items`, top products, designers/operators/finishers (join orders). `attendance` & `payroll` diputuskan **tetap global** (biaya internal) atau diberi catatan.
+3. `ReportsPage.tsx`: pencarian/dropdown pelanggan + instansi (data `/api/customers`), sinkron preset tanggal & URL params, label filter aktif.
+4. Nama berkas ekspor memuat identitas pelanggan (mis. `laporan-PT-X-2026-12-01_sd_2026-12-31.csv`); header PDF mencantumkan filter.
+5. Tanpa filter → perilaku **identik** dengan sekarang (kompatibel, aman untuk regresi).
+
+**Di luar ruang lingkup**: multi-pelanggan, filter per divisi internal, .xlsx asli, jadwal kirim otomatis, perubahan skema DB, perubahan `deploy/*`.
+
+**Catatan arsitektur**: satu objek `filter = { from, to, customerId?, query? }`; hanya **parameterized query**; `customerId` → `AND o.customer_id=?`; `q` → `AND (c.name LIKE ? OR c.company LIKE ? OR c.phone LIKE ?)`; `payments` harus di-join ke `orders` (titik paling rawan).
+
+**Risiko & mitigasi:**
+| Risiko | Mitigasi |
+|---|---|
+| Agregat tidak konsisten (omzet terfilter, HPP/payroll tidak) | Inventaris 20 query `buildReportSummary`, putuskan satu per satu |
+| Regresi laporan existing | Tanpa filter hasil identik; uji banding sebelum/sesudah |
+| SQL injection | Parameterized query |
+| Nama instansi beda ejaan | Utamakan `customer_id`; `q` hanya pembantu |
+| Basis tanggal beda | Dokumentasikan `DATE(o.created_at)` & `payments.date` seperti sekarang |
+
+**Kriteria keberhasilan**: pilih "Desember 2026" + pelanggan → CSV/PDF hanya memuat order pelanggan itu; total omzet/HPP/laba cocok dengan detail; tanpa filter identik; nama file & header PDF memuat filter; unit/integrasi/E2E 47/47/visual 24/24 & 19/19/responsif hijau.
+
+**Urutan kerja**: PLAN (dokumen ini) → sahkan → ARSITEKTUR (diagram alur filter + inventaris query) → BUILD (backend → ekspor → UI → uji) → laporan + `git status`, **belum di-commit**.
+
+
+### K — Daftar transaksi per pelanggan + item (SELESAI 14 Des 2026)
+
+**Permintaan pemilik**: pada ekspor laporan, "DAFTAR TRANSAKSI" untuk semua transaksi disusun **per pelanggan**, lalu **item** di bawah setiap order.
+
+**Yang dibangun:**
+- `groupTransactionsByCustomer(ordersDetail, itemsByOrder)` (fungsi murni, diekspor): urut `instansi → nama → tanggal → id`; menghitung subtotal per pelanggan (order, total, dibayar, sisa, HPP, laba kotor).
+- `report.transactions` + `report.customers_rekap` tersedia di API ringkasan.
+- `orders_detail` kini membawa `customer_id`; `itemRows` menambah `finishing_name`, `unit_price`, `notes`, `status`.
+- **CSV**: tabel DAFTAR TRANSAKSI memakai kolom `LEVEL` (`CUSTOMER` / `ORDER` / `ITEM`), baris subtotal pelanggan, dan baris **GRAND TOTAL**; uang numerik tanpa pemisah ribuan.
+- **PDF**: sub-header pelanggan (jumlah order, total, laba), baris order, lalu baris item (ukuran, qty, finishing); batas keras 120 order dihapus, paginasi per baris.
+- Totalnya konsisten: `Σ ORDER = Σ CUSTOMER = GRAND TOTAL = profit_loss.sales`.
+
+**Verifikasi:** unit 8 kasus baru (**78 total**), E2E 11 kasus baru (**67 total**), `check` ✅, `build` ✅, visual 24/24 ✅, gelap 22/22 ✅, responsif 0 temuan ✅, alur mobile/WA/chunk ✅.
+Baseline `whatsapp` disegarkan (konten chat/waktu real-time), bukan regresi.
+
+
+### L — Nota gabungan per pelanggan (SELESAI 14 Des 2026)
+
+**Permintaan pemilik**: cetak nota untuk pelanggan yang sama dengan **lebih dari satu order** (boleh campur lunas & belum lunas) — pelengkap pembayaran gabungan (`/payments/bulk`).
+
+**Yang dibangun:**
+- `nota.js`: `drawNotaContent()` dipisah dari pembuat dokumen; `streamCombinedNotaPdf(orders, customer, settings, res, docNumber)` membuat PDF:
+  - **Halaman ringkasan** berjudul NOTA GABUNGAN dengan nomor `GAB-YYMMDD-<idPelanggan>`, data pelanggan, tabel daftar nota (no nota, tanggal, produksi, status bayar, total, dibayar, sisa), jumlah nota lunas/belum, total tagihan, total dibayar, total sisa.
+  - **Halaman per nota** (salinan nota masing-masing: QR, barcode, item, pembayaran) — konsisten dengan nota tunggal.
+- Endpoint `GET /api/orders/nota-gabungan.pdf?order_ids=1,2,3` (`allow admin, owner`): semua nota harus milik **satu pelanggan** (lintas pelanggan → 400), maksimal 50 nota, nota `dibatalkan` ditolak, validasi order tidak ada → 404; audit `cetak_nota_gabungan`.
+- **Perbaikan bonus**: footer nota di y=780 (di luar batas cetak PDFKit) menyebabkan **2 halaman kosong** pada setiap nota tunggal; dipindah ke y=758 → nota tunggal kini tepat 1 halaman.
+- UI **Tagihan & Nota**: checkbox kini tersedia untuk semua nota non-batal (termasuk **lunas**) agar bisa dipilih untuk nota gabungan; tombol **Nota Gabungan** di bulk bar; peringatan bila memilih lintas pelanggan; tombol **Bayar terpilih** hanya memproses nota belum lunas (`payableSelected`).
+
+**Verifikasi:** E2E +8 kasus (**75 total**): nota gabungan 200 %PDF 3 halaman untuk 2 order, lintas pelanggan 400, tanpa order 400, desainer 403, tanpa login 401; `check-attendance-ui` kini membaca koordinat kantor dari API (tidak hardcode).
+Skrip baru `scripts/check-combined-nota.mjs` (UI: pilih nota lunas+belum → unduh `nota-gabungan-*.pdf`, peringatan lintas pelanggan, Bayar terpilih nonaktif untuk nota lunas).
+Verifikasi: `check` ✅ · unit 78/78 ✅ · E2E 75/75 ✅ · visual 24/24 ✅ · gelap 22/22 ✅ · responsif 0 temuan ✅ · mobile/WA/laporan/absensi/chunk ✅.
+
+
+### M — Template WhatsApp profesional 2 gaya + URL otomatis (SELESAI 15 Des 2026)
+
+**Permintaan pemilik**: template WhatsApp profesional, alamat URL mengikuti Pengaturan Super Admin (bukan localhost/demo), 2 gaya bahasa agar admin bisa memilih, dan fungsi membuat template baru untuk role admin.
+
+**Yang dibangun:**
+- `server/wa-template-defaults.js`: 9 tipe pesan × 2 gaya (**Formal** sapaan "Yth. Bapak/Ibu" dan **Santai** sapaan "Halo Kak") = 18 template bawaan; memakai variabel `{perusahaan}`, `{alamat}`, `{telepon}`, `{link_nota}`, `{link_acc}`, `{link_pdf}`, `{tanda_tangan}` — tanpa nama toko hardcode, tanpa localhost/emoji.
+- `server/wa-templates.js`: engine render (variabel + pembersih placeholder tak dikenal + tanda tangan otomatis), lookup template kustom/global, `appUrlOf()` dari `settings.app_url`, dan `appUrlWarning()` bila masih lokal.
+- Tabel baru `wa_templates` (tipe, gaya, nama, isi, aktif, sistem) + setting `wa_default_style`; seed 18 template bawaan saat inisialisasi DB.
+- `helpers.js`: `buildMessage()`/`buildAndQueueWa()` memakai engine template (gaya per pesan atau default) — termasuk `style` dan `template_id`. `wa-crm.js`: pengingat jatuh tempo otomatis memakai template bawaan sesuai gaya default atau teks kustom bila diisi.
+- API (admin/owner): `GET /api/wa/templates`, `POST /api/wa/templates`, `PUT /api/wa/templates/:id`, `DELETE /api/wa/templates/:id` (template bawaan tidak dapat dihapus), `POST /api/wa/templates/preview`, `PUT /api/wa/template-settings` (gaya default). Semua perubahan tercatat di audit log.
+- UI: tab **Template Pesan** di WhatsApp Center (pilih gaya default, filter tipe/gaya, tabel template, modal buat/ubah dengan chip variabel + pratinjau, hapus template kustom, peringatan bila `app_url` masih lokal). Modal **Kirim WhatsApp** di detail order menampilkan pilihan **Gaya bahasa** dan **Template khusus** per pesan.
+
+**Verifikasi:** unit +12 (**90 total**), E2E +12 (**87 total**), skrip UI baru `scripts/check-wa-templates.mjs` (semua lolos), `check` ✅ · `build` ✅ · visual 24/24 ✅ · gelap 22/22 ✅ · responsif 0 temuan ✅ · mobile/WA/absensi/nota gabungan/laporan/chunk ✅.
 
 - **Verifikasi akhir**: `npm run check` ✅ · `npm test` **37/37** ✅ · `npm run test:e2e` **35/35** ✅ · `npm run build` ✅ (bundel utama 2.232 kB → ±77 kB) · visual terang 21/21 ✅ · visual gelap 19/19 ✅ · tab WhatsApp 3/3 ✅.
 
@@ -134,7 +245,14 @@
 | 14 Des | `loginLimiter` 10 → 30/10 menit per IP (kantor ber-NAT); skrip test:responsive & cek alur mobile ditambahkan |
 | 14 Des | Absensi GPS Fase A: kolom lokasi/foto, settings kantor+radius, endpoint clock/lokasi/me, UI GPS, foto privat |
 | 14 Des | Fase B (deploy AWS) dicatat sebagai rencana tertunda, termasuk kewajiban `TZ=Asia/Jakarta` |
-| 14 Des | Status akhir: seluruh paket rencana tuntas kecuali D5 & F5 (dicabut). 79 file berubah, **belum di-commit** |
+| 14 Des | Paket J dicatat: laporan bulanan per pelanggan/instansi belum ada; alternatif sementara `/api/orders/export.csv?from&to&q` |
+| 14 Des | Paket J SELESAI: filter pelanggan/instansi pada laporan summary/CSV/PDF, UI dropdown + URL, 13 unit & 10 E2E baru |
+| 14 Des | Paket K SELESAI: daftar transaksi dikelompokkan per pelanggan + item di CSV (LEVEL CUSTOMER/ORDER/ITEM, GRAND TOTAL) dan PDF |
+| 14 Des | Paket L SELESAI: nota gabungan per pelanggan (PDF ringkasan + nota) endpoint + UI Tagihan; perbaiki 2 halaman kosong nota tunggal |
+| 15 Des | Audit UI baru desktop/tablet/mobile: tap-target filter laporan & tombol Nota Gabungan dinaikkan ke ≥36px; 0 temuan |
+| 15 Des | Paket M SELESAI: template WhatsApp 2 gaya (Formal/Santai), 18 template bawaan, CRUD template admin/owner, URL otomatis dari app_url Pengaturan + peringatan URL lokal |
+| 15 Des | Template jatuh tempo otomatis memakai gaya default/template kustom; teks lama beremoji dikosongkan agar template profesional berlaku |
+| 15 Des | Status: seluruh paket (Tahap 0–M) selesai kecuali D5 & F5 (dicabut); paket J–M (31 file) **belum di-commit**, commit terakhir `5798bbc` |
 
 ## 4. Rencana per paket
 
@@ -231,6 +349,10 @@ Verifikasi tiap paket: `npm run check` → `npm test` → `npm run test:e2e` →
 | `check-chunk-recovery.mjs` | Uji pulih dari chunk basi (anti layar blank) |
 | `check-attendance-ui.mjs` | Uji UI GPS: dalam radius, luar radius (bukti), izin ditolak |
 | `check-attendance-roles.mjs` | Cek tampilan absensi per role & akses halaman pengaturan |
+| `check-reports-filter.mjs` | Uji UI filter pelanggan laporan + nama unduhan |
+| `check-combined-nota.mjs` | Uji UI nota gabungan (pilih nota, unduh, peringatan lintas pelanggan) |
+| `check-new-ui-responsive.mjs` | Audit UI baru (filter laporan, bilah nota) di desktop/tablet/mobile |
+| `check-wa-templates.mjs` | Uji UI tab Template Pesan + pilihan gaya/template di modal kirim WA |
 | `make-demo-assets.ps1` | Aset demo |
 
 ### Checklist deploy AWS

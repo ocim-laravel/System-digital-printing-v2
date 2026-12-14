@@ -5,6 +5,7 @@ import {
 } from './helpers.js';
 import { isWaConnected, sendWaText, sendWaDocument } from './wa-client.js';
 import { generateNotaPdfBuffer } from './nota.js';
+import { buildTemplateVars, renderTemplateBody, defaultTemplateFor, normalizeStyle } from './wa-templates.js';
 
 let schedulerHandle = null;
 let schedulerRunning = false;
@@ -244,25 +245,28 @@ function todayLocalStr() {
 }
 
 export function formatAutoDueMessage(order, settings) {
-  const remaining = Math.max(0, Number(order.total) - Number(order.paid));
-  const base = appUrl(settings);
-  const linkNota = `${base}/self/c/${order.customer_token}`;
-  const company = settings.company_name || 'Reffo Digital Printing';
-  const sig = settings.wa_signature ? `\n\n${settings.wa_signature}\n— ${company}` : `\n\n— ${company}`;
-  const tpl = settings.wa_auto_due_template
-    || 'Halo *{nama}* 👋\nKami ingin mengingatkan tagihan nota *{no_nota}* jatuh tempo pada *{jatuh_tempo}*.\nTotal: {total}\nDibayar: {dibayar}\nSisa tagihan: *{sisa}*\n\nDetail nota:\n{link_nota}\n\nJika sudah melakukan pembayaran, mohon abaikan pesan ini.';
+  const vars = buildTemplateVars({
+    order: {
+      id: order.id,
+      no_nota: order.no_nota,
+      total: order.total,
+      paid: order.paid,
+      due_date: order.due_date,
+      customer_name: order.customer_name,
+      customer_token: order.customer_token,
+      approval_token: order.approval_token,
+    },
+    customer: { name: order.customer_name, access_token: order.customer_token },
+    settings,
+  });
 
-  const body = tpl
-    .replaceAll('{nama}', order.customer_name || 'Pelanggan')
-    .replaceAll('{no_nota}', order.no_nota || '-')
-    .replaceAll('{total}', rp(order.total))
-    .replaceAll('{dibayar}', rp(order.paid))
-    .replaceAll('{sisa}', rp(remaining))
-    .replaceAll('{jatuh_tempo}', String(order.due_date || '-').slice(0, 10))
-    .replaceAll('{link_nota}', linkNota)
-    .replaceAll('{perusahaan}', company);
+  // Template kustom dari Pengaturan Otomasi (bila diisi admin) dipakai lebih dulu.
+  const custom = String(settings.wa_auto_due_template || '').trim();
+  if (custom) return renderTemplateBody(custom, vars);
 
-  return `${body}${sig}`;
+  // Bawaan: template jatuh tempo sesuai gaya default (formal / santai).
+  const picked = defaultTemplateFor('reminder_auto', normalizeStyle(settings.wa_default_style || 'formal'));
+  return renderTemplateBody(picked?.body || '', vars);
 }
 
 export async function getDueReminderCandidates(settingsInput = null) {

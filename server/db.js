@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import { mockQuery, mockTx } from './mock-db.js';
 import { buildAdvertisingSeed } from './advertising-seed.js';
+import { DEFAULT_WA_TEMPLATES } from './wa-template-defaults.js';
 
 const DB_NAME = process.env.DB_NAME || 'DB-reffo_digital_printing';
 const config = {
@@ -426,6 +427,22 @@ const schema = [
     INDEX idx_wa_chats_last (last_message_at)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 
+
+  `CREATE TABLE IF NOT EXISTS wa_templates (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    template_type VARCHAR(40) NOT NULL,
+    style ENUM('formal','santai') NOT NULL DEFAULT 'formal',
+    name VARCHAR(120) NOT NULL,
+    body TEXT NOT NULL,
+    is_active TINYINT NOT NULL DEFAULT 1,
+    is_system TINYINT NOT NULL DEFAULT 0,
+    created_by INT NULL,
+    updated_by INT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_wa_templates_type (template_type, style, is_active)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+
   `CREATE TABLE IF NOT EXISTS wa_chat_messages (
     id INT AUTO_INCREMENT PRIMARY KEY,
     chat_id INT NOT NULL,
@@ -592,6 +609,15 @@ export async function initDatabase() {
     }
     const [advCountRows] = await p.query('SELECT COUNT(*) AS total FROM advertising_orders');
     if (Number(advCountRows[0].total) === 0) await seedAdvertisingTables(p);
+    const [tplRows] = await p.query('SELECT COUNT(*) AS total FROM wa_templates');
+    if (Number(tplRows[0].total) === 0) {
+      for (const tpl of DEFAULT_WA_TEMPLATES) {
+        await p.execute(
+          'INSERT INTO wa_templates (template_type,style,name,body,is_active,is_system) VALUES (?,?,?,?,1,?)',
+          [tpl.template_type, tpl.style, tpl.name, tpl.body, tpl.is_system ? 1 : 0],
+        );
+      }
+    }
     return { database: DB_NAME };
   } catch (error) {
     console.warn(`[AI Studio] MySQL not connected (${error.code || error.message}) — using in-memory demo database`);
@@ -711,6 +737,7 @@ const defaultSettings = {
   wa_auto_due_include_overdue: '1',
   wa_auto_due_hour: '09:00',
   wa_auto_due_cooldown_days: '1',
+  wa_default_style: 'formal',
   attendance_office_lat: '',
   attendance_office_lng: '',
   attendance_office_radius_m: '100',

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Banknote, CheckSquare, Download, FileDown, FileText, MessageCircle, ReceiptText, Send, Square, TrendingUp, Unlock, Wallet,
+  Banknote, CheckSquare, Download, FileDown, FileText, MessageCircle, Printer, ReceiptText, Send, Square, TrendingUp, Unlock, Wallet,
 } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import { api, apiDownload } from '../lib/api';
@@ -43,6 +43,7 @@ export default function BillingPage() {
   const [bulkSaving, setBulkSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [drawerBusy, setDrawerBusy] = useState(false);
+  const [combinedBusy, setCombinedBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoadError('');
@@ -97,9 +98,44 @@ export default function BillingPage() {
     () => orders.filter((order) => selectedIds.includes(order.id)),
     [orders, selectedIds],
   );
+  const combinedCustomer = useMemo(() => {
+    if (!selectedOrders.length) return null;
+    const ids = new Set(selectedOrders.map((order) => Number(order.customer_id)));
+    if (ids.size !== 1) return { ok: false, label: '' };
+    const first = selectedOrders[0];
+    return { ok: true, label: [first.customer_company, first.customer_name].filter(Boolean).join(' — ') };
+  }, [selectedOrders]);
+
+  const printCombined = async () => {
+    if (!selectedOrders.length) return;
+    if (!combinedCustomer?.ok) {
+      toast.warning('Pelanggan berbeda', 'Nota gabungan hanya bisa untuk satu pelanggan yang sama. Pilih ulang nota.');
+      return;
+    }
+    setCombinedBusy(true);
+    try {
+      const ids = selectedOrders.map((order) => order.id).join(',');
+      const slug = String(combinedCustomer.label || 'pelanggan').replace(/[^\w]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+      await apiDownload(
+        `/api/orders/nota-gabungan.pdf?order_ids=${ids}`,
+        `nota-gabungan-${slug}-${new Date().toISOString().slice(0, 10)}.pdf`,
+      );
+      toast.success('Nota gabungan diunduh', `${selectedOrders.length} nota • ${combinedCustomer.label}`);
+    } catch (error) {
+      toast.error('Gagal mencetak nota gabungan', (error as Error).message);
+    } finally {
+      setCombinedBusy(false);
+    }
+  };
+
   const selectableOrders = useMemo(
-    () => filtered.filter((order) => Number(order.remaining) > 0 && order.status !== 'dibatalkan'),
+    () => filtered.filter((order) => order.status !== 'dibatalkan'),
     [filtered],
+  );
+
+  const payableSelected = useMemo(
+    () => selectedOrders.filter((order) => Number(order.remaining) > 0),
+    [selectedOrders],
   );
 
   const toggleSelect = (orderId: number) => {
@@ -240,8 +276,19 @@ export default function BillingPage() {
           <div className="bulk-bar">
             <span><b>{selectedIds.length}</b> nota dipilih • total sisa <b>{rp(selectedOrders.reduce((sum, order) => sum + Number(order.remaining), 0))}</b></span>
             <div className="bulk-actions">
+              {selectedOrders.length > 1 && combinedCustomer && !combinedCustomer.ok && (
+                <span className="small text-danger">Nota gabungan butuh 1 pelanggan yang sama.</span>
+              )}
               <Button variant="ghost" size="sm" onClick={() => setSelectedIds([])}>Bersihkan</Button>
-              <Button size="sm" icon={<Banknote size={14} />} onClick={() => setBulkOpen(true)}>Bayar terpilih</Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<Printer size={14} />}
+                loading={combinedBusy}
+                onClick={printCombined}
+                title={combinedCustomer?.ok ? 'Cetak satu PDF berisi nota terpilih' : 'Pilih nota dari satu pelanggan yang sama'}
+              >Nota Gabungan</Button>
+              <Button size="sm" icon={<Banknote size={14} />} disabled={!payableSelected.length} onClick={() => setBulkOpen(true)}>Bayar terpilih</Button>
             </div>
           </div>
         )}
@@ -262,8 +309,8 @@ export default function BillingPage() {
                 {filtered.map((order) => (
                   <tr key={order.id} className={selectedIds.includes(order.id) ? 'row-selected' : ''}>
                     <td className="check-cell">
-                      {Number(order.remaining) > 0 && order.status !== 'dibatalkan' && (
-                        <button className="check-toggle" onClick={() => toggleSelect(order.id)} title="Pilih nota">
+                      {order.status !== 'dibatalkan' && (
+                        <button className="check-toggle" onClick={() => toggleSelect(order.id)} title="Pilih nota (bisa untuk nota gabungan)">
                           {selectedIds.includes(order.id) ? <CheckSquare size={16} /> : <Square size={16} />}
                         </button>
                       )}
@@ -347,9 +394,9 @@ export default function BillingPage() {
         open={bulkOpen}
         onClose={() => setBulkOpen(false)}
         title="Pembayaran Multi-Nota"
-        subtitle={`${selectedIds.length} nota • total ${rp(selectedOrders.reduce((sum, order) => sum + Number(order.remaining), 0))}`}
+        subtitle={`${payableSelected.length} nota • total ${rp(payableSelected.reduce((sum, order) => sum + Number(order.remaining), 0))}`}
         size="sm"
-        footer={<><Button variant="secondary" onClick={() => setBulkOpen(false)}>Batal</Button><Button loading={bulkSaving} onClick={submitBulkPayment}>Lunasi {selectedIds.length} Nota</Button></>}
+        footer={<><Button variant="secondary" onClick={() => setBulkOpen(false)}>Batal</Button><Button loading={bulkSaving} onClick={submitBulkPayment}>Lunasi {payableSelected.length} Nota</Button></>}
       >
         <div className="stack">
           <div className="alert alert-teal"><Banknote size={17} /><p>Setiap nota terpilih akan dicatat <b>lunas sesuai sisa tagihannya</b> dengan metode dan tanggal yang sama.</p></div>

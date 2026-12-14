@@ -5,6 +5,120 @@ import { rp } from './helpers.js';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+// ── Paket K: pengelompokan transaksi per pelanggan ─────────────────────────
+export function groupTransactionsByCustomer(ordersDetail = [], itemsByOrder = new Map()) {
+  const groups = new Map();
+  for (const order of ordersDetail) {
+    const key = order.customer_id
+      ? `id:${order.customer_id}`
+      : `nm:${order.customer_company || ''}|${order.customer_name || ''}`;
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        key,
+        customer_id: order.customer_id || null,
+        company: order.customer_company || '',
+        name: order.customer_name || '',
+        label: [order.customer_company, order.customer_name].filter(Boolean).join(' — ') || 'Tanpa nama',
+        orders: [],
+        totals: { orders: 0, total: 0, paid: 0, remaining: 0, hpp: 0, gross_profit: 0 },
+      };
+      groups.set(key, group);
+    }
+    const items = (itemsByOrder.get(Number(order.id)) || []).slice().sort((a, b) => Number(a.id) - Number(b.id));
+    group.orders.push({ ...order, items });
+    group.totals.orders += 1;
+    group.totals.total += Number(order.total || 0);
+    group.totals.paid += Number(order.paid || 0);
+    group.totals.remaining += Number(order.remaining || 0);
+    group.totals.hpp += Number(order.hpp || 0);
+    group.totals.gross_profit += Number(order.gross_profit || 0);
+  }
+
+  const transactions = [...groups.values()]
+    .map((group) => ({
+      ...group,
+      orders: group.orders.sort((a, b) => String(a.tanggal).localeCompare(String(b.tanggal)) || Number(a.id) - Number(b.id)),
+      totals: {
+        orders: group.totals.orders,
+        total: round2(group.totals.total),
+        paid: round2(group.totals.paid),
+        remaining: round2(group.totals.remaining),
+        hpp: round2(group.totals.hpp),
+        gross_profit: round2(group.totals.gross_profit),
+      },
+    }))
+    .sort((a, b) => a.company.localeCompare(b.company, 'id')
+      || a.name.localeCompare(b.name, 'id')
+      || String(a.key).localeCompare(String(b.key)));
+
+  const rekap = transactions.map((group) => ({
+    customer_id: group.customer_id,
+    label: group.label,
+    orders: group.totals.orders,
+    total: group.totals.total,
+    paid: group.totals.paid,
+    remaining: group.totals.remaining,
+    hpp: group.totals.hpp,
+    gross_profit: group.totals.gross_profit,
+  }));
+
+  return { transactions, rekap };
+}
+
+// ── Filter pelanggan (paket J) ─────────────────────────────────────────────
+export function normalizeFilter(raw = {}) {
+  const id = Number(raw.customer_id ?? raw.customerId);
+  const query = String(raw.q ?? raw.query ?? '').trim().slice(0, 80);
+  return {
+    customerId: Number.isFinite(id) && id > 0 ? Math.trunc(id) : null,
+    query,
+  };
+}
+
+// Fragmen WHERE untuk tabel orders (alias default "o").
+export function orderFilterSql(filter = {}, alias = 'o') {
+  if (filter.customerId) return { sql: ' AND ' + alias + '.customer_id = ?', params: [filter.customerId] };
+  if (filter.query) {
+    const like = '%' + filter.query + '%';
+    return {
+      sql: ' AND ' + alias + '.customer_id IN (SELECT id FROM customers WHERE name LIKE ? OR company LIKE ? OR phone LIKE ?)',
+      params: [like, like, like],
+    };
+  }
+  return { sql: '', params: [] };
+}
+
+// Fragmen WHERE untuk tabel payments (alias default "p"), lewat order terkait.
+export function paymentFilterSql(filter = {}, alias = 'p') {
+  if (filter.customerId) {
+    return { sql: ' AND ' + alias + '.order_id IN (SELECT id FROM orders WHERE customer_id = ?)', params: [filter.customerId] };
+  }
+  if (filter.query) {
+    const like = '%' + filter.query + '%';
+    return {
+      sql: ' AND ' + alias + '.order_id IN (SELECT o.id FROM orders o JOIN customers c ON c.id=o.customer_id'
+        + ' WHERE c.name LIKE ? OR c.company LIKE ? OR c.phone LIKE ?)',
+      params: [like, like, like],
+    };
+  }
+  return { sql: '', params: [] };
+}
+
+// Fragmen untuk print_runs / print_group_items lewat grup → item → order.
+export function groupFilterSql(filter = {}, alias = 'r') {
+  if (!filter.customerId && !filter.query) return { sql: '', params: [] };
+  const inner = filter.customerId
+    ? { sql: 'o.customer_id = ?', params: [filter.customerId] }
+    : { sql: '(c.name LIKE ? OR c.company LIKE ? OR c.phone LIKE ?)', params: ['%' + filter.query + '%', '%' + filter.query + '%', '%' + filter.query + '%'] };
+  return {
+    sql: ' AND ' + alias + '.group_id IN (SELECT gi.group_id FROM print_group_items gi'
+      + ' JOIN order_items i ON i.id = gi.order_item_id JOIN orders o ON o.id = i.order_id'
+      + ' JOIN customers c ON c.id = o.customer_id WHERE ' + inner.sql + ')',
+    params: inner.params,
+  };
+}
+
 export function normalizeReportRange(rawFrom, rawTo) {
   const now = new Date();
   const defaultFrom = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
@@ -19,64 +133,71 @@ export function normalizeReportRange(rawFrom, rawTo) {
   return { from, to };
 }
 
-export async function buildReportSummary(rawFrom, rawTo) {
+export async function buildReportSummary(rawFrom, rawTo, rawFilter = {}) {
   const { from, to } = normalizeReportRange(rawFrom, rawTo);
+  const filter = normalizeFilter(rawFilter);
+  const oF = orderFilterSql(filter);
+  const pF = paymentFilterSql(filter);
+  const gF = groupFilterSql(filter);
   const [
     revenue, sales, orderCount, completedCount, outstanding, avgOrder,
     byDay, byMethod, topProducts, designers, operators, finishers,
     pipeline, attendance,
     ordersRows, itemRows, runRows, groupItemRows, paidPayrolls,
   ] = await Promise.all([
-    one("SELECT COALESCE(SUM(amount),0) AS total FROM payments WHERE status='aktif' AND date BETWEEN ? AND ?", [from, to]),
-    one('SELECT COALESCE(SUM(total),0) AS total FROM orders WHERE DATE(created_at) BETWEEN ? AND ? AND status<>?', [from, to, 'dibatalkan']),
-    one('SELECT COUNT(*) AS total FROM orders WHERE DATE(created_at) BETWEEN ? AND ? AND status<>?', [from, to, 'dibatalkan']),
-    one("SELECT COUNT(*) AS total FROM orders WHERE DATE(created_at) BETWEEN ? AND ? AND status IN ('siap_diambil','selesai')", [from, to]),
-    one("SELECT COALESCE(SUM(total-paid),0) AS total FROM orders WHERE payment_status<>'lunas' AND status<>'dibatalkan'"),
-    one('SELECT COALESCE(AVG(total),0) AS total FROM orders WHERE DATE(created_at) BETWEEN ? AND ? AND status<>?', [from, to, 'dibatalkan']),
-    query("SELECT date,SUM(amount) AS total FROM payments WHERE status='aktif' AND date BETWEEN ? AND ? GROUP BY date ORDER BY date", [from, to]),
-    query("SELECT method,SUM(amount) AS total,COUNT(*) AS count FROM payments WHERE status='aktif' AND date BETWEEN ? AND ? GROUP BY method", [from, to]),
-    query(`SELECT i.name,SUM(i.qty) AS qty,SUM(i.subtotal) AS omzet FROM order_items i JOIN orders o ON o.id=i.order_id
-           WHERE DATE(o.created_at) BETWEEN ? AND ? AND o.status<>'dibatalkan' GROUP BY i.name ORDER BY omzet DESC LIMIT 6`, [from, to]),
-    query(`SELECT u.name,COUNT(o.id) AS jobs FROM users u LEFT JOIN orders o ON o.designer_id=u.id AND DATE(o.created_at) BETWEEN ? AND ?
-           AND o.status<>'dibatalkan' WHERE u.role='desainer' GROUP BY u.id,u.name ORDER BY jobs DESC`, [from, to]),
-    query(`SELECT u.name,COUNT(DISTINCT p.id) AS jobs,COALESCE(SUM(r.used_m2),0) AS used_m2,COALESCE(AVG(r.efficiency),0) AS efficiency
-           FROM users u LEFT JOIN print_groups p ON p.operator_id=u.id AND DATE(p.created_at) BETWEEN ? AND ?
-           LEFT JOIN print_runs r ON r.group_id=p.id AND r.status='sukses'
-           WHERE u.role='operator_cetak' GROUP BY u.id,u.name ORDER BY jobs DESC`, [from, to]),
-    query(`SELECT u.name,COUNT(DISTINCT o.id) AS jobs FROM users u LEFT JOIN orders o ON o.finisher_id=u.id AND DATE(o.created_at) BETWEEN ? AND ?
-           WHERE u.role='finishing' GROUP BY u.id,u.name`, [from, to]),
-    query("SELECT status,COUNT(*) AS total FROM orders WHERE status<>'dibatalkan' GROUP BY status"),
+    one('SELECT COALESCE(SUM(p.amount),0) AS total FROM payments p WHERE p.status=\'aktif\' AND p.date BETWEEN ? AND ?' + pF.sql, [from, to].concat(pF.params)),
+    one('SELECT COALESCE(SUM(o.total),0) AS total FROM orders o WHERE DATE(o.created_at) BETWEEN ? AND ? AND o.status<>?' + oF.sql, [from, to, 'dibatalkan'].concat(oF.params)),
+    one('SELECT COUNT(*) AS total FROM orders o WHERE DATE(o.created_at) BETWEEN ? AND ? AND o.status<>?' + oF.sql, [from, to, 'dibatalkan'].concat(oF.params)),
+    one('SELECT COUNT(*) AS total FROM orders o WHERE DATE(o.created_at) BETWEEN ? AND ? AND o.status IN (\'siap_diambil\',\'selesai\')' + oF.sql, [from, to].concat(oF.params)),
+    one('SELECT COALESCE(SUM(o.total-o.paid),0) AS total FROM orders o WHERE o.payment_status<>\'lunas\' AND o.status<>\'dibatalkan\'' + oF.sql, [].concat(oF.params)),
+    one('SELECT COALESCE(AVG(o.total),0) AS total FROM orders o WHERE DATE(o.created_at) BETWEEN ? AND ? AND o.status<>?' + oF.sql, [from, to, 'dibatalkan'].concat(oF.params)),
+    query('SELECT p.date,SUM(p.amount) AS total FROM payments p WHERE p.status=\'aktif\' AND p.date BETWEEN ? AND ?' + pF.sql + ' GROUP BY p.date ORDER BY p.date', [from, to].concat(pF.params)),
+    query('SELECT p.method,SUM(p.amount) AS total,COUNT(*) AS count FROM payments p WHERE p.status=\'aktif\' AND p.date BETWEEN ? AND ?' + pF.sql + ' GROUP BY p.method', [from, to].concat(pF.params)),
+    query('SELECT i.name,SUM(i.qty) AS qty,SUM(i.subtotal) AS omzet FROM order_items i JOIN orders o ON o.id=i.order_id'
+      + ' WHERE DATE(o.created_at) BETWEEN ? AND ? AND o.status<>\'dibatalkan\'' + oF.sql
+      + ' GROUP BY i.name ORDER BY omzet DESC LIMIT 6', [from, to].concat(oF.params)),
+    query('SELECT u.name,COUNT(o.id) AS jobs FROM users u LEFT JOIN orders o ON o.designer_id=u.id AND DATE(o.created_at) BETWEEN ? AND ?'
+      + ' AND o.status<>\'dibatalkan\'' + oF.sql + ' WHERE u.role=\'desainer\' GROUP BY u.id,u.name ORDER BY jobs DESC', [from, to].concat(oF.params)),
+    query('SELECT u.name,COUNT(DISTINCT p.id) AS jobs,COALESCE(SUM(r.used_m2),0) AS used_m2,COALESCE(AVG(r.efficiency),0) AS efficiency'
+      + ' FROM users u LEFT JOIN print_groups p ON p.operator_id=u.id AND DATE(p.created_at) BETWEEN ? AND ?'
+      + ' LEFT JOIN print_runs r ON r.group_id=p.id AND r.status=\'sukses\''
+      + ' WHERE u.role=\'operator_cetak\'' + gF.sql + ' GROUP BY u.id,u.name ORDER BY jobs DESC', [from, to].concat(gF.params)),
+    query('SELECT u.name,COUNT(DISTINCT o.id) AS jobs FROM users u LEFT JOIN orders o ON o.finisher_id=u.id AND DATE(o.created_at) BETWEEN ? AND ?'
+      + oF.sql + ' WHERE u.role=\'finishing\' GROUP BY u.id,u.name', [from, to].concat(oF.params)),
+    query('SELECT o.status,COUNT(*) AS total FROM orders o WHERE o.status<>\'dibatalkan\'' + oF.sql + ' GROUP BY o.status', [].concat(oF.params)),
     query("SELECT status,COUNT(*) AS total FROM attendance WHERE DATE_FORMAT(date,'%Y-%m')=DATE_FORMAT(CURDATE(),'%Y-%m') GROUP BY status"),
     query(
-      `SELECT o.id, o.no_nota, DATE_FORMAT(o.created_at,'%Y-%m-%d') AS tanggal, o.status, o.payment_status,
+      `SELECT o.id, o.customer_id, o.no_nota, DATE_FORMAT(o.created_at,'%Y-%m-%d') AS tanggal, o.status, o.payment_status,
               o.subtotal, o.discount, o.tax_amount, o.total, o.paid,
               c.name AS customer_name, c.company AS customer_company
        FROM orders o JOIN customers c ON c.id=o.customer_id
-       WHERE DATE(o.created_at) BETWEEN ? AND ? AND o.status<>'dibatalkan'
+       WHERE DATE(o.created_at) BETWEEN ? AND ? AND o.status<>'dibatalkan'${oF.sql}
        ORDER BY o.created_at DESC, o.id DESC`,
-      [from, to],
+      [from, to].concat(oF.params),
     ),
     query(
       `SELECT i.id, i.order_id, i.product_id, i.name, i.width_m, i.height_m, i.qty, i.subtotal,
+              i.unit_price, i.notes, i.status, COALESCE(f.name,'') AS finishing_name,
               p.category AS product_category, COALESCE(p.cost,0) AS product_cost
        FROM order_items i JOIN orders o ON o.id=i.order_id
        LEFT JOIN products p ON p.id=i.product_id
-       WHERE DATE(o.created_at) BETWEEN ? AND ? AND o.status<>'dibatalkan'`,
-      [from, to],
+       LEFT JOIN finishings f ON f.id=i.finishing_id
+       WHERE DATE(o.created_at) BETWEEN ? AND ? AND o.status<>'dibatalkan'${oF.sql}`,
+      [from, to].concat(oF.params),
     ),
     query(
       `SELECT r.id, r.group_id, r.material_id, r.source, r.used_length_m, r.used_width_m,
               r.netto_m2, r.used_m2, r.waste_m2, r.efficiency, r.status,
               COALESCE(m.name,'') AS material_name, COALESCE(m.width_m,0) AS material_width_m, COALESCE(m.price_per_m,0) AS price_per_m
        FROM print_runs r LEFT JOIN materials m ON m.id=r.material_id
-       WHERE DATE(r.created_at) BETWEEN ? AND ?`,
-      [from, to],
+       WHERE DATE(r.created_at) BETWEEN ? AND ?${gF.sql}`,
+      [from, to].concat(gF.params),
     ),
     query(
       `SELECT gi.group_id, gi.order_item_id, gi.netto_m2
        FROM print_group_items gi JOIN print_runs r ON r.group_id=gi.group_id
-       WHERE DATE(r.created_at) BETWEEN ? AND ?`,
-      [from, to],
+       WHERE DATE(r.created_at) BETWEEN ? AND ?${gF.sql}`,
+      [from, to].concat(gF.params),
     ),
     query(
       `SELECT p.id, p.user_id, p.period, p.base_salary, p.allowance, p.deduction, p.total, p.note,
@@ -216,6 +337,7 @@ export async function buildReportSummary(rawFrom, rawTo) {
     const gross = round2(total - hpp);
     return {
       id: oid,
+      customer_id: o.customer_id,
       no_nota: o.no_nota,
       tanggal: o.tanggal,
       customer_name: o.customer_name,
@@ -233,8 +355,54 @@ export async function buildReportSummary(rawFrom, rawTo) {
     };
   });
 
+  // Label filter pelanggan (paket J) — dipakai CSV/PDF/UI.
+  let customer = null;
+  if (filter.customerId) {
+    customer = await one('SELECT id, name, company, phone FROM customers WHERE id=?', [filter.customerId]);
+  } else if (filter.query && ordersRows.length) {
+    const first = ordersRows[0];
+    customer = {
+      id: null,
+      name: first.customer_name,
+      company: first.customer_company || null,
+      phone: null,
+    };
+  }
+  const filterLabel = customer
+    ? [customer.company, customer.name].filter(Boolean).join(' — ')
+    : '';
+
+  // ── Pengelompokan transaksi per pelanggan (paket K) ──────────────────────
+  const itemsByOrder = new Map();
+  for (const item of itemRows) {
+    const list = itemsByOrder.get(Number(item.order_id)) || [];
+    list.push({
+      id: item.id,
+      name: item.name,
+      width_m: Number(item.width_m || 0),
+      height_m: Number(item.height_m || 0),
+      qty: Number(item.qty || 0),
+      unit_price: round2(item.unit_price || 0),
+      subtotal: round2(item.subtotal || 0),
+      finishing_name: item.finishing_name || '',
+      notes: item.notes || '',
+      status: item.status || '',
+    });
+    itemsByOrder.set(Number(item.order_id), list);
+  }
+
+  const transactions = groupTransactionsByCustomer(ordersDetail, itemsByOrder);
+
   return {
     range: { from, to },
+    transactions: transactions.transactions,
+    customers_rekap: transactions.rekap,
+    filter: {
+      customer_id: filter.customerId,
+      query: filter.query,
+      label: filterLabel,
+      active: Boolean(filter.customerId || filter.query),
+    },
     stats: {
       revenue: revenueTotal,
       sales: salesTotal,
@@ -304,6 +472,10 @@ export function buildReportCsv(report, settings = {}) {
 
   pushRow([settings.company_name || 'Reffo Digital Printing', 'Laporan Keuangan & Laba Rugi Periodik']);
   pushRow(['Periode Laporan', `${report.range.from} s/d ${report.range.to}`]);
+  if (report.filter?.active) {
+    pushRow(['Filter Pelanggan', report.filter.label || report.filter.query || '-']);
+    pushRow(['Catatan Filter', 'Payroll & absensi tetap dihitung global (biaya internal perusahaan)']);
+  }
   pushRow(['Tanggal Ekspor', new Date().toISOString().slice(0, 10)]);
   pushRow([]);
 
@@ -342,15 +514,29 @@ export function buildReportCsv(report, settings = {}) {
   pushRow([]);
 
   pushRow([
-    'No Nota', 'Tanggal', 'Pelanggan', 'Perusahaan', 'Status Produksi', 'Status Bayar',
-    'Subtotal', 'Diskon', 'Pajak', 'Total Penjualan', 'Dibayar', 'Sisa Tagihan', 'Estimasi HPP', 'Estimasi Laba Kotor',
+    'LEVEL', 'Pelanggan / Instansi', 'No Nota', 'Tanggal', 'Item', 'Ukuran', 'Qty', 'Finishing',
+    'Subtotal Item', 'Total Order', 'Dibayar', 'Sisa', 'Estimasi HPP', 'Estimasi Laba Kotor',
   ]);
-  for (const o of report.orders_detail) {
-    pushRow([
-      o.no_nota, o.tanggal, o.customer_name, o.customer_company || '', o.status, o.payment_status,
-      o.subtotal, o.discount, o.tax_amount, o.total, o.paid, o.remaining, o.hpp, o.gross_profit,
-    ]);
+  const groups = report.transactions || [];
+  for (const group of groups) {
+    pushRow(['CUSTOMER', group.label, '', '', '', '', group.totals.orders, 'order',
+      '', group.totals.total, group.totals.paid, group.totals.remaining, group.totals.hpp, group.totals.gross_profit]);
+    for (const o of group.orders) {
+      pushRow(['ORDER', '', o.no_nota, o.tanggal, '', '', '', '', '',
+        o.total, o.paid, o.remaining, o.hpp, o.gross_profit]);
+      for (const item of o.items || []) {
+        pushRow(['ITEM', '', '', '', item.name,
+          `${item.width_m} x ${item.height_m} m`, item.qty, item.finishing_name || '-',
+          item.subtotal, '', '', '', '', '']);
+      }
+    }
   }
+  pushRow(['GRAND TOTAL', `${groups.length} pelanggan`, '', '', '', '', '', '',
+    '', report.profit_loss.sales,
+    round2(groups.reduce((sum, group) => sum + Number(group.totals.paid || 0), 0)),
+    round2(groups.reduce((sum, group) => sum + Number(group.totals.remaining || 0), 0)),
+    round2(groups.reduce((sum, group) => sum + Number(group.totals.hpp || 0), 0)),
+    round2(groups.reduce((sum, group) => sum + Number(group.totals.gross_profit || 0), 0))]);
 
   return `\uFEFF${lines.join('\r\n')}\r\n`;
 }
@@ -367,7 +553,9 @@ export function streamReportPdf(report, settings, res) {
     },
   });
 
-  const filename = `laporan-laba-rugi-${report.range.from}_sd_${report.range.to}.pdf`;
+  const filename = report.filter?.active
+    ? `laporan-${String(report.filter.label || report.filter.query || 'pelanggan').replace(/[^\w]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)}-${report.range.from}_sd_${report.range.to}.pdf`
+    : `laporan-laba-rugi-${report.range.from}_sd_${report.range.to}.pdf`;
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   doc.pipe(res);
@@ -394,8 +582,12 @@ export function streamReportPdf(report, settings, res) {
     .text('LAPORAN LABA RUGI', left + 310, y + 14, { width: 197, align: 'right' });
   doc.fillColor('#ffffff').font('Helvetica').fontSize(9)
     .text(`Periode: ${report.range.from} s/d ${report.range.to}`, left + 310, y + 34, { width: 197, align: 'right' });
+  if (report.filter?.active) {
+    doc.fillColor('#fcd34d').font('Helvetica-Bold').fontSize(8)
+      .text(`Pelanggan: ${String(report.filter.label || report.filter.query || '-').slice(0, 60)}`, left + 310, y + 48, { width: 197, align: 'right' });
+  }
   doc.fillColor('#cbd5e1').fontSize(7.5)
-    .text(`Dicetak: ${new Date().toISOString().slice(0, 10)}`, left + 310, y + 48, { width: 197, align: 'right' });
+    .text(`Dicetak: ${new Date().toISOString().slice(0, 10)}`, left + 310, y + (report.filter?.active ? 58 : 48), { width: 197, align: 'right' });
   y += 90;
 
   // 4 Executive KPI cards
@@ -540,39 +732,81 @@ export function streamReportPdf(report, settings, res) {
     y += 12;
   }
 
-  // Orders Detail Table
-  if (report.orders_detail.length > 0) {
-    ensureSpace(55);
-    doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(10).text(`DAFTAR TRANSAKSI ORDER (${report.orders_detail.length} ORDER)`, left, y);
+  // Orders Detail — dikelompokkan per pelanggan (paket K)
+  if (report.transactions?.length) {
+    ensureSpace(60);
+    const totalOrders = report.transactions.reduce((sum, group) => sum + group.orders.length, 0);
+    doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(10)
+      .text(`DAFTAR TRANSAKSI PER PELANGGAN (${report.transactions.length} pelanggan, ${totalOrders} order)`, left, y);
     y += 14;
     const drawOrderHeader = () => {
       doc.rect(left, y, W, 17).fill('#e2e8f0');
       doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(7.2)
         .text('No Nota', left + 6, y + 5, { width: 92 })
         .text('Tanggal', left + 100, y + 5, { width: 60 })
-        .text('Pelanggan', left + 162, y + 5, { width: 120 })
-        .text('Total', left + 285, y + 5, { width: 76, align: 'right' })
-        .text('Est. HPP', left + 365, y + 5, { width: 72, align: 'right' })
-        .text('Laba Kotor', left + 440, y + 5, { width: 77, align: 'right' });
+        .text('Item', left + 162, y + 5, { width: 150 })
+        .text('Total', left + 315, y + 5, { width: 66, align: 'right' })
+        .text('Est. HPP', left + 385, y + 5, { width: 60, align: 'right' })
+        .text('Laba Kotor', left + 448, y + 5, { width: 70, align: 'right' });
       y += 17;
     };
     drawOrderHeader();
-    for (const o of report.orders_detail.slice(0, 120)) {
-      if (y + 18 > bottomLimit) {
+
+    for (const group of report.transactions) {
+      if (y + 36 > bottomLimit) {
         doc.addPage();
         y = 36;
         drawOrderHeader();
       }
-      doc.fillColor('#0f172a').font('Helvetica').fontSize(7.4)
-        .text(o.no_nota, left + 6, y + 4, { width: 92 })
-        .text(o.tanggal, left + 100, y + 4, { width: 60 })
-        .text(o.customer_name, left + 162, y + 4, { width: 120, height: 11, ellipsis: true })
-        .text(rp(o.total), left + 285, y + 4, { width: 76, align: 'right' })
-        .text(rp(o.hpp), left + 365, y + 4, { width: 72, align: 'right' })
-        .text(rp(o.gross_profit), left + 440, y + 4, { width: 77, align: 'right' });
-      doc.moveTo(left, y + 17).lineTo(left + W, y + 17).strokeColor('#e2e8f0').lineWidth(0.4).stroke();
-      y += 17;
+      doc.rect(left, y, W, 16).fill('#0f172a');
+      doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(7.6)
+        .text(String(group.label).slice(0, 68), left + 6, y + 4, { width: 300, height: 9, ellipsis: true })
+        .text(`${group.totals.orders} order`, left + 310, y + 4, { width: 60, align: 'right' })
+        .text(rp(group.totals.total), left + 372, y + 4, { width: 82, align: 'right' })
+        .text(rp(group.totals.gross_profit), left + 456, y + 4, { width: 62, align: 'right' });
+      y += 16;
+
+      for (const o of group.orders) {
+        if (y + 18 > bottomLimit) {
+          doc.addPage();
+          y = 36;
+          drawOrderHeader();
+        }
+        doc.fillColor('#0f172a').font('Helvetica').fontSize(7.4)
+          .text(o.no_nota, left + 6, y + 4, { width: 92 })
+          .text(o.tanggal, left + 100, y + 4, { width: 60 })
+          .text('', left + 162, y + 4, { width: 150 })
+          .text(rp(o.total), left + 315, y + 4, { width: 66, align: 'right' })
+          .text(rp(o.hpp), left + 385, y + 4, { width: 60, align: 'right' })
+          .text(rp(o.gross_profit), left + 448, y + 4, { width: 70, align: 'right' });
+        doc.moveTo(left, y + 17).lineTo(left + W, y + 17).strokeColor('#e2e8f0').lineWidth(0.4).stroke();
+        y += 17;
+
+        for (const item of o.items || []) {
+          if (y + 13 > bottomLimit) {
+            doc.addPage();
+            y = 36;
+            drawOrderHeader();
+          }
+          const detail = `${item.name ?? '-'}  •  ${item.width_m} × ${item.height_m} m  •  qty ${item.qty}  •  ${item.finishing_name || 'tanpa finishing'}`;
+          doc.fillColor('#64748b').font('Helvetica').fontSize(6.8)
+            .text(`    ${detail}`, left + 6, y + 3, { width: 420, height: 9, ellipsis: true })
+            .text(rp(item.subtotal), left + 432, y + 3, { width: 86, align: 'right' });
+          y += 11;
+        }
+      }
     }
+
+    if (y + 20 > bottomLimit) {
+      doc.addPage();
+      y = 36;
+    }
+    doc.moveTo(left, y + 2).lineTo(left + W, y + 2).strokeColor('#94a3b8').lineWidth(0.8).stroke();
+    doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(8)
+      .text(`GRAND TOTAL — ${report.transactions.length} pelanggan / ${totalOrders} order`, left + 6, y + 7, { width: 300 })
+      .text(rp(pl.sales), left + 372, y + 7, { width: 82, align: 'right' })
+      .text(rp(pl.gross_profit), left + 456, y + 7, { width: 62, align: 'right' });
+    y += 24;
   }
 
   doc.end();

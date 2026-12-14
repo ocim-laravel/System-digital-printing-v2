@@ -6,6 +6,10 @@ import { connectWa, getWaSession, logoutWa } from './wa-client.js';
 import {
   findCustomerByPhone, getDueReminderCandidates, runDueReminderSweep, sendChatReply, upsertWaChat,
 } from './wa-crm.js';
+import {
+  WA_TEMPLATE_TYPES, WA_TEMPLATE_STYLES, listTemplates, buildTemplateVars, renderTemplateBody,
+  appUrlOf, appUrlWarning, normalizeStyle,
+} from './wa-templates.js';
 
 const router = Router();
 
@@ -147,6 +151,106 @@ router.post('/wa/due-reminders/run', auth, allow('admin', 'owner'), ah(async (re
   const candidates = await getDueReminderCandidates();
   await audit(req, 'kirim_reminder_jatuh_tempo', 'wa_messages', null, `terkirim=${result.sent}, pending=${result.pending}`);
   res.json({ result, candidates });
+}));
+
+// ── Template pesan WhatsApp (2 gaya: formal & santai) ─────────────────────────
+
+const TEMPLATE_TYPES = WA_TEMPLATE_TYPES.map((t) => t.key);
+
+async function templateMeta() {
+  const settings = await getSettings(true);
+  return {
+    types: WA_TEMPLATE_TYPES,
+    styles: WA_TEMPLATE_STYLES,
+    default_style: normalizeStyle(settings.wa_default_style || 'formal'),
+    app_url: appUrlOf(settings),
+    app_url_warning: appUrlWarning(settings),
+    company_name: settings.company_name || '',
+    wa_signature: settings.wa_signature || '',
+  };
+}
+
+router.get('/wa/templates', auth, allow('admin', 'owner'), ah(async (req, res) => {
+  const includeInactive = String(req.query.include_inactive || '') === '1';
+  const templates = await listTemplates({ includeInactive });
+  res.json({ templates, ...(await templateMeta()) });
+}));
+
+router.post('/wa/templates/preview', auth, allow('admin', 'owner'), ah(async (req, res) => {
+  const body = String(req.body?.body || '');
+  if (!body.trim()) return res.status(400).json({ error: 'Isi template wajib diisi.' });
+  const settings = await getSettings(true);
+  const sampleOrder = {
+    id: 0,
+    no_nota: 'INV-000000-001',
+    total: 150000,
+    paid: 50000,
+    due_date: new Date().toISOString().slice(0, 10),
+    customer_name: 'Nama Pelanggan',
+    customer_token: 'contoh-token',
+    approval_token: 'contoh-approval',
+  };
+  const customer = { name: 'Nama Pelanggan', access_token: 'contoh-token' };
+  const vars = buildTemplateVars({ order: sampleOrder, customer, settings });
+  res.json({ preview: renderTemplateBody(body, vars), vars: Object.keys(vars) });
+}));
+
+router.put('/wa/template-settings', auth, allow('admin', 'owner'), ah(async (req, res) => {
+  const style = normalizeStyle(req.body?.default_style);
+  await query('INSERT INTO settings (setting_key,value) VALUES (?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)', ['wa_default_style', style]);
+  await audit(req, 'ubah_gaya_wa', 'settings', null, `default_style=${style}`);
+  res.json({ ...(await templateMeta()) });
+}));
+
+router.post('/wa/templates', auth, allow('admin', 'owner'), ah(async (req, res) => {
+  const b = req.body || {};
+  const templateType = String(b.template_type || '').trim();
+  if (!TEMPLATE_TYPES.includes(templateType)) return res.status(400).json({ error: 'Tipe template tidak valid.' });
+  const style = normalizeStyle(b.style);
+  const name = String(b.name || '').trim().slice(0, 120);
+  const body = String(b.body || '').trim();
+  if (!name) return res.status(400).json({ error: 'Nama template wajib diisi.' });
+  if (body.length < 10) return res.status(400).json({ error: 'Isi template terlalu pendek (minimal 10 karakter).' });
+  const result = await query(
+    'INSERT INTO wa_templates (template_type,style,name,body,is_active,is_system,created_by,updated_by) VALUES (?,?,?,?,1,0,?,?)',
+    [templateType, style, name, body.slice(0, 4000), req.user.id, req.user.id],
+  );
+  const id = result.insertId;
+  await audit(req, 'tambah_template_wa', 'wa_templates', id, `${templateType}/${style}: ${name}`);
+  res.status(201).json({ id, template: await one('SELECT * FROM wa_templates WHERE id=?', [id]) });
+}));
+
+router.put('/wa/templates/:id', auth, allow('admin', 'owner'), ah(async (req, res) => {
+  const id = Number(req.params.id);
+  const row = await one('SELECT * FROM wa_templates WHERE id=?', [id]);
+  if (!row) return res.status(404).json({ error: 'Template tidak ditemukan.' });
+  const b = req.body || {};
+  const templateType = b.template_type !== undefined ? String(b.template_type).trim() : row.template_type;
+  if (!TEMPLATE_TYPES.includes(templateType)) return res.status(400).json({ error: 'Tipe template tidak valid.' });
+  const style = b.style !== undefined ? normalizeStyle(b.style) : row.style;
+  const name = b.name !== undefined ? String(b.name).trim().slice(0, 120) : row.name;
+  const body = b.body !== undefined ? String(b.body).trim().slice(0, 4000) : row.body;
+  const active = b.is_active !== undefined ? (b.is_active === true || b.is_active === 1 || b.is_active === '1' ? 1 : 0) : row.is_active;
+  if (!name) return res.status(400).json({ error: 'Nama template wajib diisi.' });
+  if (body.length < 10) return res.status(400).json({ error: 'Isi template terlalu pendek (minimal 10 karakter).' });
+  await query(
+    'UPDATE wa_templates SET template_type=?, style=?, name=?, body=?, is_active=?, updated_by=? WHERE id=?',
+    [templateType, style, name, body, active, req.user.id, id],
+  );
+  await audit(req, 'ubah_template_wa', 'wa_templates', id, `${templateType}/${style}: ${name}`);
+  res.json({ template: await one('SELECT * FROM wa_templates WHERE id=?', [id]) });
+}));
+
+router.delete('/wa/templates/:id', auth, allow('admin', 'owner'), ah(async (req, res) => {
+  const id = Number(req.params.id);
+  const row = await one('SELECT * FROM wa_templates WHERE id=?', [id]);
+  if (!row) return res.status(404).json({ error: 'Template tidak ditemukan.' });
+  if (Number(row.is_system) === 1) {
+    return res.status(400).json({ error: 'Template bawaan tidak dapat dihapus. Nonaktifkan atau ubah isinya saja.' });
+  }
+  await query('DELETE FROM wa_templates WHERE id=?', [id]);
+  await audit(req, 'hapus_template_wa', 'wa_templates', id, row.name);
+  res.json({ ok: true });
 }));
 
 export default router;

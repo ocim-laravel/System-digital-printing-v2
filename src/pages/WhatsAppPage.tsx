@@ -22,12 +22,13 @@ import {
 } from './whatsapp/shared';
 import HistoryTab from './whatsapp/HistoryTab';
 import AutomationTab from './whatsapp/AutomationTab';
+import TemplatesTab from './whatsapp/TemplatesTab';
 export default function WhatsAppPage() {
   const toast = useToast();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const [mainTab, setMainTab] = useState<'chat' | 'history' | 'automation'>('chat');
+  const [mainTab, setMainTab] = useState<'chat' | 'history' | 'automation' | 'templates'>('chat');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState('');
@@ -611,9 +612,10 @@ export default function WhatsAppPage() {
           { key: 'chat', label: 'Live Chat CRM', count: unreadTotal > 0 ? unreadTotal : chats.length },
           { key: 'history', label: 'Riwayat Pengiriman', count: historyStats.total },
           { key: 'automation', label: 'Otomasi Jatuh Tempo', count: eligibleDueCount },
+          { key: 'templates', label: 'Template Pesan' },
         ]}
         active={mainTab}
-        onChange={(k) => setMainTab(k as 'chat' | 'history' | 'automation')}
+        onChange={(k) => setMainTab(k as 'chat' | 'history' | 'automation' | 'templates')}
       />
 
       {/* TAB 1: LIVE CHAT CRM */}
@@ -909,6 +911,9 @@ export default function WhatsAppPage() {
           eligibleCount={eligibleDueCount}
         />
       )}
+
+      {/* TAB 4: TEMPLATE PESAN */}
+      {mainTab === 'templates' && <TemplatesTab />}
 
       {/* Modal: Detail Pesan Riwayat */}
       <Modal

@@ -796,3 +796,46 @@ tr.row-selected td { background: var(--teal-soft); }
 .attendance-photo-preview img { width: 56px; height: 56px; object-fit: cover; border-radius: 10px; border: 1px solid var(--border); }
 .attendance-location-cell { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .text-success { color: var(--ink-green); }
+
+/* Filter pelanggan pada laporan (paket J) */
+.report-customer-filter { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.report-customer-filter .search-box { min-width: 200px; }
+.report-customer-filter .input { min-width: 190px; }
+.report-filter-note {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--indigo-50); font-size: 12.5px;
+}
+@media (max-width: 720px) {
+  .report-customer-filter { width: 100%; }
+  .report-customer-filter .search-box,
+  .report-customer-filter .input { flex: 1 1 100%; min-width: 0; }
+}
+
+/* Tap-target UI baru (filter laporan & bilah nota gabungan) untuk tablet/sentuh (paket J/L) */
+@media (max-width: 1024px) {
+  .report-customer-filter .search-box { min-height: 40px; padding: 4px 10px; }
+  .report-customer-filter .search-box input { height: 32px; }
+  .report-customer-filter .input,
+  .report-customer-filter .btn,
+  .bulk-bar .btn { min-height: 36px; }
+  .report-customer-filter .input { padding-top: 6px; padding-bottom: 6px; }
+  .bulk-bar .btn { padding-top: 7px; padding-bottom: 7px; }
+}
+@media (max-width: 720px) {
+  .report-customer-filter .search-box { width: 100%; }
+}
+
+/* Pratinjau template WhatsApp */
+.wa-template-preview {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.55;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin: 0;
+}

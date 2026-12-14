@@ -79,7 +79,13 @@ function drawPdfCode128(doc, rawValue, x, y, boxW, boxH) {
 
 function buildNotaPdfDoc(order, settings) {
   const doc = new PDFDocument({ size: 'A4', margin: 40, info: { Title: `Nota ${order.no_nota}`, Author: settings.company_name } });
+  drawNotaContent(doc, order, settings);
+  doc.end();
+  return doc;
+}
 
+// Menggambar isi satu nota pada dokumen yang sudah ada (dipakai nota tunggal & nota gabungan).
+function drawNotaContent(doc, order, settings) {
   const W = 515;
   const left = 40;
   let y = 40;
@@ -229,16 +235,125 @@ function buildNotaPdfDoc(order, settings) {
   }
 
   // Footer
-  const footY = 780;
+  const footY = 758;
   doc.moveTo(left, footY).lineTo(left + W, footY).strokeColor(COLORS.line).stroke();
   doc.fillColor(COLORS.muted).fontSize(7).font('Helvetica');
   doc.text(settings.company_bank || '', left, footY + 8, { width: 270 });
   doc.text('Nota ini sah tanpa tanda tangan. Simpan sebagai bukti transaksi.', left, footY + 20, { width: 270 });
   doc.font('Helvetica-Bold').fillColor(COLORS.ink).fontSize(7.5).text(settings.company_name || 'Reffo Digital Printing', left + 350, footY + 8, { width: 165, align: 'right' });
   doc.font('Helvetica').fillColor(COLORS.muted).fontSize(7).text(settings.company_phone || '', left + 350, footY + 20, { width: 165, align: 'right' });
+}
 
+// ── Nota gabungan untuk satu pelanggan (paket L) ───────────────────────────
+function drawCombinedCover(doc, orders, customer, settings, docNumber) {
+  const W = 515;
+  const left = 40;
+  let y = 40;
+
+  doc.rect(left, y, W, 92).fill('#0f172a');
+  doc.fillColor('#ffffff').fontSize(21).font('Helvetica-Bold').text(settings.company_name || 'Reffo Digital Printing', left + 18, y + 18);
+  doc.fontSize(8.5).font('Helvetica').fillColor('#a5b4fc').text(settings.company_tagline || '', left + 18, y + 45, { width: 280 });
+  doc.fontSize(8).fillColor('#cbd5e1').text(settings.company_address || '', left + 18, y + 62, { width: 300 });
+  doc.fontSize(14).font('Helvetica-Bold').fillColor('#5eead4').text('NOTA GABUNGAN', left + 350, y + 18, { width: 145, align: 'right' });
+  doc.fontSize(8.5).font('Helvetica-Bold').fillColor('#ffffff').text(docNumber, left + 330, y + 42, { width: 165, align: 'right' });
+  doc.fontSize(7.5).font('Helvetica').fillColor('#cbd5e1').text(`${settings.company_phone || ''}  |  ${settings.company_email || ''}`, left + 300, y + 64, { width: 195, align: 'right' });
+  y += 108;
+
+  doc.roundedRect(left, y, W, 74, 6).fillAndStroke(COLORS.soft, COLORS.line);
+  doc.fillColor(COLORS.muted).fontSize(7).font('Helvetica-Bold').text('DITUJUKAN KEPADA', left + 12, y + 10);
+  doc.fillColor(COLORS.ink).fontSize(11).font('Helvetica-Bold').text(customer.company || customer.name || '-', left + 12, y + 22);
+  const lines = [customer.name, customer.phone, customer.address].filter(Boolean);
+  doc.fillColor('#334155').fontSize(8).font('Helvetica').text(lines.join('  •  '), left + 12, y + 42, { width: W - 24, height: 22, ellipsis: true });
+  y += 90;
+
+  const total = orders.reduce((sum, order) => sum + Number(order.total || 0), 0);
+  const paid = orders.reduce((sum, order) => sum + Number(order.paid || 0), 0);
+  const remaining = Math.max(0, total - paid);
+  const paidCount = orders.filter((order) => order.payment_status === 'lunas').length;
+
+  doc.fillColor(COLORS.ink).fontSize(9.5).font('Helvetica-Bold')
+    .text(`RINGKASAN TAGIHAN GABUNGAN — ${orders.length} NOTA`, left, y);
+  y += 16;
+
+  const drawHead = () => {
+    doc.rect(left, y, W, 18).fill('#e2e8f0');
+    doc.fillColor('#334155').fontSize(7.2).font('Helvetica-Bold')
+      .text('NO NOTA', left + 8, y + 5.5, { width: 100 })
+      .text('TANGGAL', left + 108, y + 5.5, { width: 62 })
+      .text('PRODUKSI', left + 172, y + 5.5, { width: 80 })
+      .text('BAYAR', left + 254, y + 5.5, { width: 70 })
+      .text('TOTAL', left + 326, y + 5.5, { width: 70, align: 'right' })
+      .text('DIBAYAR', left + 398, y + 5.5, { width: 60, align: 'right' })
+      .text('SISA', left + 460, y + 5.5, { width: 47, align: 'right' });
+    y += 18;
+  };
+  drawHead();
+
+  for (const order of orders) {
+    if (y + 18 > 700) {
+      doc.addPage();
+      y = 40;
+      drawHead();
+    }
+    const isPaid = order.payment_status === 'lunas';
+    const sisa = Math.max(0, Number(order.total || 0) - Number(order.paid || 0));
+    doc.fillColor(COLORS.ink).fontSize(7.6).font('Helvetica-Bold').text(order.no_nota, left + 8, y + 4.5, { width: 100 });
+    doc.fillColor('#334155').font('Helvetica')
+      .text(String(order.created_at || '').slice(0, 10), left + 108, y + 4.5, { width: 62 })
+      .text(String(order.status || '').replaceAll('_', ' '), left + 172, y + 4.5, { width: 80, ellipsis: true })
+      .text(order.payment_status === 'lunas' ? 'LUNAS' : order.payment_status === 'dp' ? 'DP' : 'BELUM', left + 254, y + 4.5, { width: 70 })
+      .text(rp(order.total), left + 326, y + 4.5, { width: 70, align: 'right' })
+      .text(rp(order.paid), left + 398, y + 4.5, { width: 60, align: 'right' });
+    doc.fillColor(isPaid ? COLORS.green : COLORS.red).font('Helvetica-Bold')
+      .text(rp(sisa), left + 460, y + 4.5, { width: 47, align: 'right' });
+    doc.moveTo(left, y + 17).lineTo(left + W, y + 17).strokeColor(COLORS.line).lineWidth(0.4).stroke();
+    y += 18;
+  }
+
+  y += 14;
+  const boxW = 240;
+  const boxX = left + W - boxW;
+  const rows = [
+    ['Jumlah nota', `${orders.length} nota (${paidCount} lunas, ${orders.length - paidCount} belum lunas)`],
+    ['Total tagihan', rp(total)],
+    ['Total sudah dibayar', rp(paid)],
+    ['Total sisa tagihan', rp(remaining)],
+  ];
+  let ty = y;
+  for (const [label, value] of rows) {
+    const strong = label === 'Total sisa tagihan';
+    doc.fillColor(strong ? COLORS.ink : COLORS.muted).fontSize(strong ? 8.5 : 7.8).font(strong ? 'Helvetica-Bold' : 'Helvetica').text(label, boxX, ty, { width: 105 });
+    doc.fillColor(strong ? COLORS.ink : '#334155').font(strong ? 'Helvetica-Bold' : 'Helvetica').text(value, boxX + 105, ty, { width: boxW - 105, align: 'right' });
+    ty += 14;
+  }
+  doc.roundedRect(boxX, ty + 2, boxW, 24, 5).fill(remaining > 0 ? '#fff7ed' : '#ecfdf5');
+  doc.fillColor(remaining > 0 ? COLORS.amber : COLORS.green).fontSize(9).font('Helvetica-Bold')
+    .text(remaining > 0 ? `SISA TAGIHAN GABUNGAN ${rp(remaining)}` : 'SEMUA NOTA LUNAS', boxX + 8, ty + 9, { width: boxW - 16, align: 'center' });
+
+  doc.fillColor(COLORS.muted).fontSize(7.5).font('Helvetica')
+    .text('Halaman berikutnya memuat salinan masing-masing nota. Ringkasan ini bukan pengganti nota individual.', left, ty + 42, { width: 250 });
+
+  const footY = 758;
+  doc.moveTo(left, footY).lineTo(left + W, footY).strokeColor(COLORS.line).stroke();
+  doc.fillColor(COLORS.muted).fontSize(7).font('Helvetica');
+  doc.text(settings.company_bank || '', left, footY + 8, { width: 270 });
+  doc.text(`Dicetak: ${new Date().toISOString().slice(0, 10)}`, left, footY + 20, { width: 270 });
+  doc.font('Helvetica-Bold').fillColor(COLORS.ink).fontSize(7.5).text(settings.company_name || 'Reffo Digital Printing', left + 350, footY + 8, { width: 165, align: 'right' });
+  doc.font('Helvetica').fillColor(COLORS.muted).fontSize(7).text(settings.company_phone || '', left + 350, footY + 20, { width: 165, align: 'right' });
+}
+
+export function streamCombinedNotaPdf(orders, customer, settings, res, docNumber) {
+  const safeName = String(customer.company || customer.name || 'pelanggan').replace(/[^\w]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `inline; filename="nota-gabungan-${safeName}-${new Date().toISOString().slice(0, 10)}.pdf"`);
+  const doc = new PDFDocument({ size: 'A4', margin: 40, info: { Title: `Nota Gabungan ${docNumber}`, Author: settings.company_name } });
+  drawCombinedCover(doc, orders, customer, settings, docNumber);
+  for (const order of orders) {
+    doc.addPage();
+    drawNotaContent(doc, order, settings);
+  }
   doc.end();
-  return doc;
+  doc.pipe(res);
 }
 
 export function streamNotaPdf(order, settings, res) {

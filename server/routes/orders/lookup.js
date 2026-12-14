@@ -7,7 +7,7 @@ import {
   recomputeOrder, nextNota, buildAndQueueWa, deliverWa, createWaMessage, sanitizePublicOrder,
   inferMaterialType, sanitizeForRole,
 } from '../../helpers.js';
-import { streamNotaPdf, generateNotaPdfBuffer } from '../../nota.js';
+import { streamNotaPdf, streamCombinedNotaPdf, generateNotaPdfBuffer } from '../../nota.js';
 import { isWaConnected } from '../../wa-client.js';
 import { broadcast, broadcastScoped } from '../../realtime.js';
 import {
@@ -256,6 +256,38 @@ router.post('/orders/bulk-import', auth, allow('admin'), ah(async (req, res) => 
   });
   broadcastScoped({ type: 'order:changed', orderId });
   res.status(201).json({ order: await getOrderDetail(orderId) });
+}));
+
+// Nota gabungan: beberapa order milik SATU pelanggan dalam satu PDF (paket L).
+router.get('/orders/nota-gabungan.pdf', auth, allow('admin', 'owner'), ah(async (req, res) => {
+  const ids = String(req.query.order_ids || '')
+    .split(',').map((value) => Number(value.trim()))
+    .filter((value) => Number.isInteger(value) && value > 0);
+  if (!ids.length) return res.status(400).json({ error: 'Pilih minimal satu nota untuk dicetak gabungan.' });
+  const uniqueIds = [...new Set(ids)];
+  if (uniqueIds.length > 50) return res.status(400).json({ error: 'Maksimal 50 nota dalam satu cetak gabungan.' });
+
+  const orders = [];
+  for (const id of uniqueIds) {
+    const order = await getOrderDetail(id);
+    if (!order) return res.status(404).json({ error: `Order #${id} tidak ditemukan.` });
+    if (order.status === 'dibatalkan') return res.status(400).json({ error: `Nota ${order.no_nota} sudah dibatalkan dan tidak bisa dicetak gabungan.` });
+    orders.push(order);
+  }
+
+  const customerIds = [...new Set(orders.map((order) => Number(order.customer_id)))];
+  if (customerIds.length !== 1) {
+    return res.status(400).json({ error: 'Semua nota harus milik pelanggan yang sama untuk dicetak gabungan.' });
+  }
+  const customer = await one('SELECT * FROM customers WHERE id=?', [customerIds[0]]);
+  if (!customer) return res.status(404).json({ error: 'Pelanggan tidak ditemukan.' });
+
+  orders.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || Number(a.id) - Number(b.id));
+  const settings = await getSettings();
+  const docNumber = `GAB-${todayStr().replace(/-/g, '').slice(2)}-${String(customer.id).padStart(3, '0')}`;
+  await audit(req, 'cetak_nota_gabungan', 'orders', null,
+    `${docNumber} - ${customer.name} - ${orders.length} nota (${orders.filter((o) => o.payment_status === 'lunas').length} lunas)`);
+  streamCombinedNotaPdf(orders, customer, settings, res, docNumber);
 }));
 
 router.get('/orders/scan', auth, ah(async (req, res) => {

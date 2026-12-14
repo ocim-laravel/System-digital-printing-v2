@@ -97,7 +97,7 @@ export default function AutomationTab({
                       </Field>
                     </div>
       
-                    <Field label="Template pesan jatuh tempo">
+                    <Field label="Template pesan jatuh tempo" hint="Kosongkan untuk memakai template bawaan sesuai Gaya Default (Formal/Santai) di tab Template Pesan. Isi di sini untuk menimpa dengan teks kustom.">
                       <textarea
                         className="input textarea"
                         rows={5}

@@ -8,7 +8,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { api, apiDownload } from '../lib/api';
-import type { Finishing, Order, OrderItem, Product } from '../lib/types';
+import type { Finishing, Order, OrderItem, Product, WaTemplate } from '../lib/types';
 import {
   finishExtra, fmtDate, fmtDateTime, grossSize, itemSize, rp,
 } from '../lib/format';
@@ -55,6 +55,9 @@ export default function OrderDetailPage() {
   const [savingPickup, setSavingPickup] = useState(false);
   const [waOpen, setWaOpen] = useState(false);
   const [waTemplate, setWaTemplate] = useState('nota');
+  const [waStyle, setWaStyle] = useState<'formal' | 'santai'>('formal');
+  const [waTemplateId, setWaTemplateId] = useState('');
+  const [waTemplates, setWaTemplates] = useState<WaTemplate[]>([]);
   const [waMessage, setWaMessage] = useState<{ id: number; wa_url: string; message: string } | null>(null);
   const [waLoading, setWaLoading] = useState(false);
   const [approveOpen, setApproveOpen] = useState(false);
@@ -215,7 +218,14 @@ export default function OrderDetailPage() {
         `/api/orders/${order.id}/send-wa`,
         {
           method: 'POST',
-          body: JSON.stringify({ template, source, deliver: true, send_pdf: sendPdf }),
+          body: JSON.stringify({
+            template,
+            source,
+            deliver: true,
+            send_pdf: sendPdf,
+            style: waStyle,
+            template_id: waTemplateId ? Number(waTemplateId) : null,
+          }),
         },
       );
       if (data.sent) {
@@ -238,7 +248,14 @@ export default function OrderDetailPage() {
   const openWa = () => {
     setWaOpen(true);
     setWaMessage(null);
+    setWaTemplateId('');
     setWaTemplate(order.design_status === 'menunggu_acc' ? 'preview_acc' : order.payment_status !== 'lunas' ? 'tagihan' : 'nota');
+    api<{ templates: WaTemplate[]; default_style: 'formal' | 'santai' }>('/api/wa/templates')
+      .then((res) => {
+        setWaTemplates(res.templates || []);
+        setWaStyle(res.default_style === 'santai' ? 'santai' : 'formal');
+      })
+      .catch(() => { /* desainer / tanpa akses template */ });
   };
 
   const openCrmChat = async () => {
@@ -948,6 +965,34 @@ export default function OrderDetailPage() {
               <option value="revision">Revisi sedang diproses</option>
             </select>
           </Field>
+          {waTemplate !== 'manual' && (
+            <div className="form-grid g-2">
+              <Field label="Gaya bahasa" hint="Template bawaan Formal / Santai">
+                <select
+                  className="input"
+                  value={waStyle}
+                  onChange={(e) => { setWaStyle(e.target.value as 'formal' | 'santai'); setWaTemplateId(''); setWaMessage(null); }}
+                >
+                  <option value="formal">Formal</option>
+                  <option value="santai">Santai</option>
+                </select>
+              </Field>
+              <Field label="Template khusus" hint="Opsional — pilih template kustom dari WhatsApp Center">
+                <select
+                  className="input"
+                  value={waTemplateId}
+                  onChange={(e) => { setWaTemplateId(e.target.value); setWaMessage(null); }}
+                >
+                  <option value="">Ikuti gaya default</option>
+                  {waTemplates
+                    .filter((tpl) => tpl.template_type === waTemplate && Number(tpl.is_active))
+                    .map((tpl) => (
+                      <option key={tpl.id} value={tpl.id}>{tpl.name}</option>
+                    ))}
+                </select>
+              </Field>
+            </div>
+          )}
           {waMessage ? (
             <>
               <Field label="Isi pesan (otomatis)"><textarea className="input textarea" rows={9} readOnly value={waMessage.message} /></Field>

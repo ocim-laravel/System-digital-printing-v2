@@ -676,24 +676,60 @@ router.get('/approvals', auth, allow('owner'), ah(async (_req, res) => {
 }));
 
 // ─── REPORTS ────────────────────────────────────────────────────────────────
+function reportFilterQuery(req) {
+  const query = { from: req.query.from, to: req.query.to };
+  if (req.query.customer_id) query.customer_id = req.query.customer_id;
+  if (req.query.q) query.q = req.query.q;
+  return query;
+}
+
+async function resolveReportFilter(req) {
+  const filter = { customerId: null, query: String(req.query.q || '').trim().slice(0, 80) };
+  if (req.query.customer_id) {
+    const customer = await one('SELECT id, name, company FROM customers WHERE id=?', [Number(req.query.customer_id)]);
+    if (!customer) {
+      return { error: 'Pelanggan tidak ditemukan.' };
+    }
+    filter.customerId = customer.id;
+    filter.label = [customer.company, customer.name].filter(Boolean).join(' — ');
+  }
+  return filter;
+}
+
+function reportFileLabel(report) {
+  const raw = report.filter?.active
+    ? String(report.filter.label || report.filter.query || 'pelanggan')
+    : '';
+  return raw.replace(/[^\w]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+}
+
 router.get('/reports/summary', auth, allow('owner', 'admin'), ah(async (req, res) => {
-  res.json(await buildReportSummary(req.query.from, req.query.to));
+  const filter = await resolveReportFilter(req);
+  if (filter.error) return res.status(400).json({ error: filter.error });
+  res.json(await buildReportSummary(req.query.from, req.query.to, filter));
 }));
 
 router.get('/reports/export.csv', auth, allow('owner', 'admin'), ah(async (req, res) => {
+  const filter = await resolveReportFilter(req);
+  if (filter.error) return res.status(400).json({ error: filter.error });
   const [report, settings] = await Promise.all([
-    buildReportSummary(req.query.from, req.query.to),
+    buildReportSummary(req.query.from, req.query.to, filter),
     getSettings(),
   ]);
-  const filename = `laporan-laba-rugi-${report.range.from}_sd_${report.range.to}.csv`;
+  const label = reportFileLabel(report);
+  const filename = label
+    ? `laporan-${label}-${report.range.from}_sd_${report.range.to}.csv`
+    : `laporan-laba-rugi-${report.range.from}_sd_${report.range.to}.csv`;
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.send(buildReportCsv(report, settings));
 }));
 
 router.get('/reports/export.pdf', auth, allow('owner', 'admin'), ah(async (req, res) => {
+  const filter = await resolveReportFilter(req);
+  if (filter.error) return res.status(400).json({ error: filter.error });
   const [report, settings] = await Promise.all([
-    buildReportSummary(req.query.from, req.query.to),
+    buildReportSummary(req.query.from, req.query.to, filter),
     getSettings(),
   ]);
   streamReportPdf(report, settings, res);

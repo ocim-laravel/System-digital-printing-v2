@@ -257,6 +257,180 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     const myAttendance = await req('/api/attendance/me', { token: admin });
     expect(myAttendance.status === 200 && Boolean(myAttendance.data.today), '14l. Ringkasan absensi pribadi tersedia', `status=${myAttendance.status}`);
 
+    // 15. Laporan per pelanggan (paket J)
+    const allReport = await req('/api/reports/summary?from=2000-01-01&to=2100-12-31', { token: owner });
+    const custReport = await req(`/api/reports/summary?from=2000-01-01&to=2100-12-31&customer_id=${customer.id}`, { token: owner });
+    expect(allReport.status === 200, '15. Laporan semua pelanggan terbuka', `status=${allReport.status}`);
+    expect(custReport.status === 200 && custReport.data.filter?.active === true, '15b. Filter pelanggan aktif', `label=${custReport.data?.filter?.label}`);
+    expect(
+      Number(custReport.data.stats.orders) < Number(allReport.data.stats.orders),
+      '15c. Jumlah order terfilter lebih kecil dari keseluruhan',
+      `${custReport.data.stats.orders} < ${allReport.data.stats.orders}`,
+    );
+    const detailSum = (custReport.data.orders_detail || []).reduce((sum, row) => sum + Number(row.total || 0), 0);
+    expect(
+      Math.abs(detailSum - Number(custReport.data.profit_loss.sales)) < 1,
+      '15d. Total omzet = penjumlahan detail order',
+      `${detailSum} vs ${custReport.data.profit_loss.sales}`,
+    );
+    const payrollSame = Math.abs(Number(custReport.data.profit_loss.payroll_paid) - Number(allReport.data.profit_loss.payroll_paid)) < 1;
+    expect(payrollSame, '15e. Payroll tetap global (tidak ikut filter)');
+
+    const badCustomer = await req('/api/reports/summary?from=2026-01-01&to=2026-12-31&customer_id=999999', { token: owner });
+    expect(badCustomer.status === 400, '15f. customer_id tidak valid ditolak (400)', `status=${badCustomer.status}`);
+
+    const searchReport = await req(`/api/reports/summary?from=2000-01-01&to=2100-12-31&q=${encodeURIComponent(String(customer.name).slice(0, 6))}`, { token: owner });
+    expect(searchReport.status === 200 && searchReport.data.filter?.active === true, '15g. Pencarian nama/instansi berfungsi', `query=${searchReport.data?.filter?.query}`);
+
+    const csvReport = await fetch(`${BASE}/api/reports/export.csv?from=2000-01-01&to=2100-12-31&customer_id=${customer.id}`, {
+      headers: { Authorization: `Bearer ${owner}` },
+    });
+    const csvText = await csvReport.text();
+    expect(csvReport.status === 200 && /Filter Pelanggan/.test(csvText), '15h. CSV memuat label filter pelanggan');
+    const disposition = csvReport.headers.get('content-disposition') || '';
+    expect(
+      disposition.includes('laporan-') && !disposition.includes('laporan-laba-rugi-'),
+      '15i. Nama file ekspor memakai label pelanggan',
+      disposition,
+    );
+
+    const designerToken = await login('designer@reffo.id', 'designer123');
+    const designerReport = await req('/api/reports/summary?from=2026-01-01&to=2026-12-31', { token: designerToken });
+    expect(designerReport.status === 403, '15j. Desainer tidak boleh mengakses laporan (403)', `status=${designerReport.status}`);
+
+    // 16. Daftar transaksi per pelanggan + item (paket K)
+    const grouped = await req('/api/reports/summary?from=2000-01-01&to=2100-12-31', { token: owner });
+    const transactions = grouped.data.transactions || [];
+    expect(transactions.length > 0, '16. Transaksi dikelompokkan per pelanggan', `${transactions.length} pelanggan`);
+    expect(
+      transactions.every((group) => group.orders.every((order) => Array.isArray(order.items))),
+      '16b. Setiap order memiliki daftar item',
+    );
+    const sumOrders = transactions.reduce((sum, group) => sum + group.orders.reduce((s, order) => s + Number(order.total), 0), 0);
+    const sumGroups = transactions.reduce((sum, group) => sum + Number(group.totals.total), 0);
+    expect(Math.abs(sumOrders - sumGroups) < 1, '16c. Subtotal pelanggan = jumlah order', `${sumGroups} vs ${sumOrders}`);
+    expect(
+      Math.abs(sumGroups - Number(grouped.data.profit_loss.sales)) < 1,
+      '16d. Total transaksi = omzet laporan',
+      `${sumGroups} vs ${grouped.data.profit_loss.sales}`,
+    );
+    const companies = transactions.map((group) => `${group.company}|${group.name}`);
+    const sortedOk = companies.every((value, index) => index === 0 || companies[index - 1].localeCompare(value, 'id') <= 0);
+    expect(sortedOk, '16e. Urutan pelanggan deterministik (instansi → nama)');
+
+    const csvK = await fetch(`${BASE}/api/reports/export.csv?from=2000-01-01&to=2100-12-31`, {
+      headers: { Authorization: `Bearer ${owner}` },
+    });
+    const csvBody = await csvK.text();
+    expect(csvBody.includes('LEVEL,Pelanggan / Instansi,No Nota'), '16f. CSV memuat header LEVEL');
+    const csvRows = csvBody.split(/\r?\n/);
+    expect(csvRows.filter((row) => row.startsWith('CUSTOMER,')).length === transactions.length, '16g. Jumlah baris CUSTOMER sesuai');
+    expect(csvRows.some((row) => row.startsWith('ITEM,')), '16h. CSV memuat baris ITEM');
+    expect(csvRows.some((row) => row.startsWith('GRAND TOTAL,')), '16i. CSV memuat GRAND TOTAL');
+
+    const pdfK = await fetch(`${BASE}/api/reports/export.pdf?from=2000-01-01&to=2100-12-31`, {
+      headers: { Authorization: `Bearer ${owner}` },
+    });
+    const pdfBytes = await pdfK.arrayBuffer();
+    expect(pdfK.status === 200 && Buffer.from(pdfBytes).slice(0, 4).toString() === '%PDF', '16j. PDF transaksi per pelanggan terunduh', `${Buffer.from(pdfBytes).length} bytes`);
+
+    // 17. Nota gabungan satu pelanggan (paket L)
+    const allOrders = (await req('/api/orders?limit=100', { token: admin })).data.orders || [];
+    const activeOrders = allOrders.filter((row) => row.status !== 'dibatalkan');
+    const byCustomer = new Map();
+    for (const row of activeOrders) {
+      const list = byCustomer.get(Number(row.customer_id)) || [];
+      list.push(row);
+      byCustomer.set(Number(row.customer_id), list);
+    }
+    const groupPair = [...byCustomer.values()].find((list) => list.length >= 2);
+    expect(Boolean(groupPair), '17. Ada pelanggan dengan minimal 2 nota aktif');
+    const mixed = groupPair.find((o) => o.payment_status === 'lunas') || groupPair[0];
+    const other = groupPair.find((o) => o.id !== mixed.id);
+    const pairIds = `${mixed.id},${other.id}`;
+
+    const combinedRes = await fetch(`${BASE}/api/orders/nota-gabungan.pdf?order_ids=${pairIds}`, {
+      headers: { Authorization: `Bearer ${admin}` },
+    });
+    const combinedBuf = Buffer.from(await combinedRes.arrayBuffer());
+    expect(combinedRes.status === 200 && combinedBuf.slice(0, 4).toString() === '%PDF', '17b. Nota gabungan satu pelanggan terunduh (PDF)', `${combinedBuf.length} bytes`);
+    const combinedText = combinedBuf.toString('latin1');
+    const pageCount = [...combinedText.matchAll(/\/Type\s*\/Page\b/g)].length;
+    expect(pageCount >= 3, '17c. PDF berisi halaman ringkasan + nota masing-masing', `${pageCount} halaman`);
+
+    const singleRes = await fetch(`${BASE}/api/orders/${mixed.id}/nota.pdf`, { headers: { Authorization: `Bearer ${admin}` } });
+    const singleText = Buffer.from(await singleRes.arrayBuffer()).toString('latin1');
+    const singlePages = [...singleText.matchAll(/\/Type\s*\/Page\b/g)].length;
+    expect(singlePages === 1, '17d. Nota tunggal tidak lagi punya halaman kosong', `${singlePages} halaman`);
+
+    const otherCustomer = activeOrders.find((row) => Number(row.customer_id) !== Number(groupPair[0].customer_id));
+    if (otherCustomer) {
+      const crossRes = await req(`/api/orders/nota-gabungan.pdf?order_ids=${groupPair[0].id},${otherCustomer.id}`, { token: admin });
+      expect(crossRes.status === 400, '17e. Gabungan lintas pelanggan ditolak (400)', `status=${crossRes.status}`);
+    } else {
+      expect(true, '17e. Hanya tersedia satu pelanggan pada data uji (dilewati)');
+    }
+
+    const emptyRes = await req('/api/orders/nota-gabungan.pdf', { token: admin });
+    expect(emptyRes.status === 400, '17f. Tanpa pilihan nota ditolak (400)', `status=${emptyRes.status}`);
+
+    const designerCombined = await fetch(`${BASE}/api/orders/nota-gabungan.pdf?order_ids=${pairIds}`, {
+      headers: { Authorization: `Bearer ${designerToken}` },
+    });
+    expect(designerCombined.status === 403, '17g. Desainer tidak boleh cetak nota gabungan (403)', `status=${designerCombined.status}`);
+
+    const anonCombined = await fetch(`${BASE}/api/orders/nota-gabungan.pdf?order_ids=${pairIds}`);
+    expect(anonCombined.status === 401, '17h. Tanpa login ditolak (401)', `status=${anonCombined.status}`);
+
+    // 18. Template WhatsApp 2 gaya + CRUD admin (paket M)
+    const tplList = await req('/api/wa/templates?include_inactive=1', { token: admin });
+    expect(tplList.status === 200 && (tplList.data.templates || []).length >= 18 && (tplList.data.types || []).length === 9,
+      '18a. Daftar template WhatsApp: 9 tipe × 2 gaya', `n=${tplList.data.templates?.length} warn=${Boolean(tplList.data.app_url_warning)}`);
+    const sysTemplate = tplList.data.templates.find((t) => Number(t.is_system) === 1);
+
+    const createdTpl = await req('/api/wa/templates', {
+      token: admin, method: 'POST',
+      body: { template_type: 'nota', style: 'santai', name: 'Template Uji E2E', body: 'Hai {nama}, nota *{no_nota}* versi uji. Total {total}, sisa {sisa}.' },
+    });
+    expect(createdTpl.status === 201 && createdTpl.data.id > 0, '18b. Admin membuat template baru', `id=${createdTpl.data?.id}`);
+    const customTplId = createdTpl.data.id;
+
+    const tplPreview = await req('/api/wa/templates/preview', {
+      token: admin, method: 'POST', body: { body: 'Hai {nama}, sisa {sisa} di {perusahaan}. {link_nota}' },
+    });
+    expect(tplPreview.status === 200 && tplPreview.data.preview.includes('Nama Pelanggan') && !/\{[^}]+\}/.test(tplPreview.data.preview),
+      '18c. Pratinjau template ter-render dari app_url settings');
+
+    const updatedTpl = await req(`/api/wa/templates/${customTplId}`, {
+      token: admin, method: 'PUT', body: { name: 'Template Uji E2E v2', body: 'Hai {nama}, nota {no_nota} versi uji 2.' },
+    });
+    expect(updatedTpl.status === 200 && updatedTpl.data.template?.name?.endsWith('v2'), '18d. Admin mengubah template kustom');
+
+    const styleSantai = await req('/api/wa/template-settings', { token: admin, method: 'PUT', body: { default_style: 'santai' } });
+    expect(styleSantai.status === 200 && styleSantai.data.default_style === 'santai', '18e. Admin memilih gaya default santai');
+
+    const waDefault = await req(`/api/orders/${orderId}/send-wa`, { token: admin, method: 'POST', body: { template: 'nota', deliver: false, send_pdf: false } });
+    expect(waDefault.status === 201 && /^Halo Kak /m.test(waDefault.data.message?.message || ''), '18f. Kirim WA memakai gaya default (santai)', String(waDefault.data.message?.message || '').split('\n')[0]);
+
+    const waFormal = await req(`/api/orders/${orderId}/send-wa`, { token: admin, method: 'POST', body: { template: 'tagihan', style: 'formal', deliver: false, send_pdf: false } });
+    expect(waFormal.status === 201 && /^Yth\. Bapak\/Ibu /m.test(waFormal.data.message?.message || ''), '18g. Kirim WA dengan pilihan gaya formal', String(waFormal.data.message?.message || '').split('\n')[0]);
+
+    const waCustom = await req(`/api/orders/${orderId}/send-wa`, { token: admin, method: 'POST', body: { template: 'nota', template_id: customTplId, deliver: false, send_pdf: false } });
+    expect(waCustom.status === 201 && /versi uji 2/.test(waCustom.data.message?.message || ''), '18h. Kirim WA memakai template kustom');
+
+    const delSysTpl = await req(`/api/wa/templates/${sysTemplate.id}`, { token: admin, method: 'DELETE' });
+    expect(delSysTpl.status === 400, '18i. Template bawaan tidak dapat dihapus (400)', `status=${delSysTpl.status}`);
+
+    const delCustomTpl = await req(`/api/wa/templates/${customTplId}`, { token: admin, method: 'DELETE' });
+    expect(delCustomTpl.status === 200, '18j. Template kustom dapat dihapus');
+
+    const styleFormal = await req('/api/wa/template-settings', { token: admin, method: 'PUT', body: { default_style: 'formal' } });
+    expect(styleFormal.status === 200 && styleFormal.data.default_style === 'formal', '18k. Gaya default dikembalikan ke formal');
+
+    const designerTpl = await req('/api/wa/templates', { token: designerToken });
+    const anonTpl = await req('/api/wa/templates');
+    expect(designerTpl.status === 403 && anonTpl.status === 401, '18l. Kelola template hanya admin/owner (desainer 403, anonim 401)', `des=${designerTpl.status} anon=${anonTpl.status}`);
+
     console.log(`\n=== RINGKASAN: ${pass} OK, ${fail} GAGAL (order #${orderId} / ${order.no_nota}) ===`);
     process.exit(fail ? 1 : 0);
   } catch (err) {

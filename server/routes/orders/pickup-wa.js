@@ -171,6 +171,8 @@ router.post('/orders/:id/send-wa', auth, allow('admin', 'owner', 'desainer'), ah
     order, customer: order, template, createdBy: req.user.id,
     source: String(req.body?.source || 'manual').slice(0, 40),
     extra: { message: req.body?.message || '' },
+    style: req.body?.style || null,
+    templateId: req.body?.template_id ? Number(req.body.template_id) : null,
     deliverNow: req.body?.deliver !== false,
     pdfBuffer,
     pdfFileName,

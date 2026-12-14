@@ -178,3 +178,32 @@ Teknologi: React + Vite + Express + MySQL (MariaDB), realtime SSE, tanpa socket.
 - Absensi di luar radius, atau saat GPS tidak tersedia, **wajib** keterangan (min. 10 karakter) + foto lokasi.
 - Foto absensi disimpan privat di /uploads/attendance/ (hanya admin/owner atau pemilik catatan).
 - GPS browser hanya aktif pada **HTTPS atau localhost**; akses lewat IP LAN (http://192.168.x.x) tidak memberi lokasi.
+
+## Laporan per Pelanggan / Instansi
+
+- Di halaman **Laporan & Analitik**, owner/admin dapat memilih pelanggan atau mencari instansi.
+- Pilihan berlaku untuk ringkasan, **unduh CSV**, dan **unduh PDF** (nama file memuat nama pelanggan).
+- Payroll & absensi tetap dihitung **global** (biaya internal perusahaan), ditandai pada laporan.
+- Filter juga tersimpan di URL (?customer_id=...) sehingga bisa dibagikan/di-bookmark.
+
+## Ekspor Laporan: Daftar Transaksi
+
+- CSV/Excel & PDF pada halaman **Laporan & Analitik** menyusun transaksi **per pelanggan/instansi**, lalu item di bawah setiap order.
+- CSV memakai kolom LEVEL: CUSTOMER (subtotal pelanggan), ORDER, ITEM, ditutup baris **GRAND TOTAL**.
+- PDF menampilkan sub-header pelanggan (jumlah order, total, laba) dan baris item (ukuran, qty, finishing).
+- Angka konsisten: jumlah ORDER = jumlah CUSTOMER = GRAND TOTAL = Total Penjualan (Omzet).
+
+## Nota Gabungan per Pelanggan
+
+- Di halaman **Tagihan & Nota**, centang beberapa nota milik pelanggan yang sama (boleh campur **lunas** dan **belum lunas**), lalu klik **Nota Gabungan**.
+- Hasil: satu PDF berisi halaman ringkasan tagihan (daftar nota, total, dibayar, sisa, jumlah lunas/belum) + salinan nota masing-masing.
+- Nota gabungan hanya untuk **satu pelanggan**; lintas pelanggan ditolak. Tombol **Bayar terpilih** hanya memproses nota yang belum lunas.
+- API: GET /api/orders/nota-gabungan.pdf?order_ids=1,2,3 (admin/owner).
+
+## Template Pesan WhatsApp (2 Gaya)
+
+- Template WhatsApp kini profesional dan tersedia dalam 2 gaya bahasa: **Formal** ("Yth. Bapak/Ibu") dan **Santai** ("Halo Kak") untuk 9 tipe pesan (nota, tagihan, pengingat, preview ACC, disetujui, revisi, siap diambil, selesai, jatuh tempo otomatis).
+- **URL otomatis** diambil dari menu **Pengaturan → URL aplikasi** (Super Admin), bukan hardcode/localhost. Bila URL masih lokal, halaman WhatsApp menampilkan peringatan agar tautan bisa dibuka pelanggan.
+- Admin/owner dapat memilih **gaya default** serta membuat, mengubah, menonaktifkan, dan menghapus **template kustom** di tab **Template Pesan** pada WhatsApp Center (dengan chip variabel dan pratinjau).
+- Saat mengirim WhatsApp dari detail order, gaya bahasa dan template kustom juga dapat dipilih per pesan.
+- API: GET/POST /api/wa/templates, PUT/DELETE /api/wa/templates/:id, POST /api/wa/templates/preview, PUT /api/wa/template-settings (admin/owner).

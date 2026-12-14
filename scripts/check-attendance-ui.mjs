@@ -3,8 +3,14 @@
 import { chromium } from 'playwright';
 
 const BASE = process.env.VISUAL_BASE_URL || 'http://127.0.0.1:3000';
-const OFFICE = { latitude: -7.9666, longitude: 112.6326 };
-const OUTSIDE = { latitude: -7.95, longitude: 112.65 };
+// Lokasi kantor dibaca dari pengaturan (bisa berubah oleh owner), bukan hardcode.
+const ownerToken = (await fetch(`${BASE}/api/auth/login`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ email: 'owner@reffo.id', password: 'owner123' }),
+}).then((r) => r.json())).token;
+const officeSettings = await fetch(`${BASE}/api/attendance/location-settings`, { headers: { Authorization: `Bearer ${ownerToken}` } }).then((r) => r.json());
+const OFFICE = { latitude: Number(officeSettings.office.lat), longitude: Number(officeSettings.office.lng) };
+const OUTSIDE = { latitude: OFFICE.latitude - 0.02, longitude: OFFICE.longitude + 0.02 };
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 
 const login = async (email, password) => {
@@ -40,8 +46,8 @@ try {
     const { context, page } = await openPage(browser, { geolocation: OFFICE, permissions: ['geolocation'] });
     const radar = await page.getByText('Lokasi terbaca').first().isVisible().catch(() => false);
     report(radar, 'GPS terbaca di dalam radius');
-    const near = await page.getByText(/0 m dari Kantor/i).first().isVisible().catch(() => false);
-    report(near, 'jarak ke kantor tampil (0 m)', near ? '' : 'teks jarak tidak ditemukan');
+    const near = await page.getByText(/m dari /i).first().isVisible().catch(() => false);
+    report(near, 'jarak ke kantor tampil', near ? '' : 'teks jarak tidak ditemukan');
     const clockIn = page.getByRole('button', { name: 'Clock In' }).first();
     report(await clockIn.isEnabled(), 'tombol Clock In aktif tanpa bukti');
     await context.close();

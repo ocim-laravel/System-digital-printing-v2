@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Activity, BadgeCheck, BarChart3, CalendarDays, CheckCircle2, Clock, Download,
   FileSpreadsheet, FileText, Layers, Palette, Printer, RefreshCw, Scissors,
@@ -7,9 +7,10 @@ import {
 } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import { api, apiDownload } from '../lib/api';
+import type { Customer } from '../lib/types';
 import { fmtDate, ORDER_STATUS, ROLE_LABEL, rp, todayISO } from '../lib/format';
 import {
-  BarChart, Badge, Button, Empty, ErrorState, OrderStatusBadge, PageHeader, PageLoader, PaymentBadge, ProgressBar,
+  BarChart, Badge, Button, Empty, ErrorState, OrderStatusBadge, PageHeader, PageLoader, PaymentBadge, ProgressBar, SearchBox,
 } from '../components/ui';
 
 interface ProfitLoss {
@@ -79,6 +80,7 @@ interface OrderReportRow {
 
 interface ReportsData {
   range: { from: string; to: string };
+  filter?: { customer_id: number | null; query: string; label: string; active: boolean };
   stats: {
     revenue: number;
     sales: number;
@@ -131,11 +133,28 @@ export default function ReportsPage() {
   const [exporting, setExporting] = useState<'pdf' | 'csv' | null>(null);
   const [loadError, setLoadError] = useState('');
   const [detailTab, setDetailTab] = useState<'orders' | 'payrolls' | 'products'>('orders');
+  const [params, setParams] = useSearchParams();
+  const [customerId, setCustomerId] = useState(params.get('customer_id') || '');
+  const [customerQuery, setCustomerQuery] = useState('');
+  const [customers, setCustomers] = useState<Customer[]>([]);
+
+  useEffect(() => {
+    api<{ customers: Customer[] }>('/api/customers')
+      .then((res) => setCustomers(res.customers || []))
+      .catch(() => setCustomers([]));
+  }, []);
+
+  const filterQuery = useCallback(() => {
+    const qs = new URLSearchParams();
+    if (customerId) qs.set('customer_id', customerId);
+    return qs.toString();
+  }, [customerId]);
 
   const loadWithRange = useCallback(async (f: string, t: string) => {
     try {
       setLoading(true);
-      const summary = await api<ReportsData>(`/api/reports/summary?from=${encodeURIComponent(f)}&to=${encodeURIComponent(t)}`);
+      const extra = filterQuery();
+      const summary = await api<ReportsData>(`/api/reports/summary?from=${encodeURIComponent(f)}&to=${encodeURIComponent(t)}${extra ? '&' + extra : ''}`);
       setData(summary);
       setLoadError('');
     } catch (error) {
@@ -144,11 +163,17 @@ export default function ReportsPage() {
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, [toast, filterQuery]);
 
   const load = useCallback(() => loadWithRange(from, to), [loadWithRange, from, to]);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    const next: Record<string, string> = {};
+    if (customerId) next.customer_id = customerId;
+    setParams(next, { replace: true });
+  }, [customerId, setParams]);
 
   const applyPreset = (f: string, t: string) => {
     setFrom(f);
@@ -159,9 +184,13 @@ export default function ReportsPage() {
     try {
       setExporting(format);
       const ext = format === 'pdf' ? 'pdf' : 'csv';
+      const extra = filterQuery();
+      const label = selectedCustomer
+        ? String(selectedCustomer.company || selectedCustomer.name).replace(/[^\w]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)
+        : '';
       await apiDownload(
-        `/api/reports/export.${ext}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
-        `laporan-laba-rugi-${from}_sd_${to}.${ext}`,
+        `/api/reports/export.${ext}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${extra ? '&' + extra : ''}`,
+        `${label ? `laporan-${label}-` : 'laporan-laba-rugi-'}${from}_sd_${to}.${ext}`,
       );
       toast.success(`Laporan ${format.toUpperCase()} diunduh`, `Periode ${fmtDate(from)} – ${fmtDate(to)}`);
     } catch (error) {
@@ -170,6 +199,19 @@ export default function ReportsPage() {
       setExporting(null);
     }
   };
+
+  const selectedCustomer = useMemo(
+    () => customers.find((item) => String(item.id) === customerId) || null,
+    [customers, customerId],
+  );
+
+  const customerOptions = useMemo(() => {
+    const term = customerQuery.trim().toLowerCase();
+    const list = term
+      ? customers.filter((item) => `${item.name} ${item.company || ''} ${item.phone || ''}`.toLowerCase().includes(term))
+      : customers;
+    return list.slice(0, 60);
+  }, [customers, customerQuery]);
 
   const chart = useMemo(() => (data?.by_day || []).map((item) => ({
     label: new Date(item.date).toLocaleDateString('id-ID', { day: '2-digit', month: 'short' }),
@@ -202,6 +244,25 @@ export default function ReportsPage() {
               <button type="button" className="preset-chip" onClick={() => applyPreset(firstOfMonth(), todayISO())}>Bulan Ini</button>
               <button type="button" className="preset-chip" onClick={() => { const r = lastMonthRange(); applyPreset(r.from, r.to); }}>Bulan Lalu</button>
             </div>
+            <div className="report-customer-filter">
+              <SearchBox value={customerQuery} onChange={setCustomerQuery} placeholder="Cari instansi / pelanggan..." />
+              <select
+                className="input select-sm"
+                aria-label="Filter pelanggan"
+                value={customerId}
+                onChange={(e) => setCustomerId(e.target.value)}
+              >
+                <option value="">Semua pelanggan</option>
+                {customerOptions.map((item) => (
+                  <option key={item.id} value={String(item.id)}>
+                    {item.company ? `${item.company} - ${item.name}` : item.name}
+                  </option>
+                ))}
+              </select>
+              {customerId && (
+                <Button size="sm" variant="ghost" onClick={() => { setCustomerId(''); setCustomerQuery(''); }}>Reset</Button>
+              )}
+            </div>
             <div className="report-date-controls">
               <label className="date-field"><CalendarDays size={16} /><input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
               <label className="date-field"><span>s/d</span><input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
@@ -230,6 +291,14 @@ export default function ReportsPage() {
           </div>
         )}
       />
+
+      {data.filter?.active && (
+        <div className="report-filter-note">
+          <Badge tone="indigo">Filter pelanggan</Badge>
+          <span>{data.filter.label || data.filter.query}</span>
+          <small className="muted">Payroll & absensi tetap dihitung global (biaya internal perusahaan).</small>
+        </div>
+      )}
 
       {/* Primary KPI Row */}
       <div className="stat-grid">

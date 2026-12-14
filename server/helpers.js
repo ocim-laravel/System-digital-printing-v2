@@ -2,6 +2,7 @@ import QRCode from 'qrcode';
 import { query, one } from './db.js';
 import { broadcast, broadcastScoped } from './realtime.js';
 import { isWaConnected, sendWaText, sendWaDocument } from './wa-client.js';
+import { findTemplateFor, buildTemplateVars, renderTemplateBody, normalizeStyle } from './wa-templates.js';
 
 let settingsCache = null;
 let settingsExpiry = 0;
@@ -293,40 +294,28 @@ export async function nextGroupCode() {
   return `GRP-${stamp}-${String(Number(rows[0].total) + 1).padStart(3, '0')}`;
 }
 
-function buildMessage(template, ctx) {
-  const { order, customer, settings, extra = {} } = ctx;
-  const company = settings.company_name || 'Reffo Digital Printing';
-  const nama = customer?.name || order?.customer_name || 'Pelanggan';
-  const no = order?.no_nota || '-';
-  const sisa = Math.max(0, Number(order?.total || 0) - Number(order?.paid || 0));
-  const links = {
-    self: `${appUrl(settings)}/self/c/${customer?.access_token || order?.customer_token}`,
-    approval: `${appUrl(settings)}/acc/${order?.approval_token}`,
-    pdf: `${appUrl(settings)}/api/public/orders/${order?.id}/nota.pdf?token=${customer?.access_token || order?.customer_token}`,
-  };
-  const signature = `\n\n${settings.wa_signature || ''}\n— ${company}`;
-  const header = `Halo *${nama}* 👋\n`;
-  switch (template) {
-    case 'preview_acc':
-      return `${header}Preview desain untuk nota *${no}* sudah siap.\n\nSilakan cek detail order dan setujui desain melalui link berikut:\n${links.approval}\n\nJika ada revisi, Anda bisa mengajukan langsung dari halaman tersebut.${signature}`;
-    case 'revision':
-      return `${header}Revisi desain untuk nota *${no}* sedang kami kerjakan. Preview terbaru akan segera dikirim kembali.${signature}`;
-    case 'approved':
-      return `${header}Terima kasih, desain nota *${no}* telah disetujui. Pesanan akan segera masuk proses produksi.${signature}`;
-    case 'nota':
-      return `${header}Nota *${no}* telah kami buat.\nTotal tagihan: *${rp(order?.total)}*\n${Number(order?.paid) > 0 ? `Dibayar: ${rp(order?.paid)}\nSisa: *${rp(sisa)}*\n` : ''}Detail order & nota digital:\n${links.self}${signature}`;
-    case 'tagihan':
-      return `${header}Berikut rincian tagihan nota *${no}*.\nTotal: ${rp(order?.total)}\nSudah dibayar: ${rp(order?.paid)}\nSisa tagihan: *${rp(sisa)}*\n\nSilakan cek nota dan lakukan pembayaran melalui link:\n${links.self}${signature}`;
-    case 'reminder':
-      return `${header}Kami ingin mengingatkan tagihan nota *${no}* sebesar *${rp(sisa)}* masih belum lunas.\n\nDetail nota: ${links.self}\n\nJika sudah melakukan pembayaran, mohon abaikan pesan ini.${signature}`;
-    case 'ready':
-      return `${header}Kabar baik! Pesanan *${no}* telah *selesai diproduksi* dan siap diambil di ${settings.company_name || 'Reffo Digital Printing'}.\n\nAlamat: ${settings.company_address || '-'}\nJam operasional: 08.00 - 20.00\n\nCek detail dan nota digital:\n${links.self}${signature}`;
-    case 'completed':
-      return `${header}Pesanan *${no}* telah *selesai* dan diterima. Terima kasih telah mempercayakan cetakan Anda kepada kami.\n\nNota PDF (A4):\n${links.pdf}\n\nAnda juga dapat membuka halaman pelanggan:\n${links.self}${signature}`;
-    case 'manual':
-    default:
-      return `${header}${extra.message || ''}${signature}`;
+// Render pesan memakai template dari tabel wa_templates (gaya formal/santai) atau bawaan.
+async function buildMessage(template, ctx) {
+  const { order, customer, settings, extra = {}, style = null, templateId = null } = ctx;
+  const vars = buildTemplateVars({ order, customer, settings });
+
+  if (template === 'manual') {
+    const manualText = String(extra.message || '').trim();
+    return renderTemplateBody('Halo {nama},\n\n{isi}\n\n{tanda_tangan}', { ...vars, '{isi}': manualText });
   }
+
+  const picked = await findTemplateFor({
+    templateType: template,
+    style: normalizeStyle(style || settings.wa_default_style || 'formal'),
+    templateId,
+  });
+  if (picked?.body) return renderTemplateBody(picked.body, vars);
+
+  // Fallback terakhir bila tipe template tidak dikenal.
+  return renderTemplateBody('Halo {nama},\n\n{isi}\n\n{tanda_tangan}', {
+    ...vars,
+    '{isi}': String(extra.message || ''),
+  });
 }
 
 async function mirrorOutgoingToChat(row, status, waMessageId = null, mediaName = null) {
@@ -426,10 +415,10 @@ export async function createWaMessage({
 }
 
 export async function buildAndQueueWa({
-  order, customer, template, createdBy, extra, deliver, deliverNow, source = 'manual', pdfBuffer = null, pdfFileName = null,
+  order, customer, template, createdBy, extra, deliver, deliverNow, source = 'manual', pdfBuffer = null, pdfFileName = null, style = null, templateId = null,
 }) {
   const settings = await getSettings();
-  const message = buildMessage(template, { order, customer, settings, extra });
+  const message = await buildMessage(template, { order, customer, settings, extra, style, templateId });
   return createWaMessage({
     orderId: order?.id || null,
     customerId: customer?.id || order?.customer_id || null,
