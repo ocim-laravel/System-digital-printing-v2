@@ -36,11 +36,11 @@ const apiReq = async (method, path, body) => {
   return res.json().catch(() => null);
 };
 
-// Reset absensi admin hari ini via koreksi admin agar skenario dapat diulang.
+// Reset absensi & sesi admin hari ini via koreksi admin agar skenario dapat diulang.
 async function resetAdminToday() {
   const me = await apiReq('GET', '/api/attendance/me');
   await apiReq('POST', '/api/attendance', {
-    user_id: adminId, date: me.date, check_in: null, check_out: null, status: 'hadir', note: '',
+    user_id: adminId, date: me.date, reset_sessions: true, status: 'hadir',
   });
   return me.date;
 }
@@ -97,6 +97,17 @@ try {
     report(await clockOut.isDisabled(), 'setelah Clock Out: tombol Clock Out nonaktif');
     report(await page.getByText(/Keluar \d{2}:\d{2}/).first().isVisible().catch(() => false), 'badge jam keluar tampil');
     report(await page.getByText(/Durasi \d+/).first().isVisible().catch(() => false), 'durasi kerja tampil');
+
+    // Sesi kerja ke-2 (dipanggil kembali setelah pulang)
+    const newSessionBtn = page.getByRole('button', { name: /Mulai Sesi Baru/i }).first();
+    report(await newSessionBtn.isVisible().catch(() => false), 'tombol Mulai Sesi Baru tampil setelah Clock Out');
+    await newSessionBtn.click();
+    await page.waitForTimeout(1600);
+    report(await page.getByText(/Sesi baru dimulai/i).first().isVisible().catch(() => false), 'Mulai Sesi Baru membuka sesi ke-2');
+    report(await clockIn.isDisabled() && await clockOut.isEnabled(), 'sesi ke-2 aktif: Clock In nonaktif, Clock Out aktif');
+    await clockOut.click();
+    await page.waitForTimeout(1600);
+    report(await page.getByText(/Sesi 2/i).first().isVisible().catch(() => false), 'daftar Sesi Kerja Hari Ini menampilkan Sesi 2');
     await context.close();
   }
 

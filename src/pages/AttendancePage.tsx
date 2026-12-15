@@ -7,10 +7,10 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { api } from '../lib/api';
-import type { Attendance, AttendanceOffice, User } from '../lib/types';
+import type { Attendance, AttendanceOffice, AttendanceSession, User } from '../lib/types';
 import { fmtDate, fmtTime, ROLE_LABEL, todayISO } from '../lib/format';
 import {
-  LEAVE_STATUSES, attendanceState, durationLabel, statusMeta,
+  LEAVE_STATUSES, attendanceState, durationLabel, formatMinutes, statusMeta,
 } from '../lib/attendance';
 import { LOCATION_LABEL, dataUrlToBlob, haversineMeters, mapsLink, type LocationStatus } from '../lib/geo';
 import { compressImageToDataUrl } from '../lib/imageCompressor';
@@ -26,6 +26,7 @@ const LOCATION_ROLES = ['owner', 'super_admin'];
 interface AttendanceData {
   users: User[];
   records: Attendance[];
+  open_sessions?: AttendanceSession[];
   date: string;
   month: string;
   month_summary: Array<{ user_id: number; status: string; total: number }>;
@@ -33,11 +34,24 @@ interface AttendanceData {
   location: AttendanceOffice;
 }
 
+interface PhaseInfo {
+  state: string;
+  canClockIn: boolean;
+  canClockOut: boolean;
+  canNewSession?: boolean;
+  cross_day?: boolean;
+  label: string;
+}
+
 interface MyAttendance {
   date: string;
   month: string;
   today: Attendance | null;
-  phase?: { state: string; canClockIn: boolean; canClockOut: boolean; label: string };
+  phase?: PhaseInfo;
+  active_session?: AttendanceSession | null;
+  today_sessions?: AttendanceSession[];
+  earliest_leave_date?: string;
+  leave_blocked_dates?: string[];
   month_summary: Array<{ status: string; total: number }>;
   recent: Attendance[];
   location: AttendanceOffice;
@@ -65,6 +79,9 @@ const LEAVE_OPTIONS: Array<{ key: 'izin' | 'sakit' | 'cuti'; label: string; hint
   { key: 'sakit', label: 'Sakit', hint: 'Wajib lampirkan surat dokter / bukti' },
   { key: 'cuti', label: 'Cuti', hint: 'Cuti terjadwal' },
 ];
+
+const sessionTime = (value?: string | null) => (value ? String(value).slice(11, 16) : '-');
+const sessionDate = (value?: string | null) => (value ? String(value).slice(0, 10) : '');
 
 function locationBadge(status?: string | null) {
   if (status === 'dalam_radius') return <Badge tone="green" dot>Dalam radius</Badge>;
@@ -108,8 +125,11 @@ export default function AttendancePage() {
 
   const office = (canManage ? data?.location : mine?.location) || mine?.location || data?.location || null;
   const today = mine?.today ?? (canManage ? data?.records.find((row) => row.user_id === user?.id) || null : null);
-  const phase = attendanceState(today);
+  const phase: PhaseInfo = mine?.phase || attendanceState(today);
   const leaveActive = LEAVE_STATUSES.includes(phase.state) || phase.state === 'libur';
+  const activeSession = mine?.active_session || null;
+  const todaySessions = mine?.today_sessions || [];
+  const earliestLeave = mine?.earliest_leave_date || todayISO();
 
   const distance = useMemo(() => {
     if (gps.status !== 'ready' || !office || !office.configured) return null;
@@ -314,17 +334,23 @@ export default function AttendancePage() {
     }
   };
 
-  const clock = async (type: 'in' | 'out') => {
+  const clock = async (type: 'in' | 'out' | 'new') => {
     if (leaveActive) {
       toast.warning('Hari ini tercatat ' + statusMeta(today?.status).label, 'Clock In/Out tidak tersedia.');
       return;
     }
     if (type === 'in' && !phase.canClockIn) {
-      toast.warning('Sudah Clock In', 'Anda sudah masuk hari ini. Tekan Clock Out saat pulang.');
+      toast.warning('Tidak bisa Clock In', phase.state === 'sedang_bekerja'
+        ? 'Masih ada sesi kerja aktif. Tekan Clock Out saat pulang.'
+        : 'Anda sudah menyelesaikan sesi hari ini. Gunakan tombol Mulai Sesi Baru.');
       return;
     }
     if (type === 'out' && !phase.canClockOut) {
-      toast.warning('Belum bisa Clock Out', phase.state === 'belum_masuk' ? 'Silakan Clock In terlebih dahulu.' : 'Absensi hari ini sudah selesai.');
+      toast.warning('Belum bisa Clock Out', 'Tidak ada sesi kerja aktif. Silakan Clock In terlebih dahulu.');
+      return;
+    }
+    if (type === 'new' && !phase.canNewSession) {
+      toast.warning('Belum bisa mulai sesi baru', 'Selesaikan sesi aktif / Clock In terlebih dahulu.');
       return;
     }
     if (!proofReady) {
@@ -349,7 +375,7 @@ export default function AttendancePage() {
         body: form,
       });
       toast.success(
-        type === 'in' ? 'Clock in berhasil' : 'Clock out berhasil',
+        type === 'in' ? 'Clock in berhasil' : type === 'out' ? 'Clock out berhasil' : 'Sesi baru dimulai',
         `Pukul ${result.time} • ${LOCATION_LABEL[result.location_status as LocationStatus] || result.location_status}`
           + (result.distance_m !== null ? ` (${result.distance_m} m)` : ''),
       );
@@ -365,8 +391,8 @@ export default function AttendancePage() {
   };
 
   const openLeave = () => {
-    const todayValue = todayISO();
-    setLeaveForm({ type: 'izin', date_start: todayValue, date_end: todayValue, note: '' });
+    const earliest = earliestLeave || todayISO();
+    setLeaveForm({ type: 'izin', date_start: earliest, date_end: earliest, note: '' });
     setLeaveFile(null);
     setLeaveOpen(true);
   };
@@ -405,6 +431,7 @@ export default function AttendancePage() {
       await load({ silent: true });
     } catch (error) {
       toast.error('Gagal menyimpan penandaan', (error as Error).message);
+      await load({ silent: true });
     } finally {
       setLeaveSaving(false);
     }
@@ -471,9 +498,10 @@ export default function AttendancePage() {
   const staffRows = (data?.users || []).map((staff) => ({
     staff,
     record: data?.records.find((row) => row.user_id === staff.id) || null,
+    active: data?.open_sessions?.find((row) => Number(row.user_id) === Number(staff.id)) || null,
   }));
-  const present = staffRows.filter((row) => row.record?.status === 'hadir').length;
-  const workingCount = staffRows.filter((row) => row.record?.status === 'hadir' && row.record?.check_in && !row.record?.check_out).length;
+  const present = staffRows.filter((row) => row.record?.status === 'hadir' || row.active).length;
+  const workingCount = staffRows.filter((row) => Boolean(row.active)).length;
   const izinCount = staffRows.filter((row) => row.record?.status === 'izin').length;
   const sakitCount = staffRows.filter((row) => row.record?.status === 'sakit').length;
   const cutiCount = staffRows.filter((row) => row.record?.status === 'cuti').length;
@@ -511,9 +539,18 @@ export default function AttendancePage() {
               </p>
             </div>
             <div className="row-gap">
-              {today?.check_in && <Badge tone="green"><CheckCircle2 size={12} /> Masuk {fmtTime(today.check_in)}</Badge>}
-              {today?.check_out && <Badge tone="blue"><CheckCircle2 size={12} /> Keluar {fmtTime(today.check_out)}</Badge>}
-              {duration && <Badge tone="indigo"><Clock size={12} /> Durasi {duration}</Badge>}
+              {activeSession && (
+                <Badge tone="green" dot>
+                  Sedang kerja{sessionDate(activeSession.check_in_at) < (mine?.date || todayISO()) ? ' (lintas hari)' : ''}
+                  {' '}• Masuk {sessionTime(activeSession.check_in_at)}
+                  {sessionDate(activeSession.check_in_at) < (mine?.date || todayISO()) ? ` (${fmtDate(sessionDate(activeSession.check_in_at), { day: 'numeric', month: 'short' })})` : ''}
+                </Badge>
+              )}
+              {!activeSession && today?.check_in && <Badge tone="green"><CheckCircle2 size={12} /> Masuk {fmtTime(today.check_in)}</Badge>}
+              {!activeSession && today?.check_out && <Badge tone="blue"><CheckCircle2 size={12} /> Keluar {fmtTime(today.check_out)}</Badge>}
+              {!activeSession && today?.total_minutes ? (
+                <Badge tone="indigo"><Clock size={12} /> Durasi {formatMinutes(today.total_minutes)}</Badge>
+              ) : (!activeSession && duration ? <Badge tone="indigo"><Clock size={12} /> Durasi {duration}</Badge> : null)}
               {LEAVE_STATUSES.includes(today?.status || '') && (
                 <Badge tone={statusMeta(today?.status).tone}>{statusMeta(today?.status).label}</Badge>
               )}
@@ -629,6 +666,17 @@ export default function AttendancePage() {
                 >
                   Clock Out
                 </Button>
+                {(phase.canNewSession || phase.state === 'sudah_pulang') && (
+                  <Button
+                    variant="soft"
+                    icon={<LogIn size={16} />}
+                    loading={clocking === 'new'}
+                    disabled={!phase.canNewSession || leaveActive || !proofReady}
+                    onClick={() => clock('new')}
+                  >
+                    Mulai Sesi Baru
+                  </Button>
+                )}
                 <Button variant="ghost" icon={<CalendarCheck size={16} />} onClick={openLeave}>
                   Ajukan Izin / Sakit / Cuti
                 </Button>
@@ -636,17 +684,66 @@ export default function AttendancePage() {
               {leaveActive && (
                 <p className="muted small">Hari ini tercatat {statusMeta(today?.status).label}. Tombol Clock In/Out dinonaktifkan.</p>
               )}
+              {!leaveActive && phase.state === 'sedang_bekerja' && (
+                <p className="muted small">
+                  Sesi kerja aktif{activeSession ? ` sejak ${sessionTime(activeSession.check_in_at)}${sessionDate(activeSession.check_in_at) < (mine?.date || todayISO()) ? ' (lintas hari)' : ''}` : ''}.
+                  {' '}Tekan Clock Out saat pulang; tombol Clock In nonaktif.
+                </p>
+              )}
               {!leaveActive && phase.state === 'sudah_masuk' && (
                 <p className="muted small">Anda sudah Clock In pukul {fmtTime(today?.check_in)}. Tekan Clock Out saat pulang.</p>
               )}
               {!leaveActive && phase.state === 'sudah_pulang' && (
-                <p className="muted small">Absensi hari ini selesai pukul {fmtTime(today?.check_out)}{duration ? ` (durasi ${duration})` : ''}.</p>
+                <p className="muted small">
+                  Absensi hari ini selesai{today?.check_out ? ` pukul ${fmtTime(today.check_out)}` : ''}
+                  {today?.total_minutes ? ` (durasi ${formatMinutes(today.total_minutes)})` : (duration ? ` (durasi ${duration})` : '')}.
+                  {' '}Bila dipanggil bekerja lagi, tekan <b>Mulai Sesi Baru</b>.
+                </p>
               )}
               {!leaveActive && needsProof && !proofReady && (
                 <p className="muted small">Lengkapi keterangan &amp; foto untuk mengaktifkan tombol absen.</p>
               )}
             </div>
           </div>
+
+          {(activeSession || todaySessions.length > 0) && (
+            <div style={{ marginTop: 16 }}>
+              <div className="card-head">
+                <div>
+                  <h3><Clock size={17} /> Sesi Kerja Hari Ini</h3>
+                  <p>Setiap sesi (masuk → pulang) tercatat terpisah; lembur &amp; uang makan dihitung per sesi.</p>
+                </div>
+              </div>
+              <div className="table-wrap">
+                <table className="table attendance-table">
+                  <thead>
+                    <tr><th>Sesi</th><th>Masuk</th><th>Keluar</th><th>Durasi</th><th>Lembur</th><th>Uang makan</th><th>Keterangan</th></tr>
+                  </thead>
+                  <tbody>
+                    {todaySessions.map((session, index) => {
+                      const isOpen = !session.check_out_at;
+                      const cross = sessionDate(session.check_in_at) < (mine?.date || todayISO());
+                      return (
+                        <tr key={session.id}>
+                          <td><b>Sesi {index + 1}</b>{cross ? <Badge tone="amber">Lintas hari</Badge> : null}</td>
+                          <td>
+                            {sessionDate(session.check_in_at) < (mine?.date || todayISO())
+                              ? `${fmtDate(sessionDate(session.check_in_at), { day: 'numeric', month: 'short' })} ${sessionTime(session.check_in_at)}`
+                              : sessionTime(session.check_in_at)}
+                          </td>
+                          <td>{isOpen ? <Badge tone="green" dot>Sedang berjalan</Badge> : sessionTime(session.check_out_at)}</td>
+                          <td>{isOpen ? '-' : formatMinutes(session.duration_minutes)}</td>
+                          <td>{isOpen ? '-' : formatMinutes(session.overtime_minutes)}</td>
+                          <td>{Number(session.meal_count || 0)}×</td>
+                          <td>{session.check_out_note || session.check_in_note || '-'}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           <div className="card-head" style={{ marginTop: 16 }}>
             <div>
@@ -665,16 +762,24 @@ export default function AttendancePage() {
                 <tbody>
                   {mine.recent.map((rec) => {
                     const meta = statusMeta(rec.status);
-                    const dur = durationLabel(rec.check_in, rec.check_out);
+                    const dur = Number(rec.total_minutes || 0) > 0
+                      ? `${formatMinutes(rec.total_minutes)}${Number(rec.session_count || 0) > 1 ? ` • ${rec.session_count} sesi` : ''}`
+                      : durationLabel(rec.check_in, rec.check_out);
                     const recDate = String(rec.date).slice(0, 10);
-                    const canCancel = LEAVE_STATUSES.includes(rec.status) && recDate >= todayISO() && !rec.check_in && !rec.check_out;
+                    const canCancel = LEAVE_STATUSES.includes(rec.status) && recDate >= todayISO()
+                      && !rec.check_in && !rec.check_out && !Number(rec.session_count || 0);
                     return (
                       <tr key={rec.id}>
                         <td>{fmtDate(recDate, { weekday: 'short', day: 'numeric', month: 'short' })}</td>
                         <td><Badge tone={meta.tone}>{meta.label}</Badge></td>
                         <td>{rec.check_in ? fmtTime(rec.check_in) : '-'}</td>
                         <td>{rec.check_out ? fmtTime(rec.check_out) : '-'}</td>
-                        <td>{dur || '-'}</td>
+                        <td>
+                          {dur || '-'}
+                          {Number(rec.overtime_minutes || 0) > 0 && (
+                            <div className="cell-sub">Lembur {formatMinutes(rec.overtime_minutes)} • {Number(rec.meal_count || 0)}× makan</div>
+                          )}
+                        </td>
                         <td>{rec.note || '-'}</td>
                         <td>{rec.leave_proof_url ? <Thumb src={rec.leave_proof_url} alt="Bukti izin/sakit" size={34} /> : '-'}</td>
                         <td>
@@ -734,11 +839,15 @@ export default function AttendancePage() {
                     {filtered.map((staff) => {
                       const draft = drafts[staff.id] || { check_in: '', check_out: '', status: 'hadir', note: '' };
                       const record = data.records.find((r) => r.user_id === staff.id);
+                      const activeOpen = data.open_sessions?.find((s) => Number(s.user_id) === Number(staff.id)) || null;
                       const photoUrl = record?.check_in_photo_url || record?.check_out_photo_url;
                       const proofUrl = record?.leave_proof_url;
                       const isLeaveRow = LEAVE_STATUSES.includes(record?.status || '') || record?.status === 'libur';
                       const mapHref = mapsLink(record?.check_in_lat ?? record?.check_out_lat, record?.check_in_lng ?? record?.check_out_lng);
-                      const rowDuration = durationLabel(record?.check_in, record?.check_out);
+                      const rowDuration = Number(record?.total_minutes || 0) > 0
+                        ? `${formatMinutes(record?.total_minutes)}${Number(record?.session_count || 0) > 1 ? ` • ${record?.session_count} sesi` : ''}`
+                        : durationLabel(record?.check_in, record?.check_out);
+                      const crossDay = Boolean(record?.check_out_date && String(record.check_out_date).slice(0, 10) > date);
                       return (
                         <tr key={staff.id}>
                           <td>
@@ -748,7 +857,9 @@ export default function AttendancePage() {
                                 <strong>{staff.name}</strong>
                                 <span>
                                   {ROLE_LABEL[staff.role]}
-                                  {!record && <> <Badge tone="amber">Belum tercatat</Badge></>}
+                                  {activeOpen && <> <Badge tone="green" dot>Sedang kerja{String(activeOpen.check_in_at).slice(0, 10) < date ? ' • lintas hari' : ''}</Badge></>}
+                                  {!activeOpen && !record && <> <Badge tone="amber">Belum tercatat</Badge></>}
+                                  {crossDay && <> <Badge tone="indigo">Lintas hari</Badge></>}
                                 </span>
                               </div>
                             </div>
@@ -841,6 +952,15 @@ export default function AttendancePage() {
         )}
       >
         <div className="stack">
+          {earliestLeave > todayISO() && (
+            <div className="alert alert-amber">
+              <CalendarCheck size={17} />
+              <span>
+                Hari ini / tanggal terdekat sudah tercatat <b>sesi kerja</b>. Izin/Sakit/Cuti paling cepat mulai{' '}
+                <b>{fmtDate(earliestLeave, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</b>.
+              </span>
+            </div>
+          )}
           <Field label="Jenis" required>
             <select
               className="input"
@@ -853,11 +973,11 @@ export default function AttendancePage() {
             </select>
           </Field>
           <div className="form-grid g-2">
-            <Field label="Tanggal mulai" required>
+            <Field label="Tanggal mulai" required hint={earliestLeave > todayISO() ? `Minimal ${earliestLeave}` : undefined}>
               <input
                 className="input"
                 type="date"
-                min={todayISO()}
+                min={earliestLeave}
                 value={leaveForm.date_start}
                 onChange={(e) => setLeaveForm({ ...leaveForm, date_start: e.target.value, date_end: leaveForm.date_end < e.target.value ? e.target.value : leaveForm.date_end })}
               />
@@ -866,7 +986,7 @@ export default function AttendancePage() {
               <input
                 className="input"
                 type="date"
-                min={leaveForm.date_start || todayISO()}
+                min={leaveForm.date_start || earliestLeave}
                 value={leaveForm.date_end}
                 onChange={(e) => setLeaveForm({ ...leaveForm, date_end: e.target.value })}
               />

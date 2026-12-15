@@ -217,3 +217,11 @@ Teknologi: React + Vite + Express + MySQL (MariaDB), realtime SSE, tanpa socket.
 - **Riwayat 7 hari** pribadi + durasi kerja tampil di kartu Absensi Saya; user tanpa record ditandai **Belum tercatat**.
 - **Panel Kehadiran Divisi** tampil di Dashboard, Papan Produksi, Desain, Operator Cetak, Finishing, dan Advertising (endpoint GET /api/attendance/division).
 - API baru: POST /api/attendance/leave, DELETE /api/attendance/leave/:id, GET /api/attendance/division.
+
+## Sesi Kerja, Lembur, Uang Makan & Aturan Izin
+
+- **Sesi kerja**: Clock In → Clock Out → **Mulai Sesi Baru** (bila dipanggil bekerja lagi di hari yang sama). Sesi lintas hari (pulang lewat tengah malam/pagi) tetap mengikuti aturan GPS/bukti saat Clock Out. Tanpa persetujuan admin.
+- **Rekap harian**: durasi dipecah per tanggal kalender untuk tampilan; lembur & uang makan dihitung per sesi utuh. Kartu Absensi Saya menampilkan daftar **Sesi Kerja Hari Ini** (masuk, keluar, durasi, lembur, uang makan) dan riwayat 7 hari.
+- **Lembur & uang makan** (diatur owner/super admin di menu **Absensi & Payroll**): mode sessions atau overtime; lembur = kelebihan dari jam normal per sesi (default 8 jam); uang makan otomatis +1 per absen masuk +1 bila satu sesi melebihi ambang (default 10 jam); nominal per jam/lembur/uang makan dapat diisi kapan saja.
+- **Payroll**: tombol **Hitung dari Absensi** di modal Payroll menampilkan pratinjau (jumlah sesi, durasi, lembur, uang makan, saran tunjangan) dan dapat dipakai untuk mengisi tunjangan.
+- **Izin/Sakit/Cuti**: tanggal yang disentuh sesi kerja (termasuk lintas hari) diblokir; setelah absen hari ini, izin otomatis minimal mulai besok. Aturan pengaturan dapat diubah **owner & super_admin**.

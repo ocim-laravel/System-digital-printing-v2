@@ -46,9 +46,26 @@ try {
   // Owner membuka halaman pengaturan.
   {
     const { ctx, page } = await visit(await login('owner@reffo.id', 'owner123'), '/attendance/settings');
-    report(/Lokasi & Radius Kantor/i.test(await page.locator('body').innerText()), 'owner dapat membuka pengaturan lokasi');
+    const text = await page.locator('body').innerText();
+    report(/Lokasi & Radius Kantor/i.test(text), 'owner dapat membuka pengaturan lokasi');
+    report(/Aturan Lembur & Uang Makan/i.test(text), 'owner melihat pengaturan lembur & uang makan');
     const saveBtn = page.getByRole('button', { name: /Simpan Pengaturan/i }).first();
     report(await saveBtn.isEnabled(), 'tombol simpan pengaturan aktif');
+    await ctx.close();
+  }
+
+  // Payroll: tombol Hitung dari Absensi menampilkan pratinjau.
+  {
+    const { ctx, page } = await visit(await login('admin@reffo.id', 'admin123'), '/payroll');
+    await page.getByRole('button', { name: /Buat Payroll/i }).first().click();
+    await page.waitForTimeout(500);
+    const modal = page.locator('.modal-dialog, .modal').filter({ hasText: /Buat Payroll/i }).first();
+    const calcBtn = modal.getByRole('button', { name: /Hitung dari Absensi/i }).first();
+    report(await calcBtn.isVisible().catch(() => false), 'tombol Hitung dari Absensi tampil di modal payroll');
+    await calcBtn.click();
+    await page.waitForTimeout(900);
+    const modalText = await modal.innerText().catch(() => '');
+    report(/Pratinjau absensi|Nominal belum diatur/i.test(modalText), 'pratinjau payroll dari absensi tampil');
     await ctx.close();
   }
 

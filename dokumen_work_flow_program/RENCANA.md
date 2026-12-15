@@ -35,6 +35,7 @@
 | L - Nota gabungan per pelanggan | YA | YA | YA **selesai** (1 PDF: ringkasan + nota; campur lunas/belum) |
 | M - Template WhatsApp 2 gaya & URL otomatis | YA | YA | YA **selesai** (formal/santai, CRUD admin, app_url dari Pengaturan) |
 | N - Absensi realtime, state machine masuk/pulang & rekap | YA | YA | YA **selesai** (409 state machine, SSE realtime, form bersyarat radius, izin/sakit/cuti multi-hari, panel divisi) |
+| O - Sesi kerja, lembur, uang makan, pengaturan payroll & izin | YA | YA | YA **selesai** (sesi lintas hari, 2 mode payroll, pengaturan owner/super_admin) |
 
 - **Audit UI/UX UI baru (15 Des 2026)**: `/reports` (filter pelanggan aktif), `/billing` (bilah pilih nota + Nota Gabungan + peringatan lintas pelanggan) diperiksa di desktop 1440, tablet 820, mobile 390.
   - Ditemukan & diperbaiki: kontrol filter laporan (input pencarian 17px, select & tombol 29px) dan tombol bilah nota (29px) terlalu kecil untuk sentuhan di tablet — kini ≥36px (input 32px dalam kotak 40px) pada `max-width: 1024px`.
@@ -228,6 +229,23 @@ Verifikasi: `check` ✅ · unit 78/78 ✅ · E2E 75/75 ✅ · visual 24/24 ✅ �
 - **Panel Kehadiran Divisi** (`src/components/DivisionAttendance.tsx`): tampil di halaman **Dashboard (Kehadiran Hari Ini), Papan Produksi, Desain, Operator Cetak, Finishing, dan Advertising**; endpoint `GET /api/attendance/division` (admin/owner semua divisi; staf dipaksa hanya divisinya sendiri); menampilkan ringkasan hadir/sedang kerja/sudah pulang/izin-sakit-cuti/belum tercatat + tabel anggota (status, masuk, keluar, durasi, keterangan), realtime via SSE.
 
 **Verifikasi:** `npm run check` ✅ · `npm test` **112/112** ✅ (+22 unit state machine, izin/sakit/cuti, rentang tanggal) · `npm run test:e2e` **100/100** ✅ (14 kasus skenario absensi baru) · `npm run build` ✅ · skrip UI `check-attendance-ui.mjs` (form radius, state machine, izin/sakit multi-hari, batalkan, GPS gagal) ✅ · skrip baru `check-attendance-realtime.mjs` (dua konteks browser: staf clock in/out → tabel admin & panel divisi berubah tanpa reload) ✅ · `check-attendance-roles.mjs` (5 role + panel divisi) ✅ · `test:responsive` 0 temuan ✅ · `check-new-ui-responsive` 0 temuan ✅ · visual terang 24/24 (baseline disegarkan karena panel/riwayat baru) ✅ · tema gelap 22/22 ✅ · mobile/WA/laporan/nota gabungan/template WA/chunk ✅.
+
+### O — Sesi kerja, lembur, uang makan, pengaturan payroll & izin (SELESAI 16 Des 2026)
+
+**Permintaan pemilik**: kasus pulang lalu dipanggil lagi di hari yang sama, serta pulang lintas hari lewat tengah malam/pagi; aturan izin: bila hari ini sudah absen masuk maka izin hari ini tidak bisa (mulai besok/seterusnya); pengaturan lembur/uang makan/payroll dapat diubah **owner & super_admin**.
+
+**Yang dibangun:**
+- **Model sesi kerja**: tabel `attendance_sessions` (`check_in_at`/`check_out_at` DATETIME + koordinat/foto/lokasi masuk-pulang, durasi, lembur, uang makan). `attendance` tetap rekap harian 1 baris/user/tanggal dengan kolom baru `session_count`, `total_minutes`, `overtime_minutes`, `meal_count`, `check_out_date`; backfill data lama otomatis (idempoten).
+- **State machine berbasis sesi**: Clock In → Clock Out → **Mulai Sesi Baru** (tombol terpisah; Clock In tetap terkunci setelah sesi pertama). Sesi aktif lintas hari hanya bisa Clock Out; Clock Out lintas hari tetap memakai aturan GPS/bukti (dalam radius tanpa form; luar radius/GPS gagal wajib keterangan + foto). Tanpa persetujuan admin; cukup notifikasi + audit + SSE.
+- **Durasi & uang makan/lembur**: durasi sesi dipecah per tanggal kalender untuk tampilan rekap harian (`splitSessionByDate`); **lembur & uang makan dibukukan ke tanggal mulai sesi**. Lembur per sesi utuh di atas `normal_hours` (default 8 jam); uang makan otomatis +1 per absen masuk +1 bila satu sesi > ambang (default 10 jam).
+- **Pengaturan owner & super_admin**: halaman **Absensi & Payroll** (`/attendance/settings`) berisi Lokasi & Radius Kantor + Aturan Lembur & Uang Makan (mode `sessions`/`overtime`, jam normal, ambang uang makan, nominal per jam, nominal lembur per jam, nominal uang makan, toggle uang makan per absen masuk & bonus > ambang). Endpoint `GET/PUT /api/attendance/payroll-settings` (`allow owner, super_admin`; admin 403), audit + SSE `attendance:settings`.
+- **Payroll**: endpoint pratinjau `GET /api/attendance/payroll-preview` + tombol **Hitung dari Absensi** di modal PayrollPage (menampilkan jumlah sesi, durasi, lembur, uang makan, rincian nominal, dan tombol **Pakai Saran**; nominal kosong ditandai belum diatur dan tidak memaksa).
+- **Aturan izin**: tanggal yang disentuh sesi (mulai s.d. selesai, termasuk lintas hari) diblokir untuk izin/sakit/cuti; `/attendance/me` mengembalikan `earliest_leave_date` sehingga modal izin otomatis memakai tanggal minimal tersebut + info; server menolak 409 dengan daftar tanggal bentrok. Izin/sakit/cuti menolak tanggal lampau; koreksi admin tetap.
+- **UI**: kartu Absensi Saya menampilkan fase `sedang_bekerja`/lintas hari, tombol Clock In/Out/Mulai Sesi Baru, **Sesi Kerja Hari Ini** (masuk, keluar, durasi, lembur, uang makan), riwayat 7 hari dengan jumlah sesi/lembur; tabel admin & panel Kehadiran Divisi menampilkan sesi aktif/status, jumlah sesi, durasi, lintas hari. Reset sesi admin (`POST /attendance` dengan `reset_sessions:true`) untuk koreksi darurat.
+- **Migrasi**: `SCHEMA_VERSION 2026-12-17-01` (tabel sesi, kolom agregat, backfill data absensi lama).
+
+**Verifikasi:** `npm run check` ✅ · `npm test` **127/127** ✅ (+15 unit sesi/lembur/uang makan/payroll/izin) · `npm run test:e2e` **110/110** ✅ (sesi ke-2, pengaturan owner/super admin/admin 403, pratinjau payroll, izin diblokir) · `npm run build` ✅ · `check-attendance-ui.mjs` (Clock In → Clock Out → Mulai Sesi Baru, form radius, izin) ✅ · `check-attendance-realtime.mjs` ✅ · `check-attendance-roles.mjs` (termasuk pengaturan lembur owner & pratinjau payroll) ✅ · responsif 0 temuan ✅ · visual 24/24 ✅ · gelap 22/22 ✅ · alur mobile/WA/laporan/nota/template/chunk ✅.
+
 - **Verifikasi akhir**: `npm run check` ✅ · `npm test` **37/37** ✅ · `npm run test:e2e` **35/35** ✅ · `npm run build` ✅ (bundel utama 2.232 kB → ±77 kB) · visual terang 21/21 ✅ · visual gelap 19/19 ✅ · tab WhatsApp 3/3 ✅.
 
 > Perbarui tabel ini setiap paket berubah status. Riwayat lengkap ada di §3.
@@ -271,9 +289,14 @@ Verifikasi: `check` ✅ · unit 78/78 ✅ · E2E 75/75 ✅ · visual 24/24 ✅ �
 | 15 Des | Paket N dicatat (dikerjakan 16 Des 2026): absensi state machine masuk→pulang (in/out tidak bisa diulang) + realtime SSE tanpa refresh halaman (patch lokal + refetch senyap, jaga draft kotor) |
 | 15 Des | Paket N: tabel admin menandai "Belum tercatat" untuk user tanpa record (tidak auto-alpha di DB); koreksi lewat Simpan admin; sumber tanggal dari server WIB |
 | 15 Des | Temuan audit absensi: belum ada event SSE absensi, jam pulang tidak pernah tercatat karena data seed kedaluwarsa + aturan bukti GPS, Clock Out tanpa Clock In membuat baris baru |
+| 16 Des | Paket O dicatat (SESI KERJA): tabel `attendance_sessions`; Clock In → Clock Out → **Mulai Sesi Baru**; sesi lintas hari (Clock Out tetap cek GPS/bukti); durasi harian dipecah per tanggal kalender (tampilan), lembur & uang makan dihitung per sesi utuh |
+| 16 Des | Paket O aturan payroll: mode `sessions` / `overtime`; 1 sesi > 8 jam → selisih lembur; uang makan otomatis +1 per absen masuk +1 bila sesi > 10 jam (nominal/rate diatur nanti); pratinjau payroll di PayrollPage; semua pengaturan dapat diubah **owner & super_admin** |
+| 16 Des | Paket O aturan izin: bila hari/tanggal disentuh sesi kerja (termasuk lintas hari), izin/sakit/cuti diblokir dan tanggal minimal izin maju otomatis; tanpa persetujuan admin; batas >16 jam tidak dipakai |
 | 16 Des | Paket N SELESAI: state machine absensi (409), SSE realtime `attendance:updated`/`attendance:settings`, form keterangan/foto bersyarat radius, izin/sakit/cuti multi-hari + migrasi `cuti`/`leave_proof_url`, panel Kehadiran Divisi |
 | 16 Des | Uji paket N: unit 112, E2E 100, skrip UI absensi (form radius/state machine/izin multi-hari) & realtime dua-konteks + role/panel divisi lulus; baseline visual disegarkan |
-| 16 Des | Status: seluruh paket (Tahap 0–N) selesai kecuali D5 & F5 (dicabut); paket N **belum di-commit**; VM masih `5943a28` sampai sinkronisasi berikutnya |
+| 16 Des | Paket O SELESAI: sesi kerja `attendance_sessions` (Clock In → Clock Out → Mulai Sesi Baru, lintas hari), split durasi harian, lembur >8j/sesi, uang makan per absen masuk + bonus >10j, pengaturan payroll owner & super admin, pratinjau payroll, izin diblokir pada tanggal bersesi |
+| 16 Des | Uji Paket O: unit 127, E2E 110, UI absensi/realtime/role+payroll lulus; baseline visual disegarkan |
+| 16 Des | Status: seluruh paket (Tahap 0–O) selesai kecuali D5 & F5 (dicabut); paket O **belum di-commit**; VM masih `8086df5` sampai sinkronisasi berikutnya |
 
 | 15 Des | Keputusan pemilik untuk izin/sakit: staf menandai sendiri (tanpa approval), status **cuti** terpisah (enum + migrasi), lampiran **wajib untuk Sakit**, pengajuan **multi-hari**; staf dapat membatalkan tandanya untuk hari ini/mendatang |
 

@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import { mockQuery, mockTx } from './mock-db.js';
 import { buildAdvertisingSeed } from './advertising-seed.js';
 import { DEFAULT_WA_TEMPLATES } from './wa-template-defaults.js';
+import { calcSessionStats, DEFAULT_PAY_SETTINGS } from './attendance.js';
 
 const DB_NAME = process.env.DB_NAME || 'DB-reffo_digital_printing';
 const config = {
@@ -482,9 +483,42 @@ const schema = [
     leave_proof_url VARCHAR(255) NULL,
     location_status ENUM('dalam_radius','luar_radius','tidak_diketahui') NULL,
     distance_m INT NULL,
+    check_out_date DATE NULL,
+    session_count INT NOT NULL DEFAULT 0,
+    total_minutes INT NOT NULL DEFAULT 0,
+    overtime_minutes INT NOT NULL DEFAULT 0,
+    meal_count INT NOT NULL DEFAULT 0,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uq_attendance (user_id, date),
     CONSTRAINT fk_attendance_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+
+  `CREATE TABLE IF NOT EXISTS attendance_sessions (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    check_in_at DATETIME NOT NULL,
+    check_out_at DATETIME NULL,
+    check_in_lat DECIMAL(10,7) NULL,
+    check_in_lng DECIMAL(10,7) NULL,
+    check_in_accuracy DECIMAL(8,2) NULL,
+    check_in_photo_url VARCHAR(255) NULL,
+    check_in_location_status ENUM('dalam_radius','luar_radius','tidak_diketahui') NULL,
+    check_in_distance_m INT NULL,
+    check_in_note VARCHAR(255) NULL,
+    check_out_lat DECIMAL(10,7) NULL,
+    check_out_lng DECIMAL(10,7) NULL,
+    check_out_accuracy DECIMAL(8,2) NULL,
+    check_out_photo_url VARCHAR(255) NULL,
+    check_out_location_status ENUM('dalam_radius','luar_radius','tidak_diketahui') NULL,
+    check_out_distance_m INT NULL,
+    check_out_note VARCHAR(255) NULL,
+    duration_minutes INT NULL,
+    overtime_minutes INT NULL,
+    meal_count INT NOT NULL DEFAULT 0,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_att_sessions_user (user_id, check_in_at),
+    INDEX idx_att_sessions_open (user_id, check_out_at),
+    CONSTRAINT fk_att_sessions_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 
   `CREATE TABLE IF NOT EXISTS payrolls (
@@ -619,6 +653,8 @@ export async function initDatabase() {
         );
       }
     }
+    // Backfill baris absensi lama menjadi sesi kerja (termasuk hasil seed).
+    await backfillAttendanceSessions(p);
     // Bersihkan teks pengingat lama (beremoji) agar template profesional sesuai gaya default berlaku.
     await p.execute(
       "UPDATE settings SET value='' WHERE setting_key='wa_auto_due_template' AND value LIKE '%Halo *{nama}*%' AND value LIKE '%Detail nota:%' AND value LIKE '%Jika sudah melakukan pembayaran, mohon abaikan pesan ini.%'",
@@ -636,7 +672,52 @@ export function getDbMode() {
 }
 
 // Migrasi berversi: kolom baru hanya diperiksa sekali per versi skema.
-export const SCHEMA_VERSION = '2026-12-16-01';
+export const SCHEMA_VERSION = '2026-12-17-01';
+
+// Backfill data absensi lama menjadi sesi kerja (idempoten, aman dijalankan berulang).
+async function backfillAttendanceSessions(p) {
+  const [rows] = await p.query(
+    `SELECT a.* FROM attendance a
+     WHERE a.status='hadir' AND a.check_in IS NOT NULL
+       AND NOT EXISTS (
+         SELECT 1 FROM attendance_sessions s
+         WHERE s.user_id=a.user_id AND DATE(s.check_in_at)=a.date AND TIME(s.check_in_at)=a.check_in
+       )`,
+  );
+  for (const row of rows) {
+    const dateStr = String(row.date).slice(0, 10);
+    const checkIn = `${dateStr} ${row.check_in}`;
+    const checkOut = row.check_out ? `${dateStr} ${row.check_out}` : null;
+    const stats = checkOut
+      ? calcSessionStats(checkIn, checkOut, DEFAULT_PAY_SETTINGS)
+      : { duration_minutes: null, overtime_minutes: null, meal_count: 1 };
+    await p.execute(
+      `INSERT INTO attendance_sessions
+        (user_id, check_in_at, check_out_at, check_in_lat, check_in_lng, check_in_accuracy,
+         check_in_photo_url, check_in_location_status, check_in_distance_m, check_in_note,
+         check_out_lat, check_out_lng, check_out_accuracy, check_out_photo_url,
+         check_out_location_status, check_out_distance_m, check_out_note,
+         duration_minutes, overtime_minutes, meal_count)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [
+        row.user_id, checkIn, checkOut,
+        row.check_in_lat, row.check_in_lng, row.check_in_accuracy,
+        row.check_in_photo_url, row.location_status, row.distance_m, row.note,
+        row.check_out_lat, row.check_out_lng, row.check_out_accuracy, row.check_out_photo_url,
+        row.location_status, row.distance_m, row.note,
+        stats.duration_minutes, stats.overtime_minutes, stats.meal_count,
+      ],
+    );
+    if (checkOut) {
+      await p.execute(
+        'UPDATE attendance SET check_out_date=?, session_count=1, total_minutes=?, overtime_minutes=?, meal_count=? WHERE id=?',
+        [dateStr, stats.duration_minutes || 0, stats.overtime_minutes || 0, stats.meal_count || 0, row.id],
+      );
+    } else {
+      await p.execute('UPDATE attendance SET session_count=1, meal_count=? WHERE id=?', [stats.meal_count || 1, row.id]);
+    }
+  }
+}
 
 async function migrateSchema(p) {
   await p.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -653,7 +734,7 @@ async function migrateSchema(p) {
   await p.query("UPDATE attendance SET location_status='tidak_diketahui' WHERE location_status IS NULL").catch(() => {});
   await p.execute('INSERT IGNORE INTO schema_migrations (version, description) VALUES (?,?)', [
     SCHEMA_VERSION,
-    'Kolom lokasi & foto absensi, token order, timeline preview, pembayaran void, enum role advertising',
+    'Sesi kerja (attendance_sessions), agregat harian sesi/lembur/uang makan, pengaturan payroll/lembur',
   ]);
 }
 
@@ -688,6 +769,11 @@ async function ensureColumns(p) {
     ['attendance', 'location_status', "ENUM('dalam_radius','luar_radius','tidak_diketahui') NULL AFTER check_out_photo_url"],
     ['attendance', 'distance_m', 'INT NULL AFTER location_status'],
     ['attendance', 'leave_proof_url', 'VARCHAR(255) NULL AFTER check_out_photo_url'],
+    ['attendance', 'check_out_date', 'DATE NULL AFTER distance_m'],
+    ['attendance', 'session_count', 'INT NOT NULL DEFAULT 0 AFTER check_out_date'],
+    ['attendance', 'total_minutes', 'INT NOT NULL DEFAULT 0 AFTER session_count'],
+    ['attendance', 'overtime_minutes', 'INT NOT NULL DEFAULT 0 AFTER total_minutes'],
+    ['attendance', 'meal_count', 'INT NOT NULL DEFAULT 0 AFTER overtime_minutes'],
   ];
   for (const [table, column, definition] of columns) {
     const [rows] = await p.query(
@@ -752,6 +838,14 @@ const defaultSettings = {
   attendance_office_label: '',
   attendance_gps_required: '1',
   attendance_accuracy_max_m: '100',
+  attendance_pay_mode: 'sessions',
+  attendance_normal_hours: '8',
+  attendance_meal_threshold_hours: '10',
+  attendance_hourly_rate: '',
+  attendance_overtime_rate: '',
+  attendance_meal_allowance: '',
+  attendance_meal_per_checkin: '1',
+  attendance_meal_bonus_enabled: '1',
   wa_auto_due_template: '',
 };
 

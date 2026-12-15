@@ -35,7 +35,7 @@ const OFFICE = { latitude: Number(officeSettings.office.lat), longitude: Number(
 const today = (await apiReq('GET', '/api/attendance/me', admin.token)).date;
 const resetUser = async (userId) => {
   await apiReq('POST', '/api/attendance', admin.token, {
-    user_id: userId, date: today, check_in: null, check_out: null, status: 'hadir', note: '',
+    user_id: userId, date: today, reset_sessions: true, status: 'hadir',
   });
 };
 

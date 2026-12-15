@@ -16,6 +16,34 @@ interface PayrollData {
   summary: Array<{ status: string; total: number; nominal: number }>;
 }
 
+interface PayrollPreview {
+  pay_mode: 'sessions' | 'overtime';
+  total_sessions: number;
+  total_minutes: number;
+  total_hours: number;
+  normal_hours: number;
+  overtime_minutes: number;
+  overtime_hours: number;
+  meal_count: number;
+  work_amount: number | null;
+  overtime_amount: number | null;
+  meal_amount: number | null;
+  suggested_allowance: number | null;
+  missing_settings: string[];
+}
+
+const SETTING_LABEL: Record<string, string> = {
+  hourly_rate: 'Nominal per jam',
+  overtime_rate: 'Nominal lembur per jam',
+  meal_allowance: 'Nominal uang makan',
+};
+const fmtDuration = (minutes: number) => {
+  const total = Math.max(0, Math.round(Number(minutes || 0)));
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  return `${h}j ${m}m`;
+};
+
 const STATUS_META: Record<string, { label: string; tone: string }> = {
   draft: { label: 'Draft', tone: 'gray' },
   diajukan: { label: 'Menunggu ACC', tone: 'amber' },
@@ -41,6 +69,21 @@ export default function PayrollPage() {
   const [form, setForm] = useState({ user_id: '', period: thisMonth(), base_salary: '', allowance: '', deduction: '', note: '', submit: true });
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState('');
+  const [preview, setPreview] = useState<PayrollPreview | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+
+  const loadPreview = async () => {
+    if (!form.user_id) return toast.warning('Karyawan wajib dipilih');
+    setPreviewLoading(true);
+    try {
+      const result = await api<PayrollPreview>(`/api/attendance/payroll-preview?period=${form.period}&user_id=${form.user_id}`);
+      setPreview(result);
+    } catch (error) {
+      toast.error('Gagal menghitung dari absensi', (error as Error).message);
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
 
   const load = useCallback(async () => {
     setLoadError('');
@@ -71,6 +114,7 @@ export default function PayrollPage() {
 
   const openCreate = () => {
     const first = users[0];
+    setPreview(null);
     setForm({
       user_id: String(first?.id || ''), period: thisMonth(),
       base_salary: String(first?.base_salary || ''), allowance: '', deduction: '', note: '', submit: true,
@@ -80,6 +124,7 @@ export default function PayrollPage() {
 
   const pickUser = (id: string) => {
     const staff = users.find((u) => u.id === Number(id));
+    setPreview(null);
     setForm((prev) => ({ ...prev, user_id: id, base_salary: String(staff?.base_salary || '') }));
   };
 
@@ -217,10 +262,53 @@ export default function PayrollPage() {
             </Field>
             <Field label="Periode" required><input className="input" type="month" value={form.period} onChange={(e) => setForm({ ...form, period: e.target.value })} /></Field>
             <Field label="Gaji pokok"><input className="input" type="number" min="0" value={form.base_salary} onChange={(e) => setForm({ ...form, base_salary: e.target.value })} /></Field>
-            <Field label="Tunjangan"><input className="input" type="number" min="0" value={form.allowance} onChange={(e) => setForm({ ...form, allowance: e.target.value })} /></Field>
+            <Field label="Tunjangan"><input className="input" type="number" min="0" value={form.allowance} onChange={(e) => setForm({ ...form, allowance: e.target.value, })} /></Field>
             <Field label="Potongan"><input className="input" type="number" min="0" value={form.deduction} onChange={(e) => setForm({ ...form, deduction: e.target.value })} /></Field>
             <Field label="Total"><div className="readonly-total">{rp(Number(form.base_salary || 0) + Number(form.allowance || 0) - Number(form.deduction || 0))}</div></Field>
           </div>
+          <div className="row-gap">
+            <Button type="button" variant="soft" size="sm" loading={previewLoading} onClick={loadPreview}>Hitung dari Absensi</Button>
+            <span className="muted small">Menghitung sesi kerja periode terpilih sesuai pengaturan owner/super admin.</span>
+          </div>
+          {preview && (
+            <div className="alert alert-indigo">
+              <Wallet size={17} />
+              <div className="stack-tight" style={{ flex: 1 }}>
+                <strong>
+                  Pratinjau absensi ({preview.pay_mode === 'overtime' ? 'mode lembur' : 'mode jumlah sesi'}):
+                  {' '}{preview.total_sessions} sesi • {fmtDuration(preview.total_minutes)} • {preview.meal_count} uang makan
+                </strong>
+                <span className="small">
+                  Lembur {fmtDuration(preview.overtime_minutes)} ({preview.overtime_hours} jam) • Jam normal {preview.normal_hours} jam
+                  {preview.overtime_amount !== null ? ` • Nilai lembur ${rp(preview.overtime_amount)}` : ''}
+                  {preview.work_amount !== null ? ` • Nilai jam kerja ${rp(preview.work_amount)}` : ''}
+                  {preview.meal_amount !== null ? ` • Nilai uang makan ${rp(preview.meal_amount)}` : ''}
+                </span>
+                {preview.suggested_allowance !== null ? (
+                  <div className="row-gap">
+                    <span>Saran tunjangan: <b>{rp(preview.suggested_allowance)}</b></span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => setForm((prev) => ({ ...prev, allowance: String(preview.suggested_allowance ?? 0) }))}
+                    >
+                      Pakai Saran
+                    </Button>
+                  </div>
+                ) : (
+                  <span className="small">
+                    Nominal belum diatur di Pengaturan Absensi &amp; Payroll{preview.missing_settings.length ? ` (${preview.missing_settings.map((k) => SETTING_LABEL[k] || k).join(', ')})` : ''}.
+                  </span>
+                )}
+                {preview.missing_settings.length > 0 && preview.suggested_allowance !== null && (
+                  <span className="small">
+                    Belum diatur: {preview.missing_settings.map((k) => SETTING_LABEL[k] || k).join(', ')}.
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
           <Field label="Catatan"><textarea className="input textarea" rows={2} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} placeholder="Bonus, potongan absensi, dll." /></Field>
           <label className="checkbox-row"><input type="checkbox" checked={form.submit} onChange={(e) => setForm({ ...form, submit: e.target.checked })} /><span>Langsung ajukan ke owner untuk persetujuan</span></label>
         </div>

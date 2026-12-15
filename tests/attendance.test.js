@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import {
   haversineMeters, evaluateLocation, validateProof, parseCoordinate, isOfficeConfigured,
   attendancePhase, validateClockAction, dateRange, validateLeaveRequest,
+  normalizePaySettings, calcSessionStats, splitSessionByDate, blockedLeaveDates, earliestLeaveDate,
+  calcPayrollPreview,
   LOCATION_STATUS,
 } from '../server/attendance.js';
 
@@ -114,26 +116,35 @@ describe('attendancePhase', () => {
   });
 });
 
-describe('validateClockAction', () => {
-  it('Clock Out sebelum Clock In ditolak', () => {
+describe('validateClockAction (sesi kerja)', () => {
+  it('Clock Out tanpa sesi aktif ditolak', () => {
     const err = validateClockAction({ type: 'out', record: null });
     expect(err.state).toBe('belum_masuk');
-    expect(err.error).toMatch(/Clock In terlebih dahulu/i);
+    expect(err.error).toMatch(/Tidak ada sesi kerja aktif/i);
   });
-  it('Clock In kedua ditolak', () => {
-    const err = validateClockAction({ type: 'in', record: { status: 'hadir', check_in: '08:00:00' } });
-    expect(err.state).toBe('sudah_masuk');
-    expect(err.error).toMatch(/sudah Clock In/i);
+  it('Clock In saat masih ada sesi aktif ditolak', () => {
+    const err = validateClockAction({ type: 'in', activeSession: { id: 1 }, hasSessionToday: true });
+    expect(err.state).toBe('sedang_bekerja');
+    expect(err.error).toMatch(/sesi kerja aktif/i);
   });
-  it('Clock Out kedua ditolak', () => {
-    const err = validateClockAction({ type: 'out', record: { status: 'hadir', check_in: '08:00:00', check_out: '17:00:00' } });
+  it('Clock Out saat ada sesi aktif diizinkan', () => {
+    expect(validateClockAction({ type: 'out', activeSession: { id: 1 }, record: { status: 'hadir', check_in: '08:00:00' } })).toBeNull();
+  });
+  it('Clock In kedua setelah sesi selesai ditolak → harus Mulai Sesi Baru', () => {
+    const err = validateClockAction({ type: 'in', record: { status: 'hadir', check_in: '08:00:00', check_out: '17:00:00' }, hasSessionToday: true });
     expect(err.state).toBe('sudah_pulang');
-    expect(err.error).toMatch(/sudah Clock Out/i);
+    expect(err.error).toMatch(/Mulai Sesi Baru/i);
   });
-  it('urutan sah tidak menghasilkan error', () => {
-    expect(validateClockAction({ type: 'in', record: null })).toBeNull();
-    expect(validateClockAction({ type: 'in', record: { status: 'hadir', check_in: null } })).toBeNull();
-    expect(validateClockAction({ type: 'out', record: { status: 'hadir', check_in: '08:00:00', check_out: null } })).toBeNull();
+  it('Mulai Sesi Baru diizinkan setelah ada sesi selesai hari ini', () => {
+    expect(validateClockAction({ type: 'new', record: { status: 'hadir', check_in: '08:00:00', check_out: '17:00:00' }, hasSessionToday: true })).toBeNull();
+  });
+  it('Mulai Sesi Baru ditolak bila belum ada sesi hari ini', () => {
+    const err = validateClockAction({ type: 'new', record: null, hasSessionToday: false });
+    expect(err.state).toBe('belum_masuk');
+    expect(err.error).toMatch(/Clock In/i);
+  });
+  it('Clock In pertama tanpa sesi diizinkan', () => {
+    expect(validateClockAction({ type: 'in', record: null, activeSession: null, hasSessionToday: false })).toBeNull();
   });
   it('record izin/cuti memblokir clock', () => {
     const err = validateClockAction({ type: 'in', record: { status: 'cuti' } });
@@ -193,5 +204,112 @@ describe('validateLeaveRequest', () => {
   it('tanggal lampau ditolak', () => {
     const result = validateLeaveRequest({ ...base, start: '2026-12-14', end: '2026-12-14', today: '2026-12-15' });
     expect(result.error).toMatch(/sebelum hari ini/i);
+  });
+});
+
+describe('sesi kerja: durasi, lembur, uang makan', () => {
+  it('normalizePaySettings default & parsing', () => {
+    const cfg = normalizePaySettings({});
+    expect(cfg.pay_mode).toBe('sessions');
+    expect(cfg.normal_hours).toBe(8);
+    expect(cfg.meal_threshold_hours).toBe(10);
+    expect(cfg.meal_allowance).toBeNull();
+    const custom = normalizePaySettings({
+      attendance_pay_mode: 'overtime', attendance_normal_hours: '7', attendance_meal_threshold_hours: '9',
+      attendance_hourly_rate: '25000', attendance_overtime_rate: '40000', attendance_meal_allowance: '15000',
+    });
+    expect(custom.pay_mode).toBe('overtime');
+    expect(custom.normal_hours).toBe(7);
+    expect(custom.meal_allowance).toBe(15000);
+  });
+
+  it('calcSessionStats: sesi 7 jam → tanpa lembur, 1 uang makan', () => {
+    const stats = calcSessionStats('2026-12-15 07:00:00', '2026-12-15 14:00:00', normalizePaySettings({}));
+    expect(stats.duration_minutes).toBe(420);
+    expect(stats.overtime_minutes).toBe(0);
+    expect(stats.meal_count).toBe(1);
+  });
+  it('calcSessionStats: sesi 11 jam → lembur 3 jam & uang makan 2', () => {
+    const stats = calcSessionStats('2026-12-15 07:00:00', '2026-12-15 18:00:00', normalizePaySettings({}));
+    expect(stats.duration_minutes).toBe(660);
+    expect(stats.overtime_minutes).toBe(180);
+    expect(stats.meal_count).toBe(2);
+  });
+  it('calcSessionStats: tepat 10 jam belum dapat tambahan uang makan (lebih dari 10)', () => {
+    const stats = calcSessionStats('2026-12-15 07:00:00', '2026-12-15 17:00:00', normalizePaySettings({}));
+    expect(stats.duration_minutes).toBe(600);
+    expect(stats.meal_count).toBe(1);
+  });
+
+  it('splitSessionByDate memecah sesi lintas hari per tanggal kalender', () => {
+    const pieces = splitSessionByDate('2026-12-15 07:00:00', '2026-12-16 08:00:00');
+    expect(pieces).toEqual([
+      { date: '2026-12-15', minutes: 17 * 60 },
+      { date: '2026-12-16', minutes: 8 * 60 },
+    ]);
+  });
+
+  it('blockedLeaveDates mencakup tanggal yang disentuh sesi lintas hari', () => {
+    const dates = blockedLeaveDates([
+      { check_in_at: '2026-12-15 07:00:00', check_out_at: '2026-12-16 08:00:00' },
+    ], '2026-12-16');
+    expect(dates).toEqual(['2026-12-15', '2026-12-16']);
+  });
+  it('blockedLeaveDates sesi aktif memblokir sampai hari ini', () => {
+    const dates = blockedLeaveDates([
+      { check_in_at: '2026-12-14 22:00:00', check_out_at: null },
+    ], '2026-12-16');
+    expect(dates).toEqual(['2026-12-14', '2026-12-15', '2026-12-16']);
+  });
+  it('earliestLeaveDate: sudah sesi hari ini → besok; sesi lintas hari sampai besok → lusa', () => {
+    expect(earliestLeaveDate({ sessions: [{ check_in_at: '2026-12-15 07:00:00', check_out_at: '2026-12-15 17:00:00' }], today: '2026-12-15' })).toBe('2026-12-16');
+    expect(earliestLeaveDate({ sessions: [{ check_in_at: '2026-12-15 07:00:00', check_out_at: '2026-12-16 08:00:00' }], today: '2026-12-16' })).toBe('2026-12-17');
+    expect(earliestLeaveDate({ sessions: [], today: '2026-12-15' })).toBe('2026-12-15');
+  });
+
+  it('calcPayrollPreview mode overtime: lembur & uang makan dihitung per sesi utuh', () => {
+    const cfg = normalizePaySettings({
+      attendance_pay_mode: 'overtime', attendance_hourly_rate: '20000', attendance_overtime_rate: '30000', attendance_meal_allowance: '15000',
+    });
+    const sessions = [
+      { check_in_at: '2026-12-15 07:00:00', check_out_at: '2026-12-16 08:00:00' }, // 25j → lembur 17j, makan 2
+      { check_in_at: '2026-12-16 14:00:00', check_out_at: '2026-12-16 17:00:00' }, // 3j → lembur 0, makan 1
+    ];
+    const preview = calcPayrollPreview(sessions, cfg);
+    expect(preview.total_sessions).toBe(2);
+    expect(preview.total_minutes).toBe(28 * 60);
+    expect(preview.overtime_minutes).toBe(17 * 60);
+    expect(preview.meal_count).toBe(3);
+    expect(preview.overtime_amount).toBe(17 * 30000);
+    expect(preview.meal_amount).toBe(3 * 15000);
+    expect(preview.suggested_allowance).toBe(17 * 30000 + 3 * 15000);
+  });
+
+  it('calcPayrollPreview mode sessions: total jam × nominal per jam + uang makan', () => {
+    const cfg = normalizePaySettings({
+      attendance_pay_mode: 'sessions', attendance_hourly_rate: '20000', attendance_meal_allowance: '15000',
+    });
+    const sessions = [{ check_in_at: '2026-12-15 07:00:00', check_out_at: '2026-12-15 17:00:00' }]; // 10j, makan 1
+    const preview = calcPayrollPreview(sessions, cfg);
+    expect(preview.work_amount).toBe(10 * 20000);
+    expect(preview.overtime_amount).toBeNull();
+    expect(preview.meal_amount).toBe(15000);
+    expect(preview.suggested_allowance).toBe(10 * 20000 + 15000);
+  });
+
+  it('calcPayrollPreview tanpa nominal: suggested null & daftar kekurangan', () => {
+    const preview = calcPayrollPreview([{ check_in_at: '2026-12-15 07:00:00', check_out_at: '2026-12-15 17:00:00' }], normalizePaySettings({}));
+    expect(preview.suggested_allowance).toBeNull();
+    expect(preview.missing_settings).toContain('hourly_rate');
+    expect(preview.missing_settings).toContain('meal_allowance');
+  });
+
+  it('validateLeaveRequest mendukung earliest_date', () => {
+    const result = validateLeaveRequest({
+      type: 'izin', start: '2026-12-15', end: '2026-12-15', note: 'Keperluan', photoUrl: null,
+      today: '2026-12-15', earliest: '2026-12-16',
+    });
+    expect(result.error).toMatch(/paling cepat 2026-12-16/i);
+    expect(result.code).toBe('earliest_date');
   });
 });

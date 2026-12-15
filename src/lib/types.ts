@@ -333,6 +333,35 @@ export interface Attendance {
   leave_proof_url?: string | null;
   location_status?: 'dalam_radius' | 'luar_radius' | 'tidak_diketahui' | null;
   distance_m?: number | null;
+  check_out_date?: string | null;
+  session_count?: number;
+  total_minutes?: number;
+  overtime_minutes?: number;
+  meal_count?: number;
+}
+
+export interface AttendanceSession {
+  id: number;
+  user_id: number;
+  check_in_at: string;
+  check_out_at?: string | null;
+  check_in_lat?: number | null;
+  check_in_lng?: number | null;
+  check_in_accuracy?: number | null;
+  check_in_photo_url?: string | null;
+  check_in_location_status?: string | null;
+  check_in_distance_m?: number | null;
+  check_in_note?: string | null;
+  check_out_lat?: number | null;
+  check_out_lng?: number | null;
+  check_out_accuracy?: number | null;
+  check_out_photo_url?: string | null;
+  check_out_location_status?: string | null;
+  check_out_distance_m?: number | null;
+  check_out_note?: string | null;
+  duration_minutes?: number | null;
+  overtime_minutes?: number | null;
+  meal_count?: number;
 }
 
 export interface AttendanceOffice {

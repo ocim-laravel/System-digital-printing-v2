@@ -217,11 +217,11 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     expect(outFirst.status === 409 && outFirst.data?.state === 'belum_masuk', '14c. Clock Out sebelum Clock In ditolak (409)', `status=${outFirst.status}`);
 
     const insideClock = await req('/api/attendance/clock', { token: advertising, method: 'POST', body: { type: 'in', lat: -7.9666, lng: 112.6326, accuracy: 10 } });
-    expect(insideClock.status === 200 && insideClock.data?.location_status === 'dalam_radius' && insideClock.data?.state === 'sudah_masuk' && Boolean(insideClock.data?.record?.check_in),
+    expect(insideClock.status === 200 && insideClock.data?.location_status === 'dalam_radius' && insideClock.data?.state === 'sedang_bekerja' && Boolean(insideClock.data?.record?.check_in),
       '14d. Clock In dalam radius tanpa keterangan & foto', `status=${insideClock.status} / ${insideClock.data?.state}`);
 
     const secondIn = await req('/api/attendance/clock', { token: advertising, method: 'POST', body: { type: 'in', lat: -7.9666, lng: 112.6326, accuracy: 10 } });
-    expect(secondIn.status === 409 && secondIn.data?.state === 'sudah_masuk', '14e. Clock In kedua ditolak (409)', `status=${secondIn.status}`);
+    expect(secondIn.status === 409 && secondIn.data?.state === 'sedang_bekerja', '14e. Clock In kedua ditolak (409)', `status=${secondIn.status}`);
 
     // Designer sudah punya Clock In dari seed → uji Clock Out luar radius & bukti.
     const outsideNoProof = await req('/api/attendance/clock', { token: designer, method: 'POST', body: { type: 'out', lat: -7.95, lng: 112.65, accuracy: 10 } });
@@ -332,6 +332,53 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 
     const advertisingDivision = await req('/api/attendance/division?role=admin', { token: advertising });
     expect(advertisingDivision.status === 200 && advertisingDivision.data?.role === 'advertising', '14y. Staf tidak dapat membaca divisi lain lewat query role', `role=${advertisingDivision.data?.role}`);
+
+    // 14z. Sesi kerja kedua (Mulai Sesi Baru), pengaturan payroll owner/super_admin, pratinjau
+    const inAfterDone = await req('/api/attendance/clock', { token: advertising, method: 'POST', body: { type: 'in', lat: -7.9666, lng: 112.6326, accuracy: 10 } });
+    expect(inAfterDone.status === 409 && /Mulai Sesi Baru/i.test(inAfterDone.data?.error || ''),
+      '14z. Clock In ulang diarahkan ke Mulai Sesi Baru (409)', `status=${inAfterDone.status}`);
+
+    const secondSession = await req('/api/attendance/clock', { token: advertising, method: 'POST', body: { type: 'new', lat: -7.9666, lng: 112.6326, accuracy: 10 } });
+    expect(secondSession.status === 200 && secondSession.data?.type === 'new' && secondSession.data?.state === 'sedang_bekerja' && secondSession.data?.session?.id !== insideClock.data?.session?.id,
+      '14aa. Mulai Sesi Baru membuka sesi ke-2', `status=${secondSession.status}`);
+
+    const closeSecond = await req('/api/attendance/clock', { token: advertising, method: 'POST', body: { type: 'out', lat: -7.9666, lng: 112.6326, accuracy: 10 } });
+    expect(closeSecond.status === 200 && closeSecond.data?.phase?.canNewSession === true, '14ab. Clock Out sesi ke-2 berhasil', `status=${closeSecond.status}`);
+
+    const meMulti = await req('/api/attendance/me', { token: advertising });
+    expect((meMulti.data?.today_sessions || []).length >= 2 && Number(meMulti.data?.today?.session_count || 0) >= 2 && Number(meMulti.data?.today?.meal_count || 0) >= 2,
+      '14ac. Rekap mencatat 2 sesi & 2 uang makan', `sesi=${meMulti.data?.today?.session_count} makan=${meMulti.data?.today?.meal_count}`);
+
+    const earliestLeave = meMulti.data?.earliest_leave_date || '';
+    expect(earliestLeave === tomorrow, '14ad. Izin paling cepat mulai besok setelah ada sesi hari ini', earliestLeave);
+
+    const superAdmin = await login('superadmin@reffo.id', 'admin123');
+    const payOwnerRead = await req('/api/attendance/payroll-settings', { token: owner });
+    const payAdminRead = await req('/api/attendance/payroll-settings', { token: admin });
+    const paySuperRead = await req('/api/attendance/payroll-settings', { token: superAdmin });
+    expect(payOwnerRead.status === 200 && payAdminRead.status === 403 && paySuperRead.status === 200,
+      '14ae. Pengaturan payroll hanya owner & super admin (admin 403)', `owner=${payOwnerRead.status} admin=${payAdminRead.status} super=${paySuperRead.status}`);
+
+    const payUpdate = await req('/api/attendance/payroll-settings', {
+      token: owner, method: 'PUT',
+      body: { pay_mode: 'overtime', normal_hours: 8, meal_threshold_hours: 10, hourly_rate: 20000, overtime_rate: 30000, meal_allowance: 15000, meal_per_checkin: true, meal_bonus_enabled: true },
+    });
+    expect(payUpdate.status === 200 && payUpdate.data?.pay?.pay_mode === 'overtime' && payUpdate.data?.pay?.meal_allowance === 15000,
+      '14af. Owner mengubah mode lembur & nominal', `mode=${payUpdate.data?.pay?.pay_mode}`);
+
+    const payAdminWrite = await req('/api/attendance/payroll-settings', { token: admin, method: 'PUT', body: { pay_mode: 'sessions' } });
+    expect(payAdminWrite.status === 403, '14ag. Admin ditolak mengubah pengaturan payroll (403)', `status=${payAdminWrite.status}`);
+
+    const payPreview = await req(`/api/attendance/payroll-preview?period=${today.slice(0, 7)}&user_id=${insideClock.data?.record?.user_id || 7}`, { token: admin });
+    expect(payPreview.status === 200 && payPreview.data?.pay_mode === 'overtime' && payPreview.data?.meal_count >= 2 && Number(payPreview.data?.suggested_allowance || 0) >= 30000,
+      '14ah. Pratinjau payroll menghitung uang makan & saran tunjangan', `makan=${payPreview.data?.meal_count} saran=${payPreview.data?.suggested_allowance}`);
+
+    const payRestore = await req('/api/attendance/payroll-settings', {
+      token: superAdmin, method: 'PUT',
+      body: { pay_mode: 'sessions', normal_hours: 8, meal_threshold_hours: 10, hourly_rate: '', overtime_rate: '', meal_allowance: '', meal_per_checkin: true, meal_bonus_enabled: true },
+    });
+    expect(payRestore.status === 200 && payRestore.data?.pay?.pay_mode === 'sessions' && payRestore.data?.pay?.meal_allowance === null,
+      '14ai. Super admin mengembalikan pengaturan payroll', `mode=${payRestore.data?.pay?.pay_mode}`);
 
     // 15. Laporan per pelanggan (paket J)
     const allReport = await req('/api/reports/summary?from=2000-01-01&to=2100-12-31', { token: owner });

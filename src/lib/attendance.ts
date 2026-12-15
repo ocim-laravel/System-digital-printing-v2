@@ -3,11 +3,20 @@ import type { Attendance } from './types';
 export type AttendanceState =
   | 'belum_masuk'
   | 'sudah_masuk'
+  | 'sedang_bekerja'
   | 'sudah_pulang'
   | 'izin'
   | 'sakit'
   | 'cuti'
   | 'libur';
+
+export function formatMinutes(totalMinutes?: number | null): string {
+  const total = Math.max(0, Math.round(Number(totalMinutes || 0)));
+  const hours = Math.floor(total / 60);
+  const minutes = total % 60;
+  if (hours === 0) return `${minutes}m`;
+  return `${hours}j ${minutes}m`;
+}
 
 export const LEAVE_STATUSES: string[] = ['izin', 'sakit', 'cuti'];
 
@@ -28,6 +37,7 @@ export function attendanceState(record?: Attendance | null): {
   state: AttendanceState;
   canClockIn: boolean;
   canClockOut: boolean;
+  canNewSession?: boolean;
   label: string;
 } {
   if (!record) {
@@ -43,7 +53,7 @@ export function attendanceState(record?: Attendance | null): {
     };
   }
   if (record.check_in && record.check_out) {
-    return { state: 'sudah_pulang', canClockIn: false, canClockOut: false, label: 'Absensi selesai' };
+    return { state: 'sudah_pulang', canClockIn: false, canClockOut: false, canNewSession: true, label: 'Absensi selesai' };
   }
   if (record.check_in) {
     return { state: 'sudah_masuk', canClockIn: false, canClockOut: true, label: 'Sedang kerja' };

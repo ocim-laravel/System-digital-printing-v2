@@ -54,7 +54,7 @@ const NAV: NavGroup[] = [
     title: 'Operasional',
     items: [
       { to: '/attendance', label: 'Absensi', icon: <CalendarCheck size={18} />, roles: ['super_admin', 'owner', 'admin', 'operator_cetak', 'desainer', 'finishing', 'advertising'] },
-      { to: '/attendance/settings', label: 'Lokasi Absensi', icon: <MapPin size={18} />, roles: ['super_admin', 'owner'] },
+      { to: '/attendance/settings', label: 'Absensi & Payroll', icon: <MapPin size={18} />, roles: ['super_admin', 'owner'] },
       { to: '/payroll', label: 'Penggajian', icon: <Wallet size={18} />, roles: ['super_admin', 'owner', 'admin'] },
       { to: '/stock', label: 'Stok Bahan', icon: <Boxes size={18} />, roles: ['super_admin', 'owner', 'admin', 'operator_cetak'] },
       { to: '/catalog', label: 'Produk & Finishing', icon: <Layers size={18} />, roles: ['super_admin', 'owner', 'admin'] },
@@ -89,7 +89,7 @@ const PAGE_TITLE: Record<string, string> = {
   '/finishing': 'Finishing & Packing',
   '/production': 'Monitoring Produksi',
   '/attendance': 'Absensi',
-  '/attendance/settings': 'Lokasi Absensi',
+  '/attendance/settings': 'Absensi & Payroll',
   '/payroll': 'Penggajian',
   '/stock': 'Stok Bahan',
   '/catalog': 'Produk & Finishing',
