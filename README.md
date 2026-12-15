@@ -292,3 +292,26 @@ Aturan terpusat di server/role-policy.js; dipakai oleh sanitizeForRole (detail/a
 - Saat grup dibuat, layout penataan disimpan (print_groups.layout_json).
 - Saat operator menekan **Selesai Print**, popup menampilkan **snapshot sketsa penataan yang dipilih** di bagian paling bawah dan **Panjang terpakai** otomatis terisi dari layout. Snapshot juga disimpan di print_runs.layout_json untuk audit efisiensi.
 - Engine murni src/lib/printLayout.ts (deterministik, tanpa dependensi) + komponen src/components/PrintLayoutPreview.tsx; divalidasi server (item, qty, overlap, lebar roll, gap).
+
+## Seeder Data Dummy
+
+Tersedia skrip untuk mengisi database dengan data dummy (pelanggan, order + item + pembayaran + timeline, riwayat pesan WhatsApp, dan absensi sesi lampau) tanpa menyentuh data asli.
+
+`ash
+# isi default (30 order, rentang 30 hari, absensi 14 hari ke belakang)
+npm run db:seed:dummy
+
+# kustom
+npm run db:seed:dummy -- --orders 60 --days 45 --attendance-days 21 --seed 123
+
+# tambah tanpa menghapus dummy lama
+npm run db:seed:dummy -- --append --orders 10
+
+# hapus semua data dummy saja
+npm run db:seed:dummy -- --clean-only
+`
+
+- Data dummy ditandai: pelanggan kode DMY-CUST-*, order 
+o_nota berawalan DMY-, WA atch_id DMY-SEED-*, absensi dengan catatan [DUMMY].
+- Default menjalankan pembersihan data dummy lama lalu membuat ulang sesuai jumlah (--append untuk menambah).
+- Aman: ditolak saat NODE_ENV=production kecuali --force; data asli tidak dihapus.
