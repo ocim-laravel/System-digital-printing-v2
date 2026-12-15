@@ -1,6 +1,7 @@
 import QRCode from 'qrcode';
 import { query, one } from './db.js';
 import { broadcast, broadcastScoped } from './realtime.js';
+import { sanitizeOrderForRole } from './role-policy.js';
 import { isWaConnected, sendWaText, sendWaDocument } from './wa-client.js';
 import { findTemplateFor, buildTemplateVars, renderTemplateBody, normalizeStyle } from './wa-templates.js';
 
@@ -197,41 +198,10 @@ export function inferMaterialType(productName = '') {
   return 'Lainnya';
 }
 
-const FINANCE_FIELDS = ['subtotal', 'discount', 'tax_percent', 'tax_amount', 'total', 'paid', 'remaining', 'payment_status'];
-
 // Membatasi data order sesuai hak divisi. Data keuangan hanya untuk admin/owner/super admin.
+// Aturan field terpusat di server/role-policy.js (Paket T).
 export function sanitizeForRole(order, role) {
-  if (!order) return null;
-  if (['admin', 'owner', 'super_admin'].includes(role)) return order;
-  const clean = { ...order };
-  for (const field of FINANCE_FIELDS) delete clean[field];
-  delete clean.nota_token;
-  delete clean.verify_token;
-  delete clean.payments;
-  delete clean.qrcodes;
-  delete clean.links;
-  delete clean.can_download_nota;
-  clean.items = (order.items || []).map((item) => {
-    const copy = { ...item };
-    delete copy.unit_price;
-    delete copy.finishing_cost;
-    delete copy.subtotal;
-    return copy;
-  });
-  if (role === 'operator_cetak') {
-    delete clean.revisions;
-    delete clean.design_brief;
-    clean.timeline = (order.timeline || []).filter((event) => event.stage === 'cetak');
-  }
-  if (role === 'finishing') {
-    delete clean.revisions;
-    delete clean.design_brief;
-    delete clean.attachments;
-    clean.timeline = (order.timeline || []).filter((event) => event.stage === 'finishing');
-  }
-  clean.customer_phone = undefined;
-  clean.customer_email = undefined;
-  return clean;
+  return sanitizeOrderForRole(order, role);
 }
 
 export async function recomputeOrder(orderId) {

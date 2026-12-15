@@ -247,3 +247,35 @@ Teknologi: React + Vite + Express + MySQL (MariaDB), realtime SSE, tanpa socket.
 - Tab **Kirim Massal & Laporan** di WhatsApp Center: kirim massal berdasarkan filter order (status, pembayaran, lewat deadline, belum lunas, siap diambil) memakai template 2 gaya/kustom/pesan kustom, bisa **dijadwalkan** (maks 200 target/batch).
 - **Laporan Pengiriman**: total/terkirim/pending/terjadwal/gagal, success rate, rincian per template & sumber, daftar kegagalan.
 - **Balasan otomatis** untuk pesan masuk (teks variabel atau template) dan **pilih template di live chat** yang langsung mengisi kotak balasan.
+
+## Keamanan Peran Produksi (Desainer & Operator)
+
+- Response API untuk desainer/operator/finishing tidak memuat token publik (pproval_token, customer_token, 
+ota_token, erify_token), data kontak pelanggan, maupun field keuangan (total, dibayar, sisa, pembayaran, harga item).
+- /api/orders/scan menolak (403) pemindaian QR ACC/verifikasi/portal pelanggan/nota-token untuk non-admin/owner; scan nomor nota & URL order tetap berjalan dengan data tersanitasi.
+- GET /api/customers dan /api/customers/:id hanya untuk admin/owner/super admin.
+- Diuji oleh 
+pm test (role-sanitize), 
+pm run test:e2e, dan scripts/check-designer-operator-roles.mjs (API + UI desainer/operator di desktop/tablet/mobile).
+
+### Matriks Field per Role (Paket T)
+
+| Field | Admin/Owner/Super Admin | Desainer | Operator Cetak | Finishing/Advertising |
+|---|---|---|---|---|
+| Finance (	otal, paid, payment_status, payments, dll) | ✅ | ❌ | ❌ | ❌ |
+| Token publik (pproval_token, customer_token, 
+ota_token, erify_token) | ✅ | ❌ | ❌ | ❌ |
+| Kontak pelanggan (phone, email, ddress, category) | ✅ | ❌ | ❌ | ❌ |
+| design_brief, evisions | ✅ | ✅ | ❌ | ❌ |
+| ttachments | ✅ | ✅ | ✅ | ❌ (finishing) |
+| Timeline | semua | semua | hanya cetak | hanya inishing |
+
+Aturan terpusat di server/role-policy.js; dipakai oleh sanitizeForRole (detail/antrean) dan stripFinance (daftar order/pickup).
+
+### Pembatasan Endpoint Bersama (Paket U)
+
+- GET /api/users dan GET /api/settings hanya admin/owner/super admin (data gaji, token gateway WA, bank).
+- GET /api/products dan /api/finishings (harga/HPP) hanya admin/owner/super admin.
+- GET /api/materials, /api/offcuts, /api/material-movements hanya admin/owner/operator cetak.
+- POST /api/upload hanya admin/owner/super admin.
+- Surat Jalan Advertising memakai GET /api/public/settings (identitas perusahaan saja).

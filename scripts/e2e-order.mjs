@@ -651,6 +651,88 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
       '22e. Laporan pengiriman WA (terjadwal terhitung)', `total=${deliveryReport.data?.summary?.total} scheduled=${deliveryReport.data?.summary?.scheduled}`);
     await req('/api/wa/auto-reply', { token: admin, method: 'PUT', body: { enabled: false, message: 'Halo {nama}, pesan Anda sudah kami terima. Admin kami akan segera membalas. Terima kasih.', template_id: '', style: 'formal' } });
 
+    // 23. Paket T: sanitasi token & data keuangan untuk desainer/operator
+    const forbidden = ['approval_token', 'customer_token', 'verify_token', 'nota_token', 'payments', 'qrcodes', 'links',
+      'subtotal', 'discount', 'tax_amount', 'total', 'paid', 'remaining', 'payment_status',
+      'customer_phone', 'customer_email', 'customer_address', 'customer_category'];
+    const adminDetail = await req(`/api/orders/${orderId}`, { token: admin });
+    expect(adminDetail.status === 200 && Boolean(adminDetail.data.order?.approval_token) && Number(adminDetail.data.order?.total) > 0,
+      '23a. Admin tetap menerima detail lengkap (token & total)', `total=${adminDetail.data.order?.total}`);
+
+    const designerDetail = await req(`/api/orders/${orderId}`, { token: designer });
+    const leakedDesigner = forbidden.filter((f) => designerDetail.data?.order && Object.prototype.hasOwnProperty.call(designerDetail.data.order, f) && designerDetail.data.order[f] !== undefined);
+    expect(designerDetail.status === 200 && leakedDesigner.length === 0 && designerDetail.data.order?.items?.every((it) => it.unit_price === undefined && it.subtotal === undefined),
+      '23b. Detail order desainer tanpa token/finance', `bocor=${leakedDesigner.join(',') || '-'}`);
+
+    const operatorDetail = await req(`/api/operator/orders/${orderId}`, { token: operator });
+    const leakedOperator = forbidden.filter((f) => operatorDetail.data?.order && Object.prototype.hasOwnProperty.call(operatorDetail.data.order, f) && operatorDetail.data.order[f] !== undefined);
+    expect(operatorDetail.status === 200 && leakedOperator.length === 0 && operatorDetail.data.order?.design_brief === undefined && operatorDetail.data.order?.revisions === undefined,
+      '23c. Detail order operator tanpa token/finance/brief', `bocor=${leakedOperator.join(',') || '-'}`);
+
+    const designQueueRes = await req('/api/design/queue', { token: designer });
+    const queueLeak = (designQueueRes.data?.orders || []).some((o) => forbidden.some((f) => o[f] !== undefined));
+    expect(designQueueRes.status === 200 && !queueLeak, '23d. Antrean desain tanpa token/finance', `orders=${designQueueRes.data?.orders?.length}`);
+
+    const operatorList = await req('/api/operator/orders', { token: operator });
+    const opListLeak = (operatorList.data?.orders || []).some((o) => ['approval_token', 'customer_token', 'verify_token', 'nota_token', 'total', 'paid', 'payment_status'].some((f) => o[f] !== undefined));
+    expect(operatorList.status === 200 && !opListLeak, '23e. Daftar order operator tanpa token/field finance', `orders=${operatorList.data?.orders?.length}`);
+
+    const scanAccUrl = encodeURIComponent(`http://contoh.local/acc/${order.approval_token}`);
+    const designerScan = await req(`/api/orders/scan?code=${scanAccUrl}`, { token: designer });
+    const adminScan = await req(`/api/orders/scan?code=${scanAccUrl}`, { token: admin });
+    expect(designerScan.status === 403 && adminScan.status === 200, '23f. Scan QR ACC ditolak untuk desainer, diizinkan admin', `des=${designerScan.status} admin=${adminScan.status}`);
+
+    const scanCustomerUrl = encodeURIComponent(`http://contoh.local/self/c/${customer.access_token}`);
+    const operatorScan = await req(`/api/orders/scan?code=${scanCustomerUrl}`, { token: operator });
+    expect(operatorScan.status === 403, '23g. Scan QR portal pelanggan ditolak untuk operator (403)', `status=${operatorScan.status}`);
+
+    const scanOrderUrl = encodeURIComponent(`http://contoh.local/orders/${orderId}`);
+    const designerOrderScan = await req(`/api/orders/scan?code=${scanOrderUrl}`, { token: designer });
+    const scanOrderLeak = forbidden.filter((f) => designerOrderScan.data?.orders?.[0] && Object.prototype.hasOwnProperty.call(designerOrderScan.data.orders[0], f) && designerOrderScan.data.orders[0][f] !== undefined);
+    expect(designerOrderScan.status === 200 && designerOrderScan.data?.orders?.length === 1 && scanOrderLeak.length === 0,
+      '23h. Scan URL order oleh desainer tetap jalan tanpa token/finance', `bocor=${scanOrderLeak.join(',') || '-'}`);
+
+    const listAllNonFinance = await req('/api/orders?limit=100', { token: designer });
+    const listLeak = (listAllNonFinance.data?.orders || []).some((o) => ['approval_token', 'nota_token', 'verify_token', 'total', 'paid', 'payment_status', 'customer_phone'].some((f) => o[f] !== undefined));
+    expect(listAllNonFinance.status === 200 && !listLeak, '23i. Daftar order desainer tanpa token/field finance', `orders=${listAllNonFinance.data?.orders?.length}`);
+
+    const designerCustomer = await req('/api/customers', { token: designer });
+    const operatorPayrolls = await req('/api/payrolls', { token: operator });
+    const designerReports = await req('/api/reports/summary?from=2026-01-01&to=2026-12-31', { token: designer });
+    expect(designerCustomer.status === 403 && operatorPayrolls.status === 403 && designerReports.status === 403,
+      '23j. Desainer/operator ditolak menu manajemen (customer/payroll/laporan)', `${designerCustomer.status}/${operatorPayrolls.status}/${designerReports.status}`);
+
+    // 24. Paket U: hardening endpoint bersama untuk role produksi/advertising
+    const uDesignerUsers = await req('/api/users', { token: designer });
+    const uOperatorUsers = await req('/api/users', { token: operator });
+    const uFinishingUsers = await req('/api/users', { token: finishing });
+    const uAdminUsers = await req('/api/users', { token: admin });
+    expect(uDesignerUsers.status === 403 && uOperatorUsers.status === 403 && uFinishingUsers.status === 403 && uAdminUsers.status === 200,
+      '24a. Daftar pengguna (email/gaji) hanya admin/owner', `des=${uDesignerUsers.status} op=${uOperatorUsers.status} fin=${uFinishingUsers.status} admin=${uAdminUsers.status}`);
+
+    const uDesSettings = await req('/api/settings', { token: designer });
+    const uAdvSettings = await req('/api/settings', { token: advertising });
+    const uAdvPublic = await req('/api/public/settings', { token: advertising });
+    const uAdminSettings = await req('/api/settings', { token: admin });
+    expect(uDesSettings.status === 403 && uAdvSettings.status === 403 && uAdminSettings.status === 200 && uAdvPublic.status === 200 && Boolean(uAdvPublic.data?.company_name),
+      '24b. /api/settings (token WA/rahasia) admin/owner; advertising cukup /api/public/settings', `des=${uDesSettings.status} adv=${uAdvSettings.status} pub=${uAdvPublic.status}`);
+
+    const uDesProducts = await req('/api/products', { token: designer });
+    const uDesFinishings = await req('/api/finishings', { token: designer });
+    const uDesMaterials = await req('/api/materials', { token: designer });
+    const uFinMaterials = await req('/api/materials', { token: finishing });
+    const uOpMaterials = await req('/api/materials', { token: operator });
+    const uOpProducts = await req('/api/products', { token: operator });
+    expect(uDesProducts.status === 403 && uDesFinishings.status === 403 && uDesMaterials.status === 403 && uFinMaterials.status === 403
+      && uOpProducts.status === 403 && uOpMaterials.status === 200,
+      '24c. Harga katalog & stok bahan hanya admin/owner (operator hanya bahan)', `des=${uDesProducts.status}/${uDesMaterials.status} op=${uOpProducts.status}/${uOpMaterials.status}`);
+
+    const uDesUpload = await req('/api/upload', { token: designer, method: 'POST' });
+    const uOpUpload = await req('/api/upload', { token: operator, method: 'POST' });
+    const uAdminCatalog = await req('/api/products', { token: admin });
+    expect(uDesUpload.status === 403 && uOpUpload.status === 403 && uAdminCatalog.status === 200,
+      '24d. Upload umum hanya admin/owner; katalog admin tetap jalan', `des=${uDesUpload.status} op=${uOpUpload.status} admin=${uAdminCatalog.status}`);
+
     console.log(`\n=== RINGKASAN: ${pass} OK, ${fail} GAGAL (order #${orderId} / ${order.no_nota}) ===`);
     process.exit(fail ? 1 : 0);
   } catch (err) {

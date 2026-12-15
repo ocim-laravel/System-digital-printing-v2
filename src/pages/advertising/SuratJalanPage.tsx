@@ -27,8 +27,8 @@ export default function SuratJalanPage() {
   const order = id ? getOrder(id) : undefined;
 
   useEffect(() => {
-    api<{ settings: Record<string, string> }>('/api/settings')
-      .then((res) => setSettings(res.settings || {}))
+    api<{ company_name?: string; company_tagline?: string; company_address?: string; company_phone?: string; company_email?: string }>('/api/public/settings')
+      .then((res) => setSettings({ ...res }))
       .catch(() => {});
   }, []);
 

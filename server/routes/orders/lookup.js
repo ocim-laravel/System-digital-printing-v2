@@ -325,6 +325,11 @@ router.get('/orders/scan', auth, ah(async (req, res) => {
     q = orderUrlMatch[1];
   }
 
+  const manager = ['admin', 'owner', 'super_admin'].includes(req.user.role);
+  const sensitiveQr = ['qr_verify', 'qr_acc', 'qr_customer', 'nota_token'].includes(kind);
+  if (sensitiveQr && !manager) {
+    throw bad('Jenis QR/token ini hanya dapat dipindai oleh admin atau owner.', 403);
+  }
   const returnSingle = async (orderId, matchedBy) => {
     const detail = await getOrderDetail(Number(orderId));
     if (!detail) return res.json({ orders: [], exact: false, matched_by: matchedBy, normalized_query: q });

@@ -346,7 +346,7 @@ app.get('/api/public/settings', ah(async (_req, res) => {
 }));
 
 // ── USERS ───────────────────────────────────────────────────────────────────
-app.get('/api/users', auth, allow('admin', 'owner', 'desainer', 'operator_cetak', 'finishing', 'advertising'), ah(async (req, res) => {
+app.get('/api/users', auth, allow('admin', 'owner'), ah(async (req, res) => {
   const rows = await query('SELECT id,name,email,role,phone,base_salary,active,created_at FROM users ORDER BY FIELD(role,"super_admin","owner","admin","desainer","operator_cetak","finishing","advertising"), name');
   res.json({ users: rows });
 }));
@@ -395,7 +395,7 @@ app.put('/api/users/:id', auth, allow('super_admin'), ah(async (req, res) => {
 }));
 
 // ── CUSTOMERS ───────────────────────────────────────────────────────────────
-app.get('/api/customers', auth, ah(async (req, res) => {
+app.get('/api/customers', auth, allow('admin', 'owner'), ah(async (req, res) => {
   const q = `%${String(req.query.q || '').trim()}%`;
   const rows = await query(
     `SELECT c.*,
@@ -410,7 +410,7 @@ app.get('/api/customers', auth, ah(async (req, res) => {
   res.json({ customers: rows });
 }));
 
-app.get('/api/customers/:id', auth, ah(async (req, res) => {
+app.get('/api/customers/:id', auth, allow('admin', 'owner'), ah(async (req, res) => {
   const customer = await one('SELECT * FROM customers WHERE id=?', [Number(req.params.id)]);
   if (!customer) return res.status(404).json({ error: 'Pelanggan tidak ditemukan.' });
   const orders = await query(
@@ -458,7 +458,7 @@ app.post('/api/customers/:id/rotate-token', auth, allow('admin'), ah(async (req,
 }));
 
 // ── PRODUCTS / FINISHINGS ───────────────────────────────────────────────────
-app.get('/api/products', auth, ah(async (_req, res) => {
+app.get('/api/products', auth, allow('admin', 'owner'), ah(async (_req, res) => {
   res.json({ products: await query('SELECT * FROM products ORDER BY active DESC, name') });
 }));
 
@@ -487,7 +487,7 @@ app.put('/api/products/:id', auth, allow('admin'), ah(async (req, res) => {
   res.json({ product: await one('SELECT * FROM products WHERE id=?', [id]) });
 }));
 
-app.get('/api/finishings', auth, ah(async (_req, res) => {
+app.get('/api/finishings', auth, allow('admin', 'owner'), ah(async (_req, res) => {
   res.json({ finishings: await query('SELECT * FROM finishings ORDER BY active DESC, id') });
 }));
 
@@ -522,7 +522,7 @@ app.put('/api/finishings/:id', auth, allow('admin'), ah(async (req, res) => {
 }));
 
 // ── MATERIALS & OFFCUTS ─────────────────────────────────────────────────────
-app.get('/api/materials', auth, ah(async (_req, res) => {
+app.get('/api/materials', auth, allow('admin', 'owner', 'operator_cetak'), ah(async (_req, res) => {
   const [materials, offcuts] = await Promise.all([
     query('SELECT *, ROUND(remaining_length_m*width_m,2) AS remaining_m2 FROM materials ORDER BY active DESC, type, width_m'),
     query('SELECT o.*, m.code AS material_code FROM offcuts o LEFT JOIN materials m ON m.id=o.material_id ORDER BY o.status, o.created_at DESC'),
@@ -584,7 +584,7 @@ app.put('/api/materials/:id', auth, allow('admin', 'operator_cetak'), ah(async (
   res.json({ material: await one('SELECT * FROM materials WHERE id=?', [id]) });
 }));
 
-app.get('/api/material-movements', auth, ah(async (req, res) => {
+app.get('/api/material-movements', auth, allow('admin', 'owner', 'operator_cetak'), ah(async (req, res) => {
   const limit = Math.min(200, Math.max(1, parseInt(String(req.query.limit || 80), 10) || 80));
   const rows = await query(
     `SELECT mm.*, m.code AS material_code, m.name AS material_name, u.name AS user_name
@@ -594,7 +594,7 @@ app.get('/api/material-movements', auth, ah(async (req, res) => {
   res.json({ movements: rows });
 }));
 
-app.get('/api/offcuts', auth, ah(async (_req, res) => {
+app.get('/api/offcuts', auth, allow('admin', 'owner', 'operator_cetak'), ah(async (_req, res) => {
   res.json({ offcuts: await query('SELECT o.*, m.code AS material_code FROM offcuts o LEFT JOIN materials m ON m.id=o.material_id ORDER BY o.status, o.created_at DESC') });
 }));
 
@@ -673,7 +673,7 @@ app.post('/api/notifications/read', auth, ah(async (req, res) => {
 }));
 
 // ── SETTINGS ────────────────────────────────────────────────────────────────
-app.get('/api/settings', auth, ah(async (_req, res) => res.json({ settings: await getSettings() })));
+app.get('/api/settings', auth, allow('admin', 'owner'), ah(async (_req, res) => res.json({ settings: await getSettings() })));
 
 app.put('/api/settings', auth, allow('super_admin'), ah(async (req, res) => {
   const body = req.body || {};
@@ -691,7 +691,7 @@ app.get('/api/audit-logs', auth, allow('owner'), ah(async (_req, res) => {
 }));
 
 // ── UPLOAD ──────────────────────────────────────────────────────────────────
-app.post('/api/upload', auth, upload.single('file'), ah(async (req, res) => {
+app.post('/api/upload', auth, allow('admin', 'owner'), upload.single('file'), ah(async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'File tidak ditemukan.' });
   res.json({ url: fileUrl(req.file), name: req.file.originalname, size: req.file.size });
 }));

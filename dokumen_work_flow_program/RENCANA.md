@@ -40,6 +40,8 @@
 | Q - Kasir & Piutang + Kwitansi PDF | YA | YA | YA **selesai** (closing kas, verifikasi bayar, kwitansi PDF, daftar piutang) |
 | R - Audit/Koreksi Absensi + Kalender Cuti & Hari Libur | YA | YA | YA **selesai** (audit sesi, koreksi/hapus beralasan, kalender libur/cuti) |
 | S - WA Massal & Delivery Report | YA | YA | YA **selesai** (kirim massal terjadwal, laporan kirim, auto-reply, template live chat) |
+| T - Audit & penguatan role desainer/operator | YA | YA | YA **selesai** (sanitasi token/finance, scan QR dibatasi, customers admin/owner, uji peran UI 3 viewport) |
+| U - Hardening endpoint bersama role produksi/advertising | YA | YA | YA **selesai** (users/settings/katalog/bahan/upload dibatasi) |
 
 - **Audit UI/UX UI baru (15 Des 2026)**: `/reports` (filter pelanggan aktif), `/billing` (bilah pilih nota + Nota Gabungan + peringatan lintas pelanggan) diperiksa di desktop 1440, tablet 820, mobile 390.
   - Ditemukan & diperbaiki: kontrol filter laporan (input pencarian 17px, select & tombol 29px) dan tombol bilah nota (29px) terlalu kecil untuk sentuhan di tablet — kini ≥36px (input 32px dalam kotak 40px) pada `max-width: 1024px`.
@@ -277,6 +279,36 @@ Verifikasi: `check` ✅ · unit 78/78 ✅ · E2E 75/75 ✅ · visual 24/24 ✅ �
 
 **Verifikasi:** `npm run check` ✅ · `npm test` **129/129** ✅ (termasuk 2 unit kwitansi PDF) · `npm run test:e2e` **133/133** ✅ (+23 kasus P/Q/R/S) · `npm run build` ✅ · skrip UI baru `check-pqrs-ui.mjs` (pusat kendali, kasir+unduh kwitansi, kalender libur, koreksi sesi, template live chat, tab massal/laporan) ✅ · `test:responsive` 0 temuan ✅ (menambah rute command-center & cashier) · visual terang **27/27** ✅ · tema gelap **25/25** ✅ · alur mobile/WA/laporan/nota/template/absensi/chunk ✅. Baseline visual disegarkan karena halaman baru.
 
+
+### T — Audit & penguatan role desainer/operator (SELESAI 15 Des 2026)
+
+**Temuan audit (PLAN)**: T-1 `sanitizeForRole()` belum menghapus `approval_token`/`customer_token`/kontak pelanggan (bocor di detail order, antrean desain, scan); T-2 `/orders/scan` memproses QR sensitif untuk semua role; T-3 visual/responsif diuji dengan token admin; T-4 E2E belum memeriksa kontrak response per-role; T-5 sanitasi `stripFinance` terpisah berisiko drift. **Temuan tambahan saat BUILD (T-6)**: `GET /api/customers` & `/api/customers/:id` terbuka untuk semua role login (PII pelanggan + ringkasan order keuangan).
+
+**Yang dibangun:**
+- `server/helpers.js` (`sanitizeForRole`): menghapus `approval_token`, `customer_token`, `nota_token`, `verify_token`, `customer_phone/email/address/category` + seluruh field keuangan/payments/qrcodes/links & harga item untuk non-finance (admin/owner/super_admin tetap lengkap).
+- `server/routes/orders/shared.js` (`stripFinance`): ikut menghapus seluruh token publik & kontak pelanggan (dipakai daftar order & pickup).
+- `server/routes/orders/lookup.js` (`/api/orders/scan`): QR/token sensitif (`qr_verify`, `qr_acc`, `qr_customer`, `nota_token`) ditolak **403** untuk non-admin/owner; scan URL order/no_nota tetap berjalan dengan data tersanitasi.
+- `server/core.js`: `GET /api/customers` & `GET /api/customers/:id` dibatasi `admin/owner/super_admin` (menu Pelanggan memang hanya admin/owner).
+- **T3 — sentralisasi kebijakan field**: modul baru `server/role-policy.js` (satu sumber kebenaran: `FINANCE_FIELDS`, `PUBLIC_TOKEN_FIELDS`, `CUSTOMER_CONTACT_FIELDS`, `FINANCE_RELATED_FIELDS`, `ITEM_FINANCE_FIELDS`, `sanitizeOrderForRole`, `stripOrderForRole`, `forbiddenFieldsForRole`). `helpers.sanitizeForRole()` & `routes/orders/shared.stripFinance()` kini mendelegasikan ke modul ini sehingga tidak ada drift. Matriks field-per-role: manager (admin/owner/super_admin) = lengkap; desainer = tanpa finance/token/kontak, tetap brief & revisi; operator = tanpa finance/token/kontak + tanpa brief/revisi/attachments & timeline `cetak`; finishing = sama tanpa brief/revisi/attachments & timeline `finishing`; advertising = tanpa finance/token/kontak.
+- Uji baru: `tests/role-sanitize.test.js` (5 unit), E2E +9 kasus Paket T (total 143), skrip baru `scripts/check-designer-operator-roles.mjs` (API sanitasi & 403, tombol ACC/Revisi tersembunyi untuk desainer, redirect `/billing` & `/design` lintas role, tanpa overflow di desktop/tablet/mobile, konsol bersih + screenshot `.screenshots/role-audit/`).
+
+**Verifikasi:** `npm run check` ✅ · `npm test` **137/137** ✅ (+8 unit sanitasi & role-policy) · `npm run test:e2e` **143/143** ✅ · `npm run build` ✅ · `check-designer-operator-roles.mjs` ✅ (API+UI 2 role × 3 viewport) · alur uji existing (absensi, WA, laporan, nota gabungan) tidak berubah kontrak admin.
+
+
+### U — Hardening endpoint bersama role produksi/advertising (SELESAI 15 Des 2026)
+
+**Temuan lanjutan audit (T):** endpoint bersama masih terbuka untuk semua role login: `GET /api/users` (email, telepon, **gaji pokok**), `GET /api/settings` (termasuk token gateway WA & bank), `GET /api/products` & `/api/finishings` (harga & HPP), `GET /api/materials`/`offcuts`/`material-movements` (harga bahan), dan `POST /api/upload` (semua role).
+
+**Perbaikan:**
+- `GET /api/users` → hanya `admin/owner/super_admin` (dipakai Payroll & Settings).
+- `GET /api/settings` → hanya `admin/owner/super_admin`; halaman publik/Surat Jalan Advertising memakai `GET /api/public/settings` (data identitas perusahaan saja).
+- `GET /api/products` & `/api/finishings` → hanya `admin/owner/super_admin` (katalog & form order admin).
+- `GET /api/materials`, `/api/offcuts`, `/api/material-movements` → `admin/owner/operator_cetak` (operator tetap bisa produksi & stok).
+- `POST /api/upload` → hanya `admin/owner/super_admin` (satu-satunya pemakai: form buat order).
+- Tidak ada perubahan perilaku untuk admin/owner; tidak ada migrasi DB.
+
+**Verifikasi:** `npm run check` ✅ · `npm test` **137/137** ✅ · `npm run test:e2e` **147/147** ✅ (+4 kasus Paket U) · `npm run build` ✅ · `check-designer-operator-roles.mjs` ✅ (+ pemeriksaan akses users/settings/katalog/bahan/upload & advertising public settings).
+
 - **Verifikasi akhir**: `npm run check` ✅ · `npm test` **37/37** ✅ · `npm run test:e2e` **35/35** ✅ · `npm run build` ✅ (bundel utama 2.232 kB → ±77 kB) · visual terang 21/21 ✅ · visual gelap 19/19 ✅ · tab WhatsApp 3/3 ✅.
 
 > Perbarui tabel ini setiap paket berubah status. Riwayat lengkap ada di §3.
@@ -336,7 +368,11 @@ Verifikasi: `check` ✅ · unit 78/78 ✅ · E2E 75/75 ✅ · visual 24/24 ✅ �
 | 16 Des | Paket R SELESAI: audit & koreksi/hapus sesi absensi beralasan + kalender cuti & hari libur |
 | 16 Des | Paket S SELESAI: WA massal terjadwal, delivery report, balasan otomatis, pilih template di live chat |
 | 16 Des | Audit rencana: dokumen dirapikan (basis sinkron `944588b`, status VM, jumlah rute/tabel, Fase B sebagian) + skrip `deploy/backup.sh` (DB + uploads) |
-| 16 Des | Status: seluruh paket (Tahap 0–S) selesai kecuali D5 & F5 (dicabut); seluruh kode sudah di-push (`944588b`), working tree bersih; VM terakhir `5943a28` → perlu sync N–S + sisa Fase B (backup uploads/certbot/GPS HP asli) |
+| 15 Des | Paket T dicatat dari audit role desainer/operator: T-1 token publik & data kontak bocor di response internal, T-2 QR sensitif di `/orders/scan`, T-3 visual/responsif belum diuji dengan token role, T-4 kontrak response belum diuji, T-5 sanitasi terpisah |
+| 15 Des | Paket U selesai: endpoint bersama dibatasi — `/api/users` & `/api/settings` admin/owner; `/api/products`/`finishings` admin/owner; materials/offcuts/movements admin/owner/operator; `/api/upload` admin/owner; Surat Jalan advertising pakai `/api/public/settings`; E2E 147 |
+| 15 Des | Paket T3 selesai: `server/role-policy.js` menjadi sumber tunggal matriks field per role; sanitizeForRole & stripFinance mendelegasikan; unit 137 |
+| 15 Des | Paket T SELESAI: sanitizeForRole & stripFinance hapus semua token publik + kontak + finance; scan QR ACC/verify/customer/nota ditolak 403 non-manager; temuan T-6 `GET /api/customers(/:id)` dibatasi admin/owner; unit 134, E2E 143, skrip UI role 2 peran × 3 viewport lulus |
+| 16 Des | Status: seluruh paket (Tahap 0–U) selesai kecuali D5 & F5 (dicabut); Paket T & U **belum di-commit**; VM sudah di `1f820fa` |
 
 | 15 Des | Keputusan pemilik untuk izin/sakit: staf menandai sendiri (tanpa approval), status **cuti** terpisah (enum + migrasi), lampiran **wajib untuk Sakit**, pengajuan **multi-hari**; staf dapat membatalkan tandanya untuk hari ini/mendatang |
 
@@ -441,6 +477,7 @@ Verifikasi tiap paket: `npm run check` → `npm test` → `npm run test:e2e` →
 | `check-wa-templates.mjs` | Uji UI tab Template Pesan + pilihan gaya/template di modal kirim WA |
 | `check-attendance-realtime.mjs` | Uji realtime absensi tanpa refresh (tabel admin + panel divisi via SSE) |
 | `check-pqrs-ui.mjs` | Uji UI Paket P/Q/R/S (pusat kendali, kasir & kwitansi, audit/kalender, WA massal) |
+| `check-designer-operator-roles.mjs` | Audit API & UI peran desainer/operator (sanitasi token/finance, akses menu, 3 viewport) |
 | `make-demo-assets.ps1` | Aset demo |
 
 ### Checklist deploy AWS

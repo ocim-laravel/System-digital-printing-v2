@@ -1,5 +1,6 @@
 import { query, one } from '../../db.js';
 import { sanitizeForRole } from '../../helpers.js';
+import { stripOrderForRole } from '../../role-policy.js';
 
 export const bad = (message, status = 400) => Object.assign(new Error(message), { status });
 export const DESIGN_STATUSES = ['belum', 'proses', 'menunggu_acc', 'revisi', 'disetujui'];
@@ -23,14 +24,7 @@ export const dateOnly = (value) => {
 };
 
 export function stripFinance(order) {
-  for (const field of ['subtotal', 'discount', 'tax_percent', 'tax_amount', 'total', 'paid', 'remaining', 'payment_status']) delete order[field];
-  delete order.nota_token;
-  delete order.verify_token;
-  delete order.payments;
-  delete order.qrcodes;
-  delete order.links;
-  delete order.can_download_nota;
-  return order;
+  return stripOrderForRole(order);
 }
 
 export function sanitizePickupOrder(order, role) {
