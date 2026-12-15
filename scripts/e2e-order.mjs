@@ -117,11 +117,23 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     const material = (available.materials || []).find((m) => Number(m.width_m) >= Number(availItem.gross_width_m) && Number(m.remaining_length_m) > 1);
     expect(!!material, '8. Bahan roll yang cukup tersedia', material ? `${material.code} ${material.width_m}m sisa ${material.remaining_length_m}m` : 'tidak ada bahan');
 
+    const groupLayout = {
+      version: 1, mode: 'padat', material_width_m: Number(material.width_m), gap_m: 0.01, allow_rotate: true,
+      placements: [{ item_id: itemId, copy: 1, x: 0, y: 0, w: Number(availItem.gross_width_m), h: Number(availItem.gross_height_m), rotated: false, name: availItem.name || 'Item', color_index: 0 }],
+      warnings: [],
+    };
+    const badLayoutRes = await req('/api/operator/groups', {
+      token: operator, method: 'POST',
+      body: { name: 'Layout Salah', material_id: material.id, items: [{ id: itemId, qty: 1 }], layout: { ...groupLayout, placements: [{ ...groupLayout.placements[0], w: 99 }] } },
+    });
+    expect(badLayoutRes.status === 400, '8a. Layout penataan tidak valid ditolak (400)', `status=${badLayoutRes.status}`);
     const group = await req('/api/operator/groups', {
       token: operator, method: 'POST',
-      body: { name: `E2E ${Date.now()}`, material_id: material.id, items: [{ id: itemId, qty: 1 }] },
+      body: { name: `E2E ${Date.now()}`, material_id: material.id, items: [{ id: itemId, qty: 1 }], layout: groupLayout },
     });
     expect(group.status === 201, '8b. Operator membuat grup cetak', `status=${group.status}`);
+    expect(Boolean(group.data?.group?.layout?.placements?.length) && Number(group.data?.group?.layout?.gap_m) === 0.01 && Number(group.data?.group?.layout?.used_length_m) > 0,
+      '8b2. Layout penataan tersimpan di grup', `panjang=${group.data?.group?.layout?.used_length_m}m`);
     const groupId = group.data.group.id;
 
     const start = await req(`/api/operator/groups/${groupId}/start`, { token: operator, method: 'POST', body: {} });
@@ -135,6 +147,10 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     });
     expect(done.status === 200, '8d. Cetak selesai & stok terpotong', `status=${done.status}${done.status !== 200 ? ' ' + done.text.slice(0, 160) : ''}`);
     if (done.status === 200) console.log(`       efisiensi=${done.data.run.efficiency}% waste=${done.data.run.wasteM2}m2`);
+    if (done.status === 200) {
+      const runRow = (done.data?.group?.runs || [])[0] || {};
+      expect(Boolean(runRow.layout_json), '8d2. Snapshot penataan tersimpan di print run', runRow.layout_json ? 'ada' : 'tidak ada');
+    }
 
     // 9. Finishing
     const orderAfterPrint = (await req(`/api/orders/${orderId}`, { token: admin })).data.order;

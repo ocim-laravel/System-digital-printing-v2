@@ -285,3 +285,10 @@ Aturan terpusat di server/role-policy.js; dipakai oleh sanitizeForRole (detail/a
 - **Stok Bahan** (/stock): operator dan owner kini melihat tombol **Restock** (tambah panjang roll, dengan catatan). Tombol **Tambah Bahan** (master) tetap admin/owner/super admin.
 - **Operator Cetak → tab Proses Print → Koreksi Stok**: tersedia pilihan roll **aktif maupun HABIS**, field **Catatan koreksi**, validasi angka ≥ 0 (tidak bisa mengosongkan/menghapus stok tanpa sengaja), serta pilihan **bahan roll asal** untuk offcut baru.
 - Riwayat pergerakan bahan mencatat arah koreksi (lama → baru (+/− selisih)) dan catatan; edit offcut juga tercatat. Harga bahan (price_per_m) tidak dikirim ke operator.
+
+## Sketsa Rekomendasi Penataan Cetak (Paket W)
+
+- Di **Operator Cetak → Fase 2 (Pilih & Grup)**, setelah memilih item tampil sketsa SVG **rekomendasi penataan** di roll: pilih **bahan roll**, **gap potong (cm, 0–10, diatur operator)**, **mode** (Padat / Urut Order / Rotasi) dan izin **rotasi 90°**. Ringkasan menampilkan panjang terpakai, luas kotor/netto, waste, dan efisiensi.
+- Saat grup dibuat, layout penataan disimpan (print_groups.layout_json).
+- Saat operator menekan **Selesai Print**, popup menampilkan **snapshot sketsa penataan yang dipilih** di bagian paling bawah dan **Panjang terpakai** otomatis terisi dari layout. Snapshot juga disimpan di print_runs.layout_json untuk audit efisiensi.
+- Engine murni src/lib/printLayout.ts (deterministik, tanpa dependensi) + komponen src/components/PrintLayoutPreview.tsx; divalidasi server (item, qty, overlap, lebar roll, gap).

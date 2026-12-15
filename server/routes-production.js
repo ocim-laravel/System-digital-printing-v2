@@ -18,6 +18,80 @@ const bad = (message, status = 400) => {
   return error;
 };
 
+const round3 = (value) => Math.round((Number(value) + Number.EPSILON) * 1000) / 1000;
+
+// Validasi layout penataan dari operator (Paket W) sebelum disimpan ke grup.
+function validateGroupLayout(raw, prepared, material) {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== 'object' || !Array.isArray(raw.placements)) throw bad('Layout penataan tidak valid.');
+  const materialWidth = Number(raw.material_width_m);
+  if (!Number.isFinite(materialWidth) || materialWidth <= 0) throw bad('Lebar roll layout tidak valid.');
+  if (material && Math.abs(materialWidth - Number(material.width_m)) > 0.02) {
+    throw bad('Lebar layout tidak sesuai dengan lebar roll bahan yang dipilih.');
+  }
+  const gap = Number(raw.gap_m ?? 0);
+  if (!Number.isFinite(gap) || gap < 0 || gap > 0.1001) throw bad('Gap potong harus antara 0 dan 10 cm.');
+  const mode = ['padat', 'urutan', 'rotasi'].includes(String(raw.mode)) ? raw.mode : 'padat';
+  const expected = new Map(prepared.map((p) => [Number(p.item.id), Number(p.qty)]));
+  const counts = new Map();
+  const cleaned = [];
+  for (const p of raw.placements) {
+    const itemId = Number(p?.item_id);
+    if (!expected.has(itemId)) throw bad('Layout memuat item yang tidak ada di grup.');
+    const x = Number(p?.x); const y = Number(p?.y); const w = Number(p?.w); const h = Number(p?.h);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h) || x < 0 || y < 0 || w <= 0 || h <= 0) {
+      throw bad('Koordinat/ukuran penempatan layout tidak valid.');
+    }
+    if (x + w > materialWidth + 0.011) throw bad('Ada penempatan item yang melebihi lebar roll.');
+    const nextCount = (counts.get(itemId) || 0) + 1;
+    if (nextCount > Number(expected.get(itemId))) throw bad('Jumlah salinan layout melebihi qty item grup.');
+    counts.set(itemId, nextCount);
+    cleaned.push({
+      item_id: itemId,
+      copy: Number(p?.copy || nextCount),
+      x: round3(x), y: round3(y), w: round3(w), h: round3(h),
+      rotated: Boolean(p?.rotated),
+      name: String(p?.name || '').slice(0, 120),
+      color_index: Number(p?.color_index || 0),
+    });
+  }
+  for (const [itemId, qty] of expected.entries()) {
+    if ((counts.get(itemId) || 0) !== qty) throw bad('Jumlah salinan layout tidak sesuai dengan item grup.');
+  }
+  for (let i = 0; i < cleaned.length; i += 1) {
+    for (let j = i + 1; j < cleaned.length; j += 1) {
+      const a = cleaned[i]; const b = cleaned[j];
+      const overlapX = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+      const overlapY = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+      if (overlapX > 0.002 && overlapY > 0.002) throw bad('Penempatan item pada layout tumpang tindih.');
+    }
+  }
+  const usedLength = cleaned.length ? Math.max(...cleaned.map((p) => p.y + p.h)) : 0;
+  const netto = round2(prepared.reduce((sum, p) => sum + Number(p.netto) * Number(p.qty), 0));
+  const gross = round2(usedLength * materialWidth);
+  const colorByItem = new Map();
+  for (const p of cleaned) if (!colorByItem.has(p.item_id)) colorByItem.set(p.item_id, p.color_index);
+  return {
+    version: 1,
+    mode,
+    material_width_m: round3(materialWidth),
+    gap_m: round3(gap),
+    allow_rotate: raw.allow_rotate !== false,
+    placements: cleaned,
+    used_length_m: round3(usedLength),
+    used_width_m: round3(materialWidth),
+    gross_m2: gross,
+    netto_m2: netto,
+    waste_m2: round2(Math.max(0, gross - netto)),
+    efficiency: gross > 0 ? Math.min(999, round2((netto / gross) * 100)) : 0,
+    warnings: Array.isArray(raw.warnings) ? raw.warnings.map(String).slice(0, 20) : [],
+    items: prepared.map((p, idx) => ({
+      id: Number(p.item.id), name: String(p.item.name || ''), qty: Number(p.qty),
+      color_index: colorByItem.has(Number(p.item.id)) ? colorByItem.get(Number(p.item.id)) : idx % 12,
+    })),
+  };
+}
+
 async function groupDetail(id) {
   const group = await one(
     `SELECT g.*, m.code AS material_code, m.name AS material_name, m.width_m AS material_width,
@@ -28,6 +102,11 @@ async function groupDetail(id) {
      WHERE g.id=?`, [id],
   );
   if (!group) return null;
+  if (group.layout_json) {
+    try { group.layout = JSON.parse(group.layout_json); } catch { group.layout = null; }
+  } else {
+    group.layout = null;
+  }
   group.items = await query(
     `SELECT gi.*, i.name AS item_name, i.status AS item_status, i.qty AS order_qty, i.printed_qty,
             i.width_m AS order_width, i.height_m AS order_height, i.preview_url, i.file_print,
@@ -275,12 +354,13 @@ router.post('/operator/groups', auth, allow('operator_cetak'), ah(async (req, re
   if (materialTypes.length > 1) {
     throw bad(`Satu grup cetak hanya boleh berisi item dengan bahan yang sama (${materialTypes.join(', ')}).`);
   }
+  const layout = validateGroupLayout(req.body?.layout, prepared, material);
   const code = await nextGroupCode();
   const groupId = await tx(async (conn) => {
     const result = await txQuery(conn,
-      `INSERT INTO print_groups (code,name,material_id,operator_id,status,notes)
-       VALUES (?,?,?,?,'menunggu',?)`,
-      [code, String(name).trim(), material?.id || null, req.user.id, req.body?.notes || null],
+      `INSERT INTO print_groups (code,name,material_id,operator_id,status,notes,layout_json)
+       VALUES (?,?,?,?,'menunggu',?,?)`,
+      [code, String(name).trim(), material?.id || null, req.user.id, req.body?.notes || null, layout ? JSON.stringify(layout) : null],
     );
     const id = result.insertId;
     for (const p of prepared) {
@@ -416,6 +496,9 @@ router.post('/operator/groups/:id/complete', auth, allow('operator_cetak'), ah(a
     }
     return { consumed, orderIds };
   });
+  if (group.layout_json) {
+    await query('UPDATE print_runs SET layout_json=? WHERE id=?', [group.layout_json, result.consumed.runId]);
+  }
   for (const orderId of result.orderIds) {
     await recomputeOrder(orderId);
     const order = await one('SELECT no_nota FROM orders WHERE id=?', [orderId]);

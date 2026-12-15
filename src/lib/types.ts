@@ -158,9 +158,12 @@ export interface PrintGroup {
   id: number;
   code: string;
   name: string;
+  layout_json?: string | null;
+  layout?: import('./printLayout').PrintLayoutResult | null;
   material_id?: number | null;
   material_name?: string | null;
   material_code?: string | null;
+  material_width?: number | null;
   operator_id?: number;
   operator_name?: string;
   status: 'menunggu' | 'proses' | 'selesai' | 'gagal';

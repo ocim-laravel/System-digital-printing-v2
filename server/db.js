@@ -315,6 +315,7 @@ const schema = [
     total_netto_m2 DECIMAL(12,2) NOT NULL DEFAULT 0,
     total_used_m2 DECIMAL(12,2) NOT NULL DEFAULT 0,
     notes TEXT NULL,
+    layout_json TEXT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     started_at DATETIME NULL,
     completed_at DATETIME NULL
@@ -352,6 +353,7 @@ const schema = [
     status ENUM('sukses','gagal') NOT NULL DEFAULT 'sukses',
     reason VARCHAR(255) NULL,
     notes TEXT NULL,
+    layout_json TEXT NULL,
     created_by INT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT fk_runs_group FOREIGN KEY (group_id) REFERENCES print_groups(id) ON DELETE CASCADE,
@@ -695,7 +697,7 @@ export function getDbMode() {
 }
 
 // Migrasi berversi: kolom baru hanya diperiksa sekali per versi skema.
-export const SCHEMA_VERSION = '2026-12-20-01';
+export const SCHEMA_VERSION = '2026-12-21-01';
 
 // Backfill data absensi lama menjadi sesi kerja (idempoten, aman dijalankan berulang).
 async function backfillAttendanceSessions(p) {
@@ -757,7 +759,7 @@ async function migrateSchema(p) {
   await p.query("UPDATE attendance SET location_status='tidak_diketahui' WHERE location_status IS NULL").catch(() => {});
   await p.execute('INSERT IGNORE INTO schema_migrations (version, description) VALUES (?,?)', [
     SCHEMA_VERSION,
-    'Sesi kerja (attendance_sessions), verifikasi pembayaran, closing kas, kalender hari libur, jadwal/batch WA',
+    'Sesi kerja (attendance_sessions), verifikasi pembayaran, closing kas, kalender hari libur, jadwal/batch WA, layout penataan cetak',
   ]);
 }
 
@@ -802,6 +804,8 @@ async function ensureColumns(p) {
     ['payments', 'verified_at', 'DATETIME NULL AFTER verified_by'],
     ['wa_messages', 'scheduled_at', 'DATETIME NULL AFTER sent_at'],
     ['wa_messages', 'batch_id', 'VARCHAR(40) NULL AFTER scheduled_at'],
+    ['print_groups', 'layout_json', 'TEXT NULL AFTER notes'],
+    ['print_runs', 'layout_json', 'TEXT NULL AFTER notes'],
   ];
   for (const [table, column, definition] of columns) {
     const [rows] = await p.query(

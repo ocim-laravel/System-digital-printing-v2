@@ -43,6 +43,7 @@
 | T - Audit & penguatan role desainer/operator | YA | YA | YA **selesai** (sanitasi token/finance, scan QR dibatasi, customers admin/owner, uji peran UI 3 viewport) |
 | U - Hardening endpoint bersama role produksi/advertising | YA | YA | YA **selesai** (users/settings/katalog/bahan/upload dibatasi) |
 | V - Perbaikan alur stok bahan role operator | YA | YA | YA **selesai** (restock operator/owner, validasi koreksi, log arah & catatan, roll habis, offcut terkait, tanpa harga) |
+| W - Sketsa rekomendasi penataan cetak & pratinjau di Selesai Print | YA | YA | YA **selesai** (engine shelf packing, gap potong operator, 3 mode, snapshot di popup & print run) |
 
 - **Audit UI/UX UI baru (15 Des 2026)**: `/reports` (filter pelanggan aktif), `/billing` (bilah pilih nota + Nota Gabungan + peringatan lintas pelanggan) diperiksa di desktop 1440, tablet 820, mobile 390.
   - Ditemukan & diperbaiki: kontrol filter laporan (input pencarian 17px, select & tombol 29px) dan tombol bilah nota (29px) terlalu kecil untuk sentuhan di tablet — kini ≥36px (input 32px dalam kotak 40px) pada `max-width: 1024px`.
@@ -324,6 +325,20 @@ Verifikasi: `check` ✅ · unit 78/78 ✅ · E2E 75/75 ✅ · visual 24/24 ✅ �
 
 **Verifikasi:** `npm run check` ✅ · `npm test` **137/137** ✅ · `npm run test:e2e` **154/154** ✅ · `npm run build` ✅ · `check-designer-operator-roles.mjs` ✅ (restock, validasi koreksi, roll habis, offcut, tanpa harga).
 
+
+### W — Sketsa rekomendasi penataan cetak & pratinjau Selesai Print (SELESAI 15 Des 2026)
+
+**Permintaan pemilik**: sketsa/pratinjau rekomendasi penataan otomatis sesuai item yang dipilih untuk grup cetak; setelah dipilih, saat operator menekan **Selesai Print** muncul popup dengan pratinjau layout penataan di bagian paling bawah. **Gap potong ditentukan sendiri oleh operator.**
+
+**Yang dibangun:**
+- `src/lib/printLayout.ts`: engine murni deterministik shelf-packing (tanpa dependensi), satuan internal cm; input item kotor (netto + ekstra finishing) + qty; 3 mode rekomendasi (`padat`, `urutan`, `rotasi`); toggle rotasi 90°; gap potong 0–10 cm; batas 200 salinan; output placements (x,y,w,h,rotated,color), `used_length_m`, `used_width_m`, `gross_m2`, `netto_m2`, `waste_m2`, `efficiency`, `warnings`, `items`; plus `validatePrintLayoutShape()` untuk validasi struktural.
+- `src/components/PrintLayoutPreview.tsx`: sketsa SVG responsif (roll + kotak item berwarna, label, garis panjang terpakai, statistik & legenda, peringatan) — dipakai di panel Grup Baru dan popup Selesai Print.
+- **OperatorPage**: panel **Grup Baru** menambah pilihan **Bahan roll**, input **Gap potong (cm)**, pilihan **Mode penataan**, checkbox **Rotasi 90°**, dan sketsa **live** yang menghitung ulang saat item/qty/gap/mode berubah; `createGroup` mengirim `material_id` + `layout`. **Popup Selesai Print** menampilkan **snapshot layout yang dipilih** di bagian bawah; `Panjang terpakai` otomatis diisi dari `layout.used_length_m` (dan `lebar` dari `layout.material_width_m`).
+- **Backend** (`routes-production.js`): `validateGroupLayout()` memvalidasi lebar/gap/item/qty/overlap/lebar roll dan menghitung netto/gross/efisiensi; `POST /operator/groups` menyimpan `print_groups.layout_json`; `groupDetail()` mengembalikan `layout` ter-parse; `POST /operator/groups/:id/complete` menyimpan snapshot `layout_json` ke `print_runs`; grup lama tanpa layout tetap kompatibel.
+- **Migrasi** `SCHEMA_VERSION 2026-12-21-01`: kolom `layout_json TEXT NULL` pada `print_groups` & `print_runs`.
+
+**Verifikasi:** `npm run check` ✅ · `npm test` **150/150** ✅ (+13 unit engine/validasi layout) · `npm run test:e2e` **157/157** ✅ (+3 kasus layout: invalid 400, tersimpan di grup, snapshot di print run) · `npm run build` ✅ · skrip UI baru `check-print-layout-ui.mjs` ✅ (pilih item → sketsa SVG, ubah gap 1→0 cm menghitung ulang panjang 0.61→0.30 m, popup Selesai Print menampilkan snapshot & panjang terpakai otomatis 0.61, mobile 390 tanpa overflow, konsol bersih).
+
 - **Verifikasi akhir**: `npm run check` ✅ · `npm test` **37/37** ✅ · `npm run test:e2e` **35/35** ✅ · `npm run build` ✅ (bundel utama 2.232 kB → ±77 kB) · visual terang 21/21 ✅ · visual gelap 19/19 ✅ · tab WhatsApp 3/3 ✅.
 
 > Perbarui tabel ini setiap paket berubah status. Riwayat lengkap ada di §3.
@@ -384,11 +399,12 @@ Verifikasi: `check` ✅ · unit 78/78 ✅ · E2E 75/75 ✅ · visual 24/24 ✅ �
 | 16 Des | Paket S SELESAI: WA massal terjadwal, delivery report, balasan otomatis, pilih template di live chat |
 | 16 Des | Audit rencana: dokumen dirapikan (basis sinkron `944588b`, status VM, jumlah rute/tabel, Fase B sebagian) + skrip `deploy/backup.sh` (DB + uploads) |
 | 15 Des | Paket T dicatat dari audit role desainer/operator: T-1 token publik & data kontak bocor di response internal, T-2 QR sensitif di `/orders/scan`, T-3 visual/responsif belum diuji dengan token role, T-4 kontrak response belum diuji, T-5 sanitasi terpisah |
+| 15 Des | Paket W selesai: sketsa rekomendasi penataan cetak (engine shelf-packing 3 mode, gap potong diatur operator 0–10 cm, rotasi 90°) + snapshot layout di popup Selesai Print & `print_runs.layout_json`; migrasi `2026-12-21-01`; unit 150, E2E 157 |
 | 15 Des | Paket V selesai: operator/owner dapat restock & koreksi stok via Stok Bahan; validasi input koreksi; log koreksi arah/catatan; roll habis & offcut terkait; harga bahan tidak dikirim ke operator; E2E 154 |
 | 15 Des | Paket U selesai: endpoint bersama dibatasi — `/api/users` & `/api/settings` admin/owner; `/api/products`/`finishings` admin/owner; materials/offcuts/movements admin/owner/operator; `/api/upload` admin/owner; Surat Jalan advertising pakai `/api/public/settings`; E2E 147 |
 | 15 Des | Paket T3 selesai: `server/role-policy.js` menjadi sumber tunggal matriks field per role; sanitizeForRole & stripFinance mendelegasikan; unit 137 |
 | 15 Des | Paket T SELESAI: sanitizeForRole & stripFinance hapus semua token publik + kontak + finance; scan QR ACC/verify/customer/nota ditolak 403 non-manager; temuan T-6 `GET /api/customers(/:id)` dibatasi admin/owner; unit 134, E2E 143, skrip UI role 2 peran × 3 viewport lulus |
-| 16 Des | Status: seluruh paket (Tahap 0–V) selesai kecuali D5 & F5 (dicabut); Paket T–V **belum di-commit**; VM sudah di `a23ea6a` |
+| 16 Des | Status: seluruh paket (Tahap 0–W) selesai kecuali D5 & F5 (dicabut); Paket T–W **belum di-commit**; VM sudah di `58eba34` |
 
 | 15 Des | Keputusan pemilik untuk izin/sakit: staf menandai sendiri (tanpa approval), status **cuti** terpisah (enum + migrasi), lampiran **wajib untuk Sakit**, pengajuan **multi-hari**; staf dapat membatalkan tandanya untuk hari ini/mendatang |
 
@@ -494,6 +510,7 @@ Verifikasi tiap paket: `npm run check` → `npm test` → `npm run test:e2e` →
 | `check-attendance-realtime.mjs` | Uji realtime absensi tanpa refresh (tabel admin + panel divisi via SSE) |
 | `check-pqrs-ui.mjs` | Uji UI Paket P/Q/R/S (pusat kendali, kasir & kwitansi, audit/kalender, WA massal) |
 | `check-designer-operator-roles.mjs` | Audit API & UI peran desainer/operator (sanitasi token/finance, akses menu, 3 viewport) |
+| `check-print-layout-ui.mjs` | Uji UI sketsa penataan cetak (Fase 2 + popup Selesai Print, mobile) |
 | `make-demo-assets.ps1` | Aset demo |
 
 ### Checklist deploy AWS

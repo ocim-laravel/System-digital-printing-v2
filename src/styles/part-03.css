@@ -886,3 +886,20 @@ button.cc-stat:hover { border-color: var(--border-strong); transform: translateY
 @media (max-width: 720px) {
   .table .link-strong { display: inline-flex; align-items: center; min-height: 36px; }
 }
+
+/* Paket W — Pratinjau penataan cetak (SVG) */
+.print-layout { display: flex; flex-direction: column; gap: 8px; }
+.print-layout-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.print-layout-head strong { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.print-layout-canvas { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); padding: 6px; }
+.print-layout-svg { display: block; width: 100%; height: auto; max-height: 380px; }
+.print-layout.compact .print-layout-svg { max-height: 280px; }
+.print-layout-stats { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 11.5px; color: var(--muted); }
+.print-layout-stats b { color: var(--ink); }
+.print-layout-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11px; color: var(--muted); }
+.print-layout-legend-item { display: inline-flex; align-items: center; gap: 4px; }
+.print-layout-legend-item i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+.print-layout-complete { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--border-strong); }
+.group-builder .print-layout { margin-top: 10px; }
+.group-builder .group-layout-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+@media (max-width: 720px) { .group-builder .group-layout-controls { grid-template-columns: 1fr; } }

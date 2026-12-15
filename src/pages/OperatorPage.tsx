@@ -10,6 +10,8 @@ import type { Material, Offcut, Order, OrderItem, PrintGroup } from '../lib/type
 import { fmtDate, fmtDateTime, rp } from '../lib/format';
 import { useRealtime } from '../lib/realtime';
 import DivisionAttendance from '../components/DivisionAttendance';
+import PrintLayoutPreview from '../components/PrintLayoutPreview';
+import { buildPrintLayout, PRINT_LAYOUT_MODES, type PrintLayoutMode } from '../lib/printLayout';
 import {
   Badge, Button, Empty, Field, GroupStatusBadge, Modal, PageHeader, ErrorState, PageLoader, Section, Thumb,
 } from '../components/ui';
@@ -67,7 +69,10 @@ export default function OperatorPage() {
   const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState('');
   const [picked, setPicked] = useState<Record<number, number>>({});
-  const [groupForm, setGroupForm] = useState({ name: '', notes: '' });
+  const [groupForm, setGroupForm] = useState({ name: '', notes: '', material_id: '' });
+  const [layoutMode, setLayoutMode] = useState<PrintLayoutMode>('padat');
+  const [layoutGapCm, setLayoutGapCm] = useState('1');
+  const [layoutRotate, setLayoutRotate] = useState(true);
   const [materialFilter, setMaterialFilter] = useState('all');
   const [stockOpen, setStockOpen] = useState(false);
   const [stockTab, setStockTab] = useState<'roll' | 'offcut'>('roll');
@@ -133,6 +138,36 @@ export default function OperatorPage() {
   const widest = pickedList.length ? Math.max(...pickedList.map((item) => Number(item.gross_width_m))) : 0;
   const longest = pickedList.length ? Math.max(...pickedList.map((item) => Number(item.gross_height_m))) : 0;
 
+  const layoutMaterials = useMemo(
+    () => queue.materials.filter((m) => Number(m.remaining_length_m) > 0.01 || Number(m.active || 1) === 1),
+    [queue.materials],
+  );
+  const layoutMaterial = useMemo(() => {
+    if (groupForm.material_id) return layoutMaterials.find((m) => Number(m.id) === Number(groupForm.material_id)) || null;
+    if (!layoutMaterials.length) return null;
+    const fits = layoutMaterials.filter((m) => Number(m.width_m) >= widest - 0.001);
+    const sorted = (fits.length ? fits : layoutMaterials).slice().sort((a, b) => Number(a.width_m) - Number(b.width_m));
+    return sorted[0] || layoutMaterials[0];
+  }, [groupForm.material_id, layoutMaterials, widest]);
+  const layoutGapM = Math.min(0.1, Math.max(0, (Number(layoutGapCm) || 0) / 100));
+  const printLayout = useMemo(() => {
+    if (!pickedList.length) return null;
+    const width = Number(layoutMaterial?.width_m || Math.max(widest, 0.1) || 1);
+    return buildPrintLayout(
+      pickedList.map((item) => ({
+        id: Number(item.id),
+        name: item.name,
+        gross_width_m: Number(item.gross_width_m),
+        gross_height_m: Number(item.gross_height_m),
+        netto_m2: Number(item.netto_m2),
+        qty: Number(item.pick_qty),
+        order_id: Number(item.order_id),
+        no_nota: item.no_nota,
+      })),
+      { material_width_m: width, gap_m: layoutGapM, allow_rotate: layoutRotate, mode: layoutMode },
+    );
+  }, [pickedList, layoutMaterial, layoutGapM, layoutRotate, layoutMode, widest]);
+
   const toggleItem = (item: AvailableItem) => {
     const itemMaterial = item.material_type || 'Lainnya';
     if (pickedMaterial && pickedMaterial !== itemMaterial && picked[item.id] === undefined) {
@@ -168,12 +203,14 @@ export default function OperatorPage() {
         body: JSON.stringify({
           name: groupForm.name.trim(),
           notes: groupForm.notes || null,
+          material_id: layoutMaterial?.id || null,
+          layout: printLayout,
           items: pickedList.map((item) => ({ id: item.id, qty: item.pick_qty })),
         }),
       });
       toast.success('Grup cetak dibuat', `${pickedList.length} item digabung.`);
       setPicked({});
-      setGroupForm({ name: '', notes: '' });
+      setGroupForm({ name: '', notes: '', material_id: '' });
       setMaterialFilter('all');
       await loadAll();
       setPhase('cetak');
@@ -217,12 +254,15 @@ export default function OperatorPage() {
     const material = pickMaterialForGroup(group, maxGrossW);
     const usedWidth = material ? Math.min(Number(material.width_m), Math.max(maxGrossW, 0.5)) : maxGrossW;
     const netto = Number(group.netto_total_m2 || group.total_netto_m2 || 0);
-    const usedLength = usedWidth > 0 ? r2(netto / usedWidth) : 0;
+    const hasLayout = Boolean(group.layout?.used_length_m);
+    const usedLength = hasLayout
+      ? Number(group.layout?.used_length_m)
+      : (usedWidth > 0 ? r2(netto / usedWidth) : 0);
+    const layoutWidth = hasLayout ? Number(group.layout?.material_width_m || usedWidth) : usedWidth;
     setComplete(group);
     setCompleteForm({
       source: 'roll', material_id: String(material?.id || ''), offcut_id: '',
-      used_length_m: String(usedLength || ''), used_width_m: String(r2(usedWidth) || ''),
-      create_offcut: true, notes: '',
+      used_length_m: String(r2(usedLength) || ''), used_width_m: String(r2(layoutWidth) || ''), create_offcut: true, notes: '',
     });
   };
 
@@ -505,6 +545,29 @@ export default function OperatorPage() {
             <div className="card-head"><div><h3><Plus size={17} /> Grup Baru</h3><p>Gabungkan item terpilih.</p></div></div>
             <Field label="Nama grup" required><input className="input" value={groupForm.name} onChange={(e) => setGroupForm({ ...groupForm, name: e.target.value })} placeholder="Contoh: Banner Pak Budi + Backdrop" /></Field>
             <Field label="Catatan grup"><input className="input" value={groupForm.notes} onChange={(e) => setGroupForm({ ...groupForm, notes: e.target.value })} placeholder="Layout, urutan cetak, dll." /></Field>
+            <Field label="Bahan roll untuk grup" hint="Lebar roll dipakai untuk menghitung rekomendasi penataan.">
+              <select className="input" value={layoutMaterial ? String(layoutMaterial.id) : ''} onChange={(e) => setGroupForm({ ...groupForm, material_id: e.target.value })}>
+                {layoutMaterials.length === 0 && <option value="">— Belum ada roll aktif —</option>}
+                {layoutMaterials.map((m) => (
+                  <option key={m.id} value={m.id}>{m.code} — {m.type} — lebar {m.width_m}m — sisa {m.remaining_length_m}m</option>
+                ))}
+              </select>
+            </Field>
+            <div className="group-layout-controls">
+              <Field label="Gap potong (cm)" hint="0–10 cm; jarak antar kotak item.">
+                <input className="input" type="number" min={0} max={10} step={0.5} value={layoutGapCm} onChange={(e) => setLayoutGapCm(e.target.value)} />
+              </Field>
+              <Field label="Mode penataan">
+                <select className="input" value={layoutMode} onChange={(e) => setLayoutMode(e.target.value as PrintLayoutMode)}>
+                  {PRINT_LAYOUT_MODES.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
+                </select>
+              </Field>
+            </div>
+            <label className="wa-check-row">
+              <input type="checkbox" checked={layoutRotate} onChange={(e) => setLayoutRotate(e.target.checked)} />
+              <span>Izinkan rotasi 90° bila membuat penataan lebih hemat</span>
+            </label>
+            {printLayout ? <PrintLayoutPreview layout={printLayout} /> : <p className="muted small">Pilih item untuk melihat rekomendasi penataan.</p>}
             <div className="group-summary">
               <div><span>Item terpilih</span><b>{pickedList.length}</b></div>
               <div><span>Total qty</span><b>{pickedList.reduce((sum, item) => sum + item.pick_qty, 0)}</b></div>
@@ -696,6 +759,14 @@ export default function OperatorPage() {
             <Field label="Catatan produksi"><textarea className="input textarea" rows={2} value={completeForm.notes} onChange={(e) => setCompleteForm({ ...completeForm, notes: e.target.value })} /></Field>
 
             <div className="alert alert-teal"><TrendingUp size={17} /><p>Stok bahan akan otomatis berkurang sebesar panjang terpakai. Qty hasil cetak ditambahkan ke item order dan dikirim ke finishing.</p></div>
+            {complete.layout ? (
+              <div className="print-layout-complete">
+                <PrintLayoutPreview layout={complete.layout} compact />
+                <p className="muted small">Penataan di atas adalah rekomendasi yang dipilih dan disimpan saat grup dibuat (gap {Math.round(Number(complete.layout.gap_m || 0) * 100)} cm).</p>
+              </div>
+            ) : (
+              <p className="muted small">Grup ini dibuat sebelum fitur pratinjau penataan tersedia.</p>
+            )}
           </div>
         )}
       </Modal>
