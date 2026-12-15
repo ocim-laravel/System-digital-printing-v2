@@ -45,12 +45,16 @@ async function groupDetail(id) {
   return group;
 }
 
-async function materialData() {
+async function materialData(role = null) {
   const [materials, offcuts] = await Promise.all([
     query('SELECT *, ROUND(remaining_length_m*width_m,2) AS remaining_m2 FROM materials WHERE active=1 ORDER BY type, width_m'),
     query("SELECT o.*, m.code AS material_code, m.type AS material_type FROM offcuts o LEFT JOIN materials m ON m.id=o.material_id WHERE o.status='tersedia' ORDER BY o.created_at DESC"),
   ]);
-  return { materials, offcuts };
+  // Harga bahan (HPP) tidak dikirim ke operator.
+  const rows = role === 'operator_cetak'
+    ? materials.map((m) => { const copy = { ...m }; delete copy.price_per_m; return copy; })
+    : materials;
+  return { materials: rows, offcuts };
 }
 
 // ─── OPERATOR CETAK ────────────────────────────────────────────────────────
@@ -68,12 +72,12 @@ router.get('/operator/queue', auth, allow('operator_cetak', 'admin', 'owner'), a
       orders.push(clean);
     }
   }
-  const materials = await materialData();
+  const materials = await materialData(req.user.role);
   res.json({ orders, ...materials });
 }));
 
 // Daftar order versi operator: status diterima/belum, item, TIF, dan timeline cetak.
-router.get('/operator/orders', auth, allow('operator_cetak', 'admin', 'owner'), ah(async (_req, res) => {
+router.get('/operator/orders', auth, allow('operator_cetak', 'admin', 'owner'), ah(async (req, res) => {
   const rows = await query(
     `SELECT o.id, o.no_nota, o.status, o.priority, o.deadline, o.created_at, o.operator_id, o.design_status,
             c.name AS customer_name, c.company AS customer_company,
@@ -106,7 +110,7 @@ router.get('/operator/orders', auth, allow('operator_cetak', 'admin', 'owner'), 
       files_downloaded: items.filter((item) => item.tiff_downloaded_at).length,
     });
   }
-  res.json({ orders, ...(await materialData()) });
+  res.json({ orders, ...(await materialData(req.user.role)) });
 }));
 
 router.get('/operator/orders/:id', auth, allow('operator_cetak', 'admin', 'owner'), ah(async (req, res) => {
@@ -192,7 +196,7 @@ router.post('/operator/orders/:orderId/download-zip', auth, allow('operator_ceta
   res.send(zip);
 }));
 
-router.get('/operator/available', auth, allow('operator_cetak', 'admin', 'owner'), ah(async (_req, res) => {
+router.get('/operator/available', auth, allow('operator_cetak', 'admin', 'owner'), ah(async (req, res) => {
   const items = await query(
     `SELECT i.*, o.id AS order_id, o.no_nota, o.status AS order_status, o.deadline, o.priority,
             c.name AS customer_name, c.company AS customer_company,
@@ -215,7 +219,7 @@ router.get('/operator/available', auth, allow('operator_cetak', 'admin', 'owner'
     item.gross_m2 = round2(grossW * grossH);
     item.remaining_qty = Math.max(0, Number(item.qty) - Number(item.printed_qty));
   }
-  const materials = await materialData();
+  const materials = await materialData(req.user.role);
   res.json({ items, ...materials });
 }));
 

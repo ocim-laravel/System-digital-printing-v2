@@ -42,6 +42,7 @@
 | S - WA Massal & Delivery Report | YA | YA | YA **selesai** (kirim massal terjadwal, laporan kirim, auto-reply, template live chat) |
 | T - Audit & penguatan role desainer/operator | YA | YA | YA **selesai** (sanitasi token/finance, scan QR dibatasi, customers admin/owner, uji peran UI 3 viewport) |
 | U - Hardening endpoint bersama role produksi/advertising | YA | YA | YA **selesai** (users/settings/katalog/bahan/upload dibatasi) |
+| V - Perbaikan alur stok bahan role operator | YA | YA | YA **selesai** (restock operator/owner, validasi koreksi, log arah & catatan, roll habis, offcut terkait, tanpa harga) |
 
 - **Audit UI/UX UI baru (15 Des 2026)**: `/reports` (filter pelanggan aktif), `/billing` (bilah pilih nota + Nota Gabungan + peringatan lintas pelanggan) diperiksa di desktop 1440, tablet 820, mobile 390.
   - Ditemukan & diperbaiki: kontrol filter laporan (input pencarian 17px, select & tombol 29px) dan tombol bilah nota (29px) terlalu kecil untuk sentuhan di tablet — kini ≥36px (input 32px dalam kotak 40px) pada `max-width: 1024px`.
@@ -309,6 +310,20 @@ Verifikasi: `check` ✅ · unit 78/78 ✅ · E2E 75/75 ✅ · visual 24/24 ✅ �
 
 **Verifikasi:** `npm run check` ✅ · `npm test` **137/137** ✅ · `npm run test:e2e` **147/147** ✅ (+4 kasus Paket U) · `npm run build` ✅ · `check-designer-operator-roles.mjs` ✅ (+ pemeriksaan akses users/settings/katalog/bahan/upload & advertising public settings).
 
+
+### V — Perbaikan alur stok bahan role operator (SELESAI 15 Des 2026)
+
+**Temuan audit role operator (stok bahan):** (1) operator tidak bisa restock dari UI karena tombol Restock di `StockPage` hanya `admin/super_admin` padahal API mengizinkan operator; (2) input koreksi kosong mengirim `0` dan menonaktifkan roll; (3) owner ditolak API restock/PUT bahan; (4) roll habis (`active=0`) tidak muncul di modal koreksi operator; (5) log koreksi tanpa arah (+/−) & catatan; (6) offcut baru tidak terkait roll & edit offcut tanpa movement; (7) `price_per_m` ikut terkirim ke operator; (8) tombol Koreksi Stok tersembunyi di tab 3 tanpa penjelasan di menu Stok Bahan.
+
+**Perbaikan:**
+- **Izin stok**: `POST /materials/:id/restock`, `PUT /materials/:id`, `POST/PUT /offcuts` → `admin`, **`owner`**, `operator_cetak` (master bahan `POST /materials` = admin/owner).
+- **UI Stok Bahan**: tombol **Restock** tampil untuk operator (dan owner); **Tambah Bahan** hanya admin/owner; banner petunjuk untuk operator; `Restock` mencatat catatan + audit.
+- **Modal Koreksi Stok Operator**: memakai seluruh bahan (termasuk roll **HABIS/nonaktif**, restock mengaktifkan kembali), field **Catatan koreksi** untuk roll, **validasi** angka ≥ 0 (input kosong/NaN ditolak tanpa mengubah stok), pilihan **bahan roll asal** untuk offcut baru.
+- **Server validasi & log**: `PUT /materials/:id` & `PUT /offcuts/:id` memvalidasi angka; movement koreksi mencatat teks arah & selisih (`3m → 10m (+7m)`) + catatan operator; edit offcut mencatat `material_movements`; harga `price_per_m` dihapus dari response `/api/materials` & payload `/api/operator/*` untuk operator.
+- Test: E2E +7 kasus (**154 total**) & `check-designer-operator-roles.mjs` (+11 pemeriksaan UI/API stok operator).
+
+**Verifikasi:** `npm run check` ✅ · `npm test` **137/137** ✅ · `npm run test:e2e` **154/154** ✅ · `npm run build` ✅ · `check-designer-operator-roles.mjs` ✅ (restock, validasi koreksi, roll habis, offcut, tanpa harga).
+
 - **Verifikasi akhir**: `npm run check` ✅ · `npm test` **37/37** ✅ · `npm run test:e2e` **35/35** ✅ · `npm run build` ✅ (bundel utama 2.232 kB → ±77 kB) · visual terang 21/21 ✅ · visual gelap 19/19 ✅ · tab WhatsApp 3/3 ✅.
 
 > Perbarui tabel ini setiap paket berubah status. Riwayat lengkap ada di §3.
@@ -369,10 +384,11 @@ Verifikasi: `check` ✅ · unit 78/78 ✅ · E2E 75/75 ✅ · visual 24/24 ✅ �
 | 16 Des | Paket S SELESAI: WA massal terjadwal, delivery report, balasan otomatis, pilih template di live chat |
 | 16 Des | Audit rencana: dokumen dirapikan (basis sinkron `944588b`, status VM, jumlah rute/tabel, Fase B sebagian) + skrip `deploy/backup.sh` (DB + uploads) |
 | 15 Des | Paket T dicatat dari audit role desainer/operator: T-1 token publik & data kontak bocor di response internal, T-2 QR sensitif di `/orders/scan`, T-3 visual/responsif belum diuji dengan token role, T-4 kontrak response belum diuji, T-5 sanitasi terpisah |
+| 15 Des | Paket V selesai: operator/owner dapat restock & koreksi stok via Stok Bahan; validasi input koreksi; log koreksi arah/catatan; roll habis & offcut terkait; harga bahan tidak dikirim ke operator; E2E 154 |
 | 15 Des | Paket U selesai: endpoint bersama dibatasi — `/api/users` & `/api/settings` admin/owner; `/api/products`/`finishings` admin/owner; materials/offcuts/movements admin/owner/operator; `/api/upload` admin/owner; Surat Jalan advertising pakai `/api/public/settings`; E2E 147 |
 | 15 Des | Paket T3 selesai: `server/role-policy.js` menjadi sumber tunggal matriks field per role; sanitizeForRole & stripFinance mendelegasikan; unit 137 |
 | 15 Des | Paket T SELESAI: sanitizeForRole & stripFinance hapus semua token publik + kontak + finance; scan QR ACC/verify/customer/nota ditolak 403 non-manager; temuan T-6 `GET /api/customers(/:id)` dibatasi admin/owner; unit 134, E2E 143, skrip UI role 2 peran × 3 viewport lulus |
-| 16 Des | Status: seluruh paket (Tahap 0–U) selesai kecuali D5 & F5 (dicabut); Paket T & U **belum di-commit**; VM sudah di `1f820fa` |
+| 16 Des | Status: seluruh paket (Tahap 0–V) selesai kecuali D5 & F5 (dicabut); Paket T–V **belum di-commit**; VM sudah di `a23ea6a` |
 
 | 15 Des | Keputusan pemilik untuk izin/sakit: staf menandai sendiri (tanpa approval), status **cuti** terpisah (enum + migrasi), lampiran **wajib untuk Sakit**, pengajuan **multi-hari**; staf dapat membatalkan tandanya untuk hari ini/mendatang |
 

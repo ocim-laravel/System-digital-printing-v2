@@ -61,6 +61,9 @@ try {
   report(opOrders.status === 200 && Array.isArray(opOrders.data?.orders), 'operator dapat membaca daftar order produksi', `${opOrders.data?.orders?.length} order`);
   const opMaterials = await apiReq(operator.token, 'GET', '/api/materials');
   report(opMaterials.status === 200, 'operator tetap dapat membaca bahan produksi');
+  report((opMaterials.data?.materials || []).every((m) => m.price_per_m === undefined), 'operator tidak menerima harga bahan (price_per_m)');
+  const opOrdersData = await apiReq(operator.token, 'GET', '/api/operator/orders');
+  report((opOrdersData.data?.materials || []).every((m) => m.price_per_m === undefined), 'payload operator/orders tanpa harga bahan');
   const adv = await loginRaw('advertising@reffo.id', 'advertising123');
   const advPublic = await apiReq(adv.token, 'GET', '/api/public/settings');
   const advSettings = await apiReq(adv.token, 'GET', '/api/settings');
@@ -161,6 +164,41 @@ try {
         report(/Operator Cetak/i.test(text), 'UI operator: halaman Operator Cetak terbuka');
         report(/Terima Order/i.test(text) && /Proses Print/i.test(text), 'UI operator: fase produksi tampil');
         report(/Kehadiran Divisi/i.test(text), 'UI operator: panel Kehadiran Divisi tampil');
+        // Alur stok: Stok Bahan operator bisa restock (bukan tambah master) & koreksi stok bisa dibuka.
+        const stockPage = await ctx.newPage();
+        await stockPage.goto(`${BASE}/stock`, { waitUntil: 'networkidle' });
+        await stockPage.waitForTimeout(1000);
+        const stockText = await stockPage.locator('body').innerText();
+        const restockBtn = stockPage.getByRole('button', { name: /^Restock$/i }).first();
+        report(/Stok Bahan/i.test(stockText) && /menambah stok roll/i.test(stockText), 'UI operator: halaman Stok Bahan memberi petunjuk restock');
+        report(await restockBtn.isVisible().catch(() => false), 'UI operator: tombol Restock tampil di Stok Bahan');
+        report(!/Tambah Bahan/i.test(stockText), 'UI operator: tombol Tambah Bahan (master) tidak tampil');
+        if (await restockBtn.isVisible().catch(() => false)) {
+          await restockBtn.click();
+          await stockPage.waitForTimeout(400);
+          report(await stockPage.locator('.modal-dialog, .modal').filter({ hasText: /Tambah Stok/i }).first().isVisible().catch(() => false), 'UI operator: modal Tambah Stok terbuka');
+          await stockPage.keyboard.press('Escape');
+        }
+        // Modal Koreksi Stok di Operator Cetak: validasi input kosong.
+        await page.getByRole('button', { name: /Proses Print/i }).first().click();
+        await page.waitForTimeout(500);
+        const koreksiBtn = page.getByRole('button', { name: /Koreksi Stok/i }).first();
+        if (await koreksiBtn.isVisible().catch(() => false)) {
+          await koreksiBtn.click();
+          await page.waitForTimeout(400);
+          const kModal = page.locator('.modal-dialog, .modal').filter({ hasText: /Koreksi Stok Bahan/i }).first();
+          report(await kModal.isVisible(), 'UI operator: modal Koreksi Stok Bahan terbuka');
+          const remInput = kModal.locator('input[type="number"]').first();
+          await remInput.fill('');
+          await kModal.getByRole('button', { name: /Simpan Stok/i }).click();
+          await page.waitForTimeout(500);
+          report(await page.getByText(/Sisa panjang aktual tidak valid/i).first().isVisible().catch(() => false), 'validasi sisa kosong ditolak (tidak menghapus stok)');
+          report(/Catatan koreksi/i.test(await kModal.innerText()), 'field catatan koreksi tersedia');
+          await kModal.getByRole('button', { name: /Batal/i }).first().click();
+        } else {
+          report(true, 'tombol Koreksi Stok tidak tampil karena tidak ada grup proses (dilewati)');
+        }
+        await stockPage.close();
       }
       report(!overflow, `UI operator /operator tanpa overflow (${vp.name})`);
       await page.goto(`${BASE}/design`, { waitUntil: 'networkidle' });

@@ -58,14 +58,16 @@ export default function StockPage() {
   useEffect(() => { load(); }, [load]);
   useRealtime(() => load(), [load]);
 
-  const isAdmin = ['admin', 'super_admin'].includes(user?.role || '');
+  const role = user?.role || '';
+  const canManageMaster = ['admin', 'super_admin', 'owner'].includes(role);
+  const canRestock = ['admin', 'super_admin', 'owner', 'operator_cetak'].includes(role);
 
   const stats = useMemo(() => ({
     rolls: materials.filter((m) => m.active && Number(m.remaining_length_m) > 0.01).length,
     area: materials.reduce((sum, m) => sum + Number(m.remaining_m2 || Number(m.remaining_length_m) * Number(m.width_m)), 0),
     low: materials.filter((m) => m.active && Number(m.remaining_length_m) <= 5).length,
     offcuts: offcuts.filter((o) => o.status === 'tersedia').length,
-    value: materials.reduce((sum, m) => sum + Number(m.remaining_length_m) * Number(m.price_per_m), 0),
+    value: materials.reduce((sum, m) => sum + Number(m.remaining_length_m) * Number(m.price_per_m || 0), 0),
   }), [materials, offcuts]);
 
   const filteredMaterials = materials.filter((m) => {
@@ -121,9 +123,19 @@ export default function StockPage() {
         subtitle="Roll bahan, sisa potongan (offcut), dan riwayat pergerakan stok."
         actions={<>
           <Button variant="secondary" icon={<RefreshCw size={16} />} onClick={load}>Muat ulang</Button>
-          {isAdmin && <Button icon={<PackagePlus size={16} />} onClick={() => setAddOpen(true)}>Tambah Bahan</Button>}
+          {canManageMaster && <Button icon={<PackagePlus size={16} />} onClick={() => setAddOpen(true)}>Tambah Bahan</Button>}
         </>}
       />
+
+      {role === 'operator_cetak' && (
+        <div className="alert alert-blue">
+          <Boxes size={17} />
+          <span>
+            Sebagai operator Anda dapat menambah stok roll (<b>Restock</b>) dan mengoreksi sisa fisik bahan.
+            Koreksi sisa fisik &amp; bahan sisa juga tersedia di menu <b>Operator Cetak → Proses Print → Koreksi Stok</b>.
+          </span>
+        </div>
+      )}
 
       <div className="stat-grid">
         <div className="stat-card stat-teal"><div className="stat-icon"><Boxes size={20} /></div><div className="stat-body"><span className="stat-label">Roll aktif</span><strong className="stat-value">{stats.rolls}</strong><span className="stat-sub">{materials.length} bahan terdaftar</span></div></div>
@@ -170,7 +182,7 @@ export default function StockPage() {
                     <div className="stock-bar"><div style={{ width: `${Math.max(2, percent)}%` }} /></div>
                     <div className="material-foot">
                       <span>{percent.toFixed(0)}% dari {material.initial_length_m} m</span>
-                      {isAdmin && <Button size="sm" variant="soft" icon={<ArrowDownToLine size={13} />} onClick={() => { setRestock(material); setRestockForm({ length_m: '', note: '' }); }}>Restock</Button>}
+                      {canRestock && <Button size="sm" variant="soft" icon={<ArrowDownToLine size={13} />} onClick={() => { setRestock(material); setRestockForm({ length_m: '', note: '' }); }}>Restock</Button>}
                     </div>
                   </article>
                 );

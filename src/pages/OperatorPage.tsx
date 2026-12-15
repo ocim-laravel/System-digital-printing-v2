@@ -71,7 +71,8 @@ export default function OperatorPage() {
   const [materialFilter, setMaterialFilter] = useState('all');
   const [stockOpen, setStockOpen] = useState(false);
   const [stockTab, setStockTab] = useState<'roll' | 'offcut'>('roll');
-  const [stockForm, setStockForm] = useState({ material_id: '', remaining_length_m: '', offcut_id: '', width_m: '', length_m: '', note: '' });
+  const [stockForm, setStockForm] = useState({ material_id: '', offcut_material_id: '', remaining_length_m: '', offcut_id: '', width_m: '', length_m: '', note: '' });
+  const [allMaterials, setAllMaterials] = useState<Material[]>([]);
   const [stockSaving, setStockSaving] = useState(false);
   const [complete, setComplete] = useState<PrintGroup | null>(null);
   const [completeForm, setCompleteForm] = useState({
@@ -86,14 +87,16 @@ export default function OperatorPage() {
   const loadAll = useCallback(async () => {
     setLoadError('');
     try {
-      const [q, a, g] = await Promise.all([
+      const [q, a, g, m] = await Promise.all([
         api<QueueData>('/api/operator/orders'),
         api<AvailableData>('/api/operator/available'),
         api<GroupsData>('/api/operator/groups'),
+        api<{ materials: Material[] }>('/api/materials').catch(() => ({ materials: [] as Material[] })),
       ]);
       setQueue(q);
       setAvailable(a);
       setGroups(g.groups);
+      setAllMaterials(m.materials || []);
     } catch (error) {
       setLoadError((error as Error).message);
       toast.error('Gagal memuat data operator', (error as Error).message);
@@ -266,20 +269,37 @@ export default function OperatorPage() {
   const availableOffcuts = queue.offcuts.filter((o) => o.status === 'tersedia');
 
   const openStock = () => {
-    const material = rollMaterials[0];
+    const material = rollMaterials[0] || allMaterials.find((m) => Number(m.active || 1) === 1) || allMaterials[0];
     setStockTab('roll');
-    setStockForm({ material_id: material ? String(material.id) : '', remaining_length_m: material ? String(material.remaining_length_m) : '', offcut_id: '', width_m: '', length_m: '', note: '' });
+    setStockForm({
+      material_id: material ? String(material.id) : '',
+      offcut_material_id: '',
+      remaining_length_m: material ? String(material.remaining_length_m) : '',
+      offcut_id: '', width_m: '', length_m: '', note: '',
+    });
     setStockOpen(true);
   };
 
   const submitStock = async () => {
+    if (stockTab === 'roll') {
+      if (!stockForm.material_id) return toast.warning('Pilih bahan roll');
+      const remaining = Number(stockForm.remaining_length_m);
+      if (stockForm.remaining_length_m === '' || !Number.isFinite(remaining) || remaining < 0) {
+        return toast.warning('Sisa panjang aktual tidak valid', 'Isi angka ≥ 0 (contoh 0 untuk roll habis).');
+      }
+    } else {
+      const width = Number(stockForm.width_m);
+      const length = Number(stockForm.length_m);
+      if (!Number.isFinite(width) || !Number.isFinite(length) || width <= 0 || length <= 0) {
+        return toast.warning('Lebar dan panjang bahan sisa wajib diisi', 'Harus berupa angka lebih dari 0.');
+      }
+    }
     setStockSaving(true);
     try {
       if (stockTab === 'roll') {
-        if (!stockForm.material_id) return toast.warning('Pilih bahan roll');
         await api(`/api/materials/${stockForm.material_id}`, {
           method: 'PUT',
-          body: JSON.stringify({ remaining_length_m: Number(stockForm.remaining_length_m) }),
+          body: JSON.stringify({ remaining_length_m: Number(stockForm.remaining_length_m), note: stockForm.note }),
         });
         toast.success('Sisa stok dikoreksi', 'Stok bahan berhasil diperbarui.');
       } else if (stockForm.offcut_id) {
@@ -291,7 +311,10 @@ export default function OperatorPage() {
       } else {
         await api('/api/offcuts', {
           method: 'POST',
-          body: JSON.stringify({ width_m: Number(stockForm.width_m), length_m: Number(stockForm.length_m), note: stockForm.note, material_id: null }),
+          body: JSON.stringify({
+            width_m: Number(stockForm.width_m), length_m: Number(stockForm.length_m), note: stockForm.note,
+            material_id: stockForm.offcut_material_id ? Number(stockForm.offcut_material_id) : null,
+          }),
         });
         toast.success('Bahan sisa ditambahkan', 'Offcut baru tercatat sebagai tersedia.');
       }
@@ -740,15 +763,22 @@ export default function OperatorPage() {
             <>
               <Field label="Bahan roll" required>
                 <select className="input" value={stockForm.material_id} onChange={(e) => {
-                  const material = queue.materials.find((m) => m.id === Number(e.target.value));
+                  const material = (allMaterials.length ? allMaterials : queue.materials).find((m) => m.id === Number(e.target.value));
                   setStockForm({ ...stockForm, material_id: e.target.value, remaining_length_m: material ? String(material.remaining_length_m) : '' });
                 }}>
                   <option value="">— Pilih bahan —</option>
-                  {queue.materials.map((m) => <option key={m.id} value={m.id}>{m.code} • {m.type} • lebar {m.width_m}m • sisa {m.remaining_length_m}m</option>)}
+                  {(allMaterials.length ? allMaterials : queue.materials).map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.code} — {m.type} — lebar {m.width_m}m — {Number(m.remaining_length_m) > 0.01 ? 'sisa ' + m.remaining_length_m + 'm' : 'HABIS'} {Number(m.active || 1) === 0 ? '(nonaktif)' : ''}
+                    </option>
+                  ))}
                 </select>
               </Field>
               <Field label="Sisa panjang aktual (m)" required hint="Masukkan hasil hitung fisik, bukan pengurangan otomatis.">
                 <input className="input" type="number" min="0" step="0.01" value={stockForm.remaining_length_m} onChange={(e) => setStockForm({ ...stockForm, remaining_length_m: e.target.value })} />
+              </Field>
+              <Field label="Catatan koreksi" hint="Opsional — alasan koreksi sisa fisik (contoh: sisa potongan, salah hitung).">
+                <input className="input" value={stockForm.note} onChange={(e) => setStockForm({ ...stockForm, note: e.target.value })} placeholder="Catatan koreksi..." />
               </Field>
             </>
           ) : (
@@ -760,6 +790,14 @@ export default function OperatorPage() {
                 }}>
                   <option value="">— Buat bahan sisa baru —</option>
                   {availableOffcuts.map((o) => <option key={o.id} value={o.id}>{o.code} • {o.width_m} × {o.length_m} m{o.material_code ? ` • ${o.material_code}` : ''}</option>)}
+                </select>
+              </Field>
+              <Field label="Bahan roll asal (opsional)" hint="Kaitkan offcut baru dengan roll asalnya agar riwayat stok lengkap.">
+                <select className="input" value={stockForm.offcut_material_id} onChange={(e) => setStockForm({ ...stockForm, offcut_material_id: e.target.value })}>
+                  <option value="">— Tanpa roll asal —</option>
+                  {(allMaterials.length ? allMaterials : queue.materials).map((m) => (
+                    <option key={m.id} value={m.id}>{m.code} — {m.type}</option>
+                  ))}
                 </select>
               </Field>
               <div className="form-grid g-2">

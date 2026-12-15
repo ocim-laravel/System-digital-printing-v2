@@ -522,15 +522,19 @@ app.put('/api/finishings/:id', auth, allow('admin'), ah(async (req, res) => {
 }));
 
 // ── MATERIALS & OFFCUTS ─────────────────────────────────────────────────────
-app.get('/api/materials', auth, allow('admin', 'owner', 'operator_cetak'), ah(async (_req, res) => {
+app.get('/api/materials', auth, allow('admin', 'owner', 'operator_cetak'), ah(async (req, res) => {
   const [materials, offcuts] = await Promise.all([
     query('SELECT *, ROUND(remaining_length_m*width_m,2) AS remaining_m2 FROM materials ORDER BY active DESC, type, width_m'),
     query('SELECT o.*, m.code AS material_code FROM offcuts o LEFT JOIN materials m ON m.id=o.material_id ORDER BY o.status, o.created_at DESC'),
   ]);
-  res.json({ materials, offcuts });
+  // Harga bahan (HPP) hanya untuk admin/owner/super_admin.
+  const rows = req.user.role === 'operator_cetak'
+    ? materials.map((m) => { const copy = { ...m }; delete copy.price_per_m; return copy; })
+    : materials;
+  res.json({ materials: rows, offcuts });
 }));
 
-app.post('/api/materials', auth, allow('admin'), ah(async (req, res) => {
+app.post('/api/materials', auth, allow('admin', 'owner'), ah(async (req, res) => {
   const b = req.body || {};
   if (!b.code || !b.name || !b.width_m) return res.status(400).json({ error: 'Kode, nama, dan lebar bahan wajib diisi.' });
   const result = await query(
@@ -544,40 +548,58 @@ app.post('/api/materials', auth, allow('admin'), ah(async (req, res) => {
   res.status(201).json({ material: await one('SELECT * FROM materials WHERE id=?', [result.insertId]) });
 }));
 
-app.post('/api/materials/:id/restock', auth, allow('admin', 'operator_cetak'), ah(async (req, res) => {
+app.post('/api/materials/:id/restock', auth, allow('admin', 'owner', 'operator_cetak'), ah(async (req, res) => {
   const id = Number(req.params.id);
   const material = await one('SELECT * FROM materials WHERE id=?', [id]);
   if (!material) return res.status(404).json({ error: 'Bahan tidak ditemukan.' });
-  const length = num(req.body?.length_m);
-  if (length <= 0) return res.status(400).json({ error: 'Panjang penambahan harus lebih dari 0.' });
+  const length = Number(req.body?.length_m);
+  if (!Number.isFinite(length) || length <= 0) return res.status(400).json({ error: 'Panjang penambahan harus berupa angka lebih dari 0.' });
+  const note = String(req.body?.note || '').trim().slice(0, 200) || 'Penambahan stok';
   await query('UPDATE materials SET remaining_length_m=remaining_length_m+?, active=1 WHERE id=?', [length, id]);
   await query('INSERT INTO material_movements (material_id,type,length_m,width_m,area_m2,ref_type,note,created_by) VALUES (?,?,?,?,?,?,?,?)', [
-    id, 'masuk', length, material.width_m, round2(length * material.width_m), 'restock', req.body?.note || 'Penambahan stok', req.user.id,
+    id, 'masuk', length, material.width_m, round2(length * Number(material.width_m)), 'restock', note, req.user.id,
   ]);
-  await audit(req, 'restock_bahan', 'materials', id, `+${length}m`);
+  await audit(req, 'restock_bahan', 'materials', id, `${material.code} +${length}m${note ? ` - ${note}` : ''}`);
   res.json({ material: await one('SELECT * FROM materials WHERE id=?', [id]) });
 }));
 
-app.put('/api/materials/:id', auth, allow('admin', 'operator_cetak'), ah(async (req, res) => {
+app.put('/api/materials/:id', auth, allow('admin', 'owner', 'operator_cetak'), ah(async (req, res) => {
   const id = Number(req.params.id);
   const target = await one('SELECT * FROM materials WHERE id=?', [id]);
   if (!target) return res.status(404).json({ error: 'Bahan tidak ditemukan.' });
   const b = req.body || {};
-  // Operator hanya boleh mengoreksi sisa stok fisik, bukan data master bahan.
+  // Operator hanya boleh mengkoreksi sisa stok fisik, bukan data master bahan.
   if (req.user.role === 'operator_cetak') {
-    const remaining = b.remaining_length_m !== undefined ? Math.max(0, num(b.remaining_length_m)) : Number(target.remaining_length_m);
+    if (b.remaining_length_m !== undefined) {
+      if (b.remaining_length_m === '' || !Number.isFinite(Number(b.remaining_length_m)) || Number(b.remaining_length_m) < 0) {
+        return res.status(400).json({ error: 'Sisa panjang aktual harus berupa angka ≥ 0.' });
+      }
+    }
+    const remaining = b.remaining_length_m !== undefined ? Math.round(Number(b.remaining_length_m) * 100) / 100 : Number(target.remaining_length_m);
+    if (!Number.isFinite(remaining) || remaining < 0) return res.status(400).json({ error: 'Sisa panjang aktual tidak valid.' });
+    const oldRemaining = Number(target.remaining_length_m || 0);
+    const delta = round2(remaining - oldRemaining);
+    const noteText = String(b.note || '').trim().slice(0, 160);
     await query('UPDATE materials SET remaining_length_m=?,active=? WHERE id=?', [remaining, remaining > 0.01 ? 1 : 0, id]);
     await query('INSERT INTO material_movements (material_id,type,length_m,width_m,area_m2,ref_type,note,created_by) VALUES (?,?,?,?,?,?,?,?)', [
-      id, 'koreksi', Math.abs(remaining - Number(target.remaining_length_m)), target.width_m,
-      round2(Math.abs(remaining - Number(target.remaining_length_m)) * Number(target.width_m)), 'koreksi', 'Koreksi sisa stok oleh operator', req.user.id,
+      id, 'koreksi', Math.abs(delta), target.width_m,
+      round2(Math.abs(delta) * Number(target.width_m)), 'koreksi',
+      `Koreksi operator: ${oldRemaining}m → ${remaining}m (${delta >= 0 ? '+' : ''}${delta}m)${noteText ? ` - ${noteText}` : ''}`,
+      req.user.id,
     ]);
-    await audit(req, 'koreksi_stok', 'materials', id, `${target.code} → ${remaining}m`);
+    await audit(req, 'koreksi_stok', 'materials', id, `${target.code} ${oldRemaining}m → ${remaining}m${noteText ? ` - ${noteText}` : ''}`);
     return res.json({ material: await one('SELECT * FROM materials WHERE id=?', [id]) });
   }
+  if (b.remaining_length_m !== undefined) {
+    if (b.remaining_length_m === '' || !Number.isFinite(Number(b.remaining_length_m)) || Number(b.remaining_length_m) < 0) {
+      return res.status(400).json({ error: 'Sisa panjang aktual harus berupa angka ≥ 0.' });
+    }
+  }
+  const nextRemaining = b.remaining_length_m !== undefined ? Number(b.remaining_length_m) : Number(target.remaining_length_m);
   await query('UPDATE materials SET code=?,name=?,type=?,width_m=?,remaining_length_m=?,price_per_m=?,active=? WHERE id=?', [
     b.code ?? target.code, b.name ?? target.name, b.type ?? target.type,
     b.width_m !== undefined ? num(b.width_m) : target.width_m,
-    b.remaining_length_m !== undefined ? num(b.remaining_length_m) : target.remaining_length_m,
+    nextRemaining,
     b.price_per_m !== undefined ? num(b.price_per_m) : target.price_per_m,
     b.active !== undefined ? (b.active ? 1 : 0) : target.active, id,
   ]);
@@ -599,7 +621,7 @@ app.get('/api/offcuts', auth, allow('admin', 'owner', 'operator_cetak'), ah(asyn
 }));
 
 // Operator boleh menambah/mengoreksi bahan sisa secara manual.
-app.post('/api/offcuts', auth, allow('admin', 'operator_cetak'), ah(async (req, res) => {
+app.post('/api/offcuts', auth, allow('admin', 'owner', 'operator_cetak'), ah(async (req, res) => {
   const b = req.body || {};
   const material = b.material_id ? await one('SELECT * FROM materials WHERE id=?', [Number(b.material_id)]) : null;
   const width = num(b.width_m);
@@ -617,21 +639,35 @@ app.post('/api/offcuts', auth, allow('admin', 'operator_cetak'), ah(async (req, 
   res.status(201).json({ offcut: await one('SELECT * FROM offcuts WHERE id=?', [result.insertId]) });
 }));
 
-app.put('/api/offcuts/:id', auth, allow('admin', 'operator_cetak'), ah(async (req, res) => {
+app.put('/api/offcuts/:id', auth, allow('admin', 'owner', 'operator_cetak'), ah(async (req, res) => {
   const id = Number(req.params.id);
   const target = await one('SELECT * FROM offcuts WHERE id=?', [id]);
   if (!target) return res.status(404).json({ error: 'Bahan sisa tidak ditemukan.' });
   const b = req.body || {};
+  const nextWidth = b.width_m !== undefined ? Math.max(0, Number(b.width_m)) : Number(target.width_m);
+  const nextLength = b.length_m !== undefined ? Math.max(0, Number(b.length_m)) : Number(target.length_m);
+  if (!Number.isFinite(nextWidth) || !Number.isFinite(nextLength) || nextWidth <= 0 || nextLength <= 0) {
+    return res.status(400).json({ error: 'Lebar dan panjang offcut harus berupa angka lebih dari 0.' });
+  }
+  const nextMaterialId = b.material_id !== undefined ? Number(b.material_id) || null : target.material_id;
+  const nextStatus = b.status === 'terpakai' ? 'terpakai' : b.status === 'tersedia' ? 'tersedia' : target.status;
   await query('UPDATE offcuts SET material_id=?,type=?,width_m=?,length_m=?,status=?,note=? WHERE id=?', [
-    b.material_id !== undefined ? Number(b.material_id) || null : target.material_id,
+    nextMaterialId,
     b.type ?? target.type,
-    b.width_m !== undefined ? Math.max(0, num(b.width_m)) : target.width_m,
-    b.length_m !== undefined ? Math.max(0, num(b.length_m)) : target.length_m,
-    b.status === 'terpakai' ? 'terpakai' : b.status === 'tersedia' ? 'tersedia' : target.status,
+    nextWidth,
+    nextLength,
+    nextStatus,
     b.note !== undefined ? String(b.note || '').slice(0, 255) : target.note,
     id,
   ]);
-  await audit(req, 'update_offcut', 'offcuts', id, `${target.code} • ${b.width_m ?? target.width_m}x${b.length_m ?? target.length_m}m`);
+  if (nextWidth !== Number(target.width_m) || nextLength !== Number(target.length_m) || nextMaterialId !== target.material_id) {
+    await query('INSERT INTO material_movements (material_id,offcut_id,type,length_m,width_m,area_m2,ref_type,note,created_by) VALUES (?,?,?,?,?,?,?,?,?)', [
+      nextMaterialId, id, 'koreksi', Math.abs(nextLength - Number(target.length_m)), nextWidth,
+      round2(nextWidth * nextLength), 'koreksi',
+      `Koreksi offcut ${target.code}: ${target.width_m}x${target.length_m}m → ${nextWidth}x${nextLength}m`, req.user.id,
+    ]);
+  }
+  await audit(req, 'update_offcut', 'offcuts', id, `${target.code} → ${nextWidth}x${nextLength}m`);
   res.json({ offcut: await one('SELECT * FROM offcuts WHERE id=?', [id]) });
 }));
 

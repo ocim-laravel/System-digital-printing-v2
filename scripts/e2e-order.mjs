@@ -733,6 +733,40 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     expect(uDesUpload.status === 403 && uOpUpload.status === 403 && uAdminCatalog.status === 200,
       '24d. Upload umum hanya admin/owner; katalog admin tetap jalan', `des=${uDesUpload.status} op=${uOpUpload.status} admin=${uAdminCatalog.status}`);
 
+    // 25. Paket V: alur stok bahan role operator
+    const vMaterialsAdmin = await req('/api/materials', { token: admin });
+    const vMaterialsOp = await req('/api/materials', { token: operator });
+    const vFirst = vMaterialsAdmin.data?.materials?.[0];
+    expect(vMaterialsAdmin.status === 200 && vMaterialsOp.status === 200 && Boolean(vFirst)
+      && vMaterialsAdmin.data.materials.some((m) => m.price_per_m !== undefined)
+      && vMaterialsOp.data.materials.every((m) => m.price_per_m === undefined),
+      '25a. Operator boleh baca bahan tanpa harga per meter', `op=${vMaterialsOp.data?.materials?.length}`);
+
+    const beforeRestock = Number(vMaterialsOp.data.materials.find((m) => m.id === vFirst.id)?.remaining_length_m || 0);
+    const vRestock = await req(`/api/materials/${vFirst.id}/restock`, { token: operator, method: 'POST', body: { length_m: 1.5, note: 'Uji operator restock E2E' } });
+    expect(vRestock.status === 200 && Math.abs(Number(vRestock.data.material?.remaining_length_m) - (beforeRestock + 1.5)) < 0.001 && Number(vRestock.data.material?.active) === 1,
+      '25b. Operator dapat restock roll', `${beforeRestock} → ${vRestock.data?.material?.remaining_length_m}`);
+
+    const vCorrect = await req(`/api/materials/${vFirst.id}`, { token: operator, method: 'PUT', body: { remaining_length_m: 12, note: 'Koreksi fisik E2E' } });
+    expect(vCorrect.status === 200 && Number(vCorrect.data.material?.remaining_length_m) === 12, '25c. Operator dapat koreksi sisa fisik roll', `sisa=${vCorrect.data?.material?.remaining_length_m}`);
+
+    const vMovements = await req('/api/material-movements?limit=5', { token: operator });
+    const latestMove = vMovements.data?.movements?.[0] || {};
+    expect(vMovements.status === 200 && /Koreksi operator/i.test(latestMove.note || '') && /Koreksi fisik E2E/i.test(latestMove.note || '') && Number(latestMove.length_m) > 0,
+      '25d. Pergerakan koreksi mencatat arah, selisih & catatan', `${latestMove.type} ${latestMove.length_m}m`);
+
+    const vInvalid1 = await req(`/api/materials/${vFirst.id}`, { token: operator, method: 'PUT', body: { remaining_length_m: '' } });
+    const vInvalid2 = await req(`/api/materials/${vFirst.id}`, { token: operator, method: 'PUT', body: { remaining_length_m: 'abc' } });
+    expect(vInvalid1.status === 400 && vInvalid2.status === 400, '25e. Koreksi sisa tidak valid/kosong ditolak (400)', `${vInvalid1.status}/${vInvalid2.status}`);
+
+    const vOwnerRestock = await req(`/api/materials/${vFirst.id}/restock`, { token: owner, method: 'POST', body: { length_m: 0.5, note: 'Uji owner restock' } });
+    const vCreateOp = await req('/api/materials', { token: operator, method: 'POST', body: { code: 'X', name: 'X', width_m: 1 } });
+    expect(vOwnerRestock.status === 200 && vCreateOp.status === 403, '25f. Owner dapat restock; operator tidak boleh tambah bahan master', `owner=${vOwnerRestock.status} op=${vCreateOp.status}`);
+
+    const vOpOrders = await req('/api/operator/orders', { token: operator });
+    const vPriceLeak = (vOpOrders.data?.materials || []).some((m) => m.price_per_m !== undefined);
+    expect(vOpOrders.status === 200 && !vPriceLeak, '25g. Payload operator tidak memuat harga bahan (price_per_m)');
+
     console.log(`\n=== RINGKASAN: ${pass} OK, ${fail} GAGAL (order #${orderId} / ${order.no_nota}) ===`);
     process.exit(fail ? 1 : 0);
   } catch (err) {

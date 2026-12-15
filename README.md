@@ -279,3 +279,9 @@ Aturan terpusat di server/role-policy.js; dipakai oleh sanitizeForRole (detail/a
 - GET /api/materials, /api/offcuts, /api/material-movements hanya admin/owner/operator cetak.
 - POST /api/upload hanya admin/owner/super admin.
 - Surat Jalan Advertising memakai GET /api/public/settings (identitas perusahaan saja).
+
+## Update Stok Bahan untuk Operator (Paket V)
+
+- **Stok Bahan** (/stock): operator dan owner kini melihat tombol **Restock** (tambah panjang roll, dengan catatan). Tombol **Tambah Bahan** (master) tetap admin/owner/super admin.
+- **Operator Cetak → tab Proses Print → Koreksi Stok**: tersedia pilihan roll **aktif maupun HABIS**, field **Catatan koreksi**, validasi angka ≥ 0 (tidak bisa mengosongkan/menghapus stok tanpa sengaja), serta pilihan **bahan roll asal** untuk offcut baru.
+- Riwayat pergerakan bahan mencatat arah koreksi (lama → baru (+/− selisih)) dan catatan; edit offcut juga tercatat. Harga bahan (price_per_m) tidak dikirim ke operator.
