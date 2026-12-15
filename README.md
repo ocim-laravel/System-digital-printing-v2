@@ -311,6 +311,7 @@ npm run db:seed:dummy -- --append --orders 10
 npm run db:seed:dummy -- --clean-only
 `
 
+- Opsi --items-per-order N memaksa setiap order berisi tepat N item (1–30); tanpa opsi ini jumlah item acak 1–4.
 - Data dummy ditandai: pelanggan kode DMY-CUST-*, order 
 o_nota berawalan DMY-, WA atch_id DMY-SEED-*, absensi dengan catatan [DUMMY].
 - Default menjalankan pembersihan data dummy lama lalu membuat ulang sesuai jumlah (--append untuk menambah).
