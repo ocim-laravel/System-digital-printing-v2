@@ -10,6 +10,7 @@ import { api } from '../lib/api';
 import type { Order } from '../lib/types';
 import { fmtDate, orderProgress, ORDER_STATUS, rp } from '../lib/format';
 import { useRealtime } from '../lib/realtime';
+import DivisionAttendance from '../components/DivisionAttendance';
 import {
   Badge, Empty, OrderStatusBadge, PageHeader, ErrorState, PageLoader, ProgressBar, SearchBox, Thumb,
 } from '../components/ui';
@@ -78,6 +79,8 @@ export default function ProductionPage() {
         subtitle="Pantau pergerakan setiap order dari desain hingga siap diambil."
         actions={<button className="btn btn-secondary btn-sm" onClick={load}><RefreshCw size={15} /><span>Muat ulang</span></button>}
       />
+
+      <DivisionAttendance />
 
       {isReadOnly && (
         <div className="alert alert-indigo">

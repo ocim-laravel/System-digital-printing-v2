@@ -34,13 +34,14 @@
 | K - Daftar transaksi per pelanggan | YA | YA | YA **selesai** (CSV & PDF berkelompok + item) |
 | L - Nota gabungan per pelanggan | YA | YA | YA **selesai** (1 PDF: ringkasan + nota; campur lunas/belum) |
 | M - Template WhatsApp 2 gaya & URL otomatis | YA | YA | YA **selesai** (formal/santai, CRUD admin, app_url dari Pengaturan) |
+| N - Absensi realtime, state machine masuk/pulang & rekap | YA | YA | YA **selesai** (409 state machine, SSE realtime, form bersyarat radius, izin/sakit/cuti multi-hari, panel divisi) |
 
 - **Audit UI/UX UI baru (15 Des 2026)**: `/reports` (filter pelanggan aktif), `/billing` (bilah pilih nota + Nota Gabungan + peringatan lintas pelanggan) diperiksa di desktop 1440, tablet 820, mobile 390.
   - Ditemukan & diperbaiki: kontrol filter laporan (input pencarian 17px, select & tombol 29px) dan tombol bilah nota (29px) terlalu kecil untuk sentuhan di tablet — kini ≥36px (input 32px dalam kotak 40px) pada `max-width: 1024px`.
   - Skrip baru `scripts/check-new-ui-responsive.mjs`; screenshot di `.screenshots/new-ui/`. Setelah perbaikan: **0 temuan**, tanpa overflow/elemen terpotong, konsol bersih.
   - Catatan: baseline visual disegarkan (tanggal berganti 15 Des → dashboard/antrean/absensi berubah karena data hari ini, bukan regresi).
 
-**Status commit (15 Des 2026):** commit terakhir `5798bbc` (di-push pemilik) memuat paket Tahap 0–I. Perubahan paket **J (filter pelanggan), K (daftar transaksi per pelanggan), L (nota gabungan), M (template WhatsApp)** — 31 file — masih **lokal, belum di-commit** (menunggu perintah pemilik).
+**Status commit (15 Des 2026):** commit `5943a28` (di-push & VM tersinkron 15 Des 2026 02:23 WIB) memuat paket Tahap 0–M; working tree bersih. Paket **N** baru dicatat sebagai rencana, dikerjakan 16 Des 2026.
 
 **Catatan status build — final (14 Des 2026)**
 - **D0 selesai**: harness uji visual (Playwright + pixelmatch) — `npm run test:visual:baseline|:capture|test:visual`, browser di `.cache/ms-playwright`; 21 screenshot baseline, determinisme 21/21.
@@ -212,6 +213,21 @@ Verifikasi: `check` ✅ · unit 78/78 ✅ · E2E 75/75 ✅ · visual 24/24 ✅ �
 
 **Verifikasi:** unit +12 (**90 total**), E2E +12 (**87 total**), skrip UI baru `scripts/check-wa-templates.mjs` (semua lolos), `check` ✅ · `build` ✅ · visual 24/24 ✅ · gelap 22/22 ✅ · responsif 0 temuan ✅ · mobile/WA/absensi/nota gabungan/laporan/chunk ✅.
 
+
+### N — Absensi realtime, state machine masuk/pulang, izin/sakit/cuti & kehadiran divisi (SELESAI 16 Des 2026)
+
+**Permintaan pemilik**: Clock In dulu → tersimpan → Clock In nonaktif, hanya Clock Out aktif → setelah Clock Out selesai; semua data absensi diperbarui realtime tanpa refresh halaman dan input langsung muncul di form; form keterangan & foto disembunyikan bila dalam radius dan wajib bila di luar radius/GPS gagal; data absensi muncul di halaman divisi (admin, desainer, operator cetak, finishing, advertising); staf dapat menandai izin/sakit/cuti sendiri multi-hari (cuti status terpisah, lampiran wajib untuk sakit).
+
+**Yang dibangun:**
+- **State machine** (`server/attendance.js` + `routes-attendance.js`): `attendancePhase()` (`belum_masuk` → `sudah_masuk` → `sudah_pulang`, serta `izin/sakit/cuti/libur` memblokir keduanya); `validateClockAction()` menolak dengan **409 Conflict** + `state` bila Clock Out sebelum Clock In, Clock In kedua, Clock Out kedua, atau saat hari tercatat izin/sakit/cuti/libur. Foto yang telanjur diunggah dibersihkan bila permintaan ditolak/validasi gagal. Response clock menyertakan `record`, `state`, `phase`.
+- **Form bersyarat radius** (`AttendancePage.tsx`): dalam radius (GPS ok + kantor terkonfigurasi + akurasi memenuhi) → field keterangan & foto tidak dirender dan tidak dikirim; di luar radius/GPS gagal/kantor belum diatur → field muncul dan wajib (keterangan ≥10 karakter + foto) sebelum tombol aktif. Berlaku untuk Clock In dan Clock Out.
+- **Realtime SSE**: event `attendance:updated` (broadcast ke admin/owner/super_admin + user terkait) dari clock, input manual admin, penandaan izin/sakit/cuti, dan pembatalan; event `attendance:settings` saat owner mengubah lokasi/radius/akurasi. Klien (`AttendancePage` + `DivisionAttendance`) mem-patch state lokal lebih dulu lalu refetch senyap (debounce 250 ms), polling fallback 45 detik + refresh saat tab aktif; draft baris admin yang sedang diedit (`dirtyRef`) tidak ditimpa dan memunculkan tombol **Terapkan Pembaruan**.
+- **Rekap & kartu absensi**: baris user tanpa record ditandai **"Belum tercatat"** (tanpa auto-alpha di DB); statistik dihitung dari gabungan user + record (hadir/sedang kerja, izin/sakit/cuti, alpha/belum tercatat); durasi kerja tampil; kartu **Absensi Saya** semua 5 role menampilkan Masuk/Keluar/Durasi + **Riwayat 7 Hari Terakhir** dari `/api/attendance/me` (endpoint diperluas dengan `recent` + `phase`); sumber `today` admin disamakan ke `mine.today`; tombol "Lokasi Kantor" hanya untuk owner/super_admin.
+- **Izin / sakit / cuti multi-hari**: tombol **Ajukan Izin / Sakit / Cuti** (tanggal mulai–selesai, keterangan wajib, lampiran; **lampiran sakit wajib**); `POST /api/attendance/leave` langsung menyimpan (tanpa persetujuan) dan meng-upsert baris `attendance` seluruh tanggal; `DELETE /api/attendance/leave/:id` untuk membatalkan penandaan milik sendiri hari ini/mendatang selama belum ada jam absen; tanggal yang sudah punya jam absensi ditolak 409 (koreksi admin lewat tabel Simpan); maks 30 hari; tanggal lampau ditolak (koreksi admin).
+- **Skema & keamanan**: migrasi berversi `2026-12-16-01` menambah nilai **`cuti`** pada ENUM `attendance.status` + kolom **`leave_proof_url`**; folder lampiran izin/sakit/cuti kini masuk `uploads/attendance/` (privat: 401 tanpa login, hanya admin/owner/pemilik) dan guard memeriksa `leave_proof_url`.
+- **Panel Kehadiran Divisi** (`src/components/DivisionAttendance.tsx`): tampil di halaman **Dashboard (Kehadiran Hari Ini), Papan Produksi, Desain, Operator Cetak, Finishing, dan Advertising**; endpoint `GET /api/attendance/division` (admin/owner semua divisi; staf dipaksa hanya divisinya sendiri); menampilkan ringkasan hadir/sedang kerja/sudah pulang/izin-sakit-cuti/belum tercatat + tabel anggota (status, masuk, keluar, durasi, keterangan), realtime via SSE.
+
+**Verifikasi:** `npm run check` ✅ · `npm test` **112/112** ✅ (+22 unit state machine, izin/sakit/cuti, rentang tanggal) · `npm run test:e2e` **100/100** ✅ (14 kasus skenario absensi baru) · `npm run build` ✅ · skrip UI `check-attendance-ui.mjs` (form radius, state machine, izin/sakit multi-hari, batalkan, GPS gagal) ✅ · skrip baru `check-attendance-realtime.mjs` (dua konteks browser: staf clock in/out → tabel admin & panel divisi berubah tanpa reload) ✅ · `check-attendance-roles.mjs` (5 role + panel divisi) ✅ · `test:responsive` 0 temuan ✅ · `check-new-ui-responsive` 0 temuan ✅ · visual terang 24/24 (baseline disegarkan karena panel/riwayat baru) ✅ · tema gelap 22/22 ✅ · mobile/WA/laporan/nota gabungan/template WA/chunk ✅.
 - **Verifikasi akhir**: `npm run check` ✅ · `npm test` **37/37** ✅ · `npm run test:e2e` **35/35** ✅ · `npm run build` ✅ (bundel utama 2.232 kB → ±77 kB) · visual terang 21/21 ✅ · visual gelap 19/19 ✅ · tab WhatsApp 3/3 ✅.
 
 > Perbarui tabel ini setiap paket berubah status. Riwayat lengkap ada di §3.
@@ -252,7 +268,14 @@ Verifikasi: `check` ✅ · unit 78/78 ✅ · E2E 75/75 ✅ · visual 24/24 ✅ �
 | 15 Des | Audit UI baru desktop/tablet/mobile: tap-target filter laporan & tombol Nota Gabungan dinaikkan ke ≥36px; 0 temuan |
 | 15 Des | Paket M SELESAI: template WhatsApp 2 gaya (Formal/Santai), 18 template bawaan, CRUD template admin/owner, URL otomatis dari app_url Pengaturan + peringatan URL lokal |
 | 15 Des | Template jatuh tempo otomatis memakai gaya default/template kustom; teks lama beremoji dikosongkan agar template profesional berlaku |
-| 15 Des | Status: seluruh paket (Tahap 0–M) selesai kecuali D5 & F5 (dicabut); paket J–M (31 file) **belum di-commit**, commit terakhir `5798bbc` |
+| 15 Des | Paket N dicatat (dikerjakan 16 Des 2026): absensi state machine masuk→pulang (in/out tidak bisa diulang) + realtime SSE tanpa refresh halaman (patch lokal + refetch senyap, jaga draft kotor) |
+| 15 Des | Paket N: tabel admin menandai "Belum tercatat" untuk user tanpa record (tidak auto-alpha di DB); koreksi lewat Simpan admin; sumber tanggal dari server WIB |
+| 15 Des | Temuan audit absensi: belum ada event SSE absensi, jam pulang tidak pernah tercatat karena data seed kedaluwarsa + aturan bukti GPS, Clock Out tanpa Clock In membuat baris baru |
+| 16 Des | Paket N SELESAI: state machine absensi (409), SSE realtime `attendance:updated`/`attendance:settings`, form keterangan/foto bersyarat radius, izin/sakit/cuti multi-hari + migrasi `cuti`/`leave_proof_url`, panel Kehadiran Divisi |
+| 16 Des | Uji paket N: unit 112, E2E 100, skrip UI absensi (form radius/state machine/izin multi-hari) & realtime dua-konteks + role/panel divisi lulus; baseline visual disegarkan |
+| 16 Des | Status: seluruh paket (Tahap 0–N) selesai kecuali D5 & F5 (dicabut); paket N **belum di-commit**; VM masih `5943a28` sampai sinkronisasi berikutnya |
+
+| 15 Des | Keputusan pemilik untuk izin/sakit: staf menandai sendiri (tanpa approval), status **cuti** terpisah (enum + migrasi), lampiran **wajib untuk Sakit**, pengajuan **multi-hari**; staf dapat membatalkan tandanya untuk hari ini/mendatang |
 
 ## 4. Rencana per paket
 
@@ -353,6 +376,7 @@ Verifikasi tiap paket: `npm run check` → `npm test` → `npm run test:e2e` →
 | `check-combined-nota.mjs` | Uji UI nota gabungan (pilih nota, unduh, peringatan lintas pelanggan) |
 | `check-new-ui-responsive.mjs` | Audit UI baru (filter laporan, bilah nota) di desktop/tablet/mobile |
 | `check-wa-templates.mjs` | Uji UI tab Template Pesan + pilihan gaya/template di modal kirim WA |
+| `check-attendance-realtime.mjs` | Uji realtime absensi tanpa refresh (tabel admin + panel divisi via SSE) |
 | `make-demo-assets.ps1` | Aset demo |
 
 ### Checklist deploy AWS

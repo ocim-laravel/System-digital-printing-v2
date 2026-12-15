@@ -9,6 +9,7 @@ import { api, apiDownload } from '../lib/api';
 import type { Material, Offcut, Order, OrderItem, PrintGroup } from '../lib/types';
 import { fmtDate, fmtDateTime, rp } from '../lib/format';
 import { useRealtime } from '../lib/realtime';
+import DivisionAttendance from '../components/DivisionAttendance';
 import {
   Badge, Button, Empty, Field, GroupStatusBadge, Modal, PageHeader, ErrorState, PageLoader, Section, Thumb,
 } from '../components/ui';
@@ -318,6 +319,8 @@ export default function OperatorPage() {
         subtitle="Tiga fase: terima order & unduh TIF, tata item ke grup, lalu proses print dan catat pemakaian bahan."
         actions={<Button variant="secondary" icon={<RefreshCw size={16} />} onClick={loadAll}>Muat ulang</Button>}
       />
+
+      <DivisionAttendance role="operator_cetak" />
 
       <div className="phase-tabs">
         {TABS.map((tab, index) => (

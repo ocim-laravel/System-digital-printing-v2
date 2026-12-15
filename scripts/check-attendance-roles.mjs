@@ -59,6 +59,51 @@ try {
     report(!/Lokasi & Radius Kantor/i.test(text), 'admin dialihkan dari halaman pengaturan lokasi');
     await ctx.close();
   }
+
+  // Admin: tidak melihat tombol Lokasi Kantor; tombol izin/sakit/cuti tersedia.
+  {
+    const { ctx, text } = await visit(await login('admin@reffo.id', 'admin123'));
+    report(/Ajukan Izin \/ Sakit \/ Cuti/i.test(text), 'admin melihat tombol izin/sakit/cuti');
+    report(!/Lokasi Kantor/i.test(text), 'admin tidak melihat tombol pengaturan lokasi (hanya owner/super admin)');
+    await ctx.close();
+  }
+
+  // Operator, finishing, advertising: kartu absensi pribadi + tombol izin/sakit/cuti.
+  for (const [email, password, label] of [
+    ['operator@reffo.id', 'operator123', 'operator cetak'],
+    ['finishing@reffo.id', 'finishing123', 'finishing'],
+    ['advertising@reffo.id', 'advertising123', 'advertising'],
+  ]) {
+    const { ctx, text } = await visit(await login(email, password));
+    report(/Absensi Saya/i.test(text) && /Ajukan Izin \/ Sakit \/ Cuti/i.test(text), `${label} melihat kartu absensi + izin/sakit/cuti`);
+    await ctx.close();
+  }
+
+  // Panel Kehadiran Divisi di halaman workspace masing-masing divisi.
+  {
+    const { ctx, page } = await visit(await login('designer@reffo.id', 'designer123'), '/design');
+    const text = await page.locator('body').innerText();
+    report(/Kehadiran Divisi/i.test(text), 'desainer melihat panel Kehadiran Divisi di halaman Desain');
+    await ctx.close();
+  }
+  {
+    const { ctx, page } = await visit(await login('operator@reffo.id', 'operator123'), '/operator');
+    const text = await page.locator('body').innerText();
+    report(/Kehadiran Divisi/i.test(text), 'operator melihat panel Kehadiran Divisi di halaman Operator');
+    await ctx.close();
+  }
+  {
+    const { ctx, page } = await visit(await login('finishing@reffo.id', 'finishing123'), '/finishing');
+    const text = await page.locator('body').innerText();
+    report(/Kehadiran Divisi/i.test(text), 'finishing melihat panel Kehadiran Divisi di halaman Finishing');
+    await ctx.close();
+  }
+  {
+    const { ctx, page } = await visit(await login('advertising@reffo.id', 'advertising123'), '/advertising');
+    const text = await page.locator('body').innerText();
+    report(/Kehadiran Divisi/i.test(text), 'advertising melihat panel Kehadiran Divisi di halaman Advertising');
+    await ctx.close();
+  }
 } catch (error) {
   report(false, 'cek role absensi', error.message.split('\n')[0]);
 } finally {

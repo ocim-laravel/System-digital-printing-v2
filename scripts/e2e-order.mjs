@@ -196,8 +196,14 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     const report = await req('/api/reports/summary', { token: await login('owner@reffo.id', 'owner123') });
     expect(report.status === 200, '13c. Laporan owner terbuka', `status=${report.status}`);
 
-    // 14. Absensi berbasis lokasi
+    // 14. Absensi berbasis lokasi + state machine + izin/sakit/cuti + divisi (paket N)
     const owner = await login('owner@reffo.id', 'owner123');
+    const advertising = await login('advertising@reffo.id', 'advertising123');
+    const addDays = (iso, n) => {
+      const d = new Date(`${iso}T00:00:00Z`);
+      d.setUTCDate(d.getUTCDate() + n);
+      return d.toISOString().slice(0, 10);
+    };
     const setOffice = await req('/api/attendance/location-settings', {
       token: owner, method: 'PUT',
       body: { lat: -7.9666, lng: 112.6326, radius_m: 150, label: 'Kantor E2E', accuracy_max_m: 100 },
@@ -207,17 +213,25 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     const adminRead = await req('/api/attendance/location-settings', { token: admin });
     expect(adminRead.status === 403, '14b. Admin ditolak membaca pengaturan lokasi (403)', `status=${adminRead.status}`);
 
-    const insideClock = await req('/api/attendance/clock', { token: admin, method: 'POST', body: { type: 'in', lat: -7.9666, lng: 112.6326, accuracy: 10 } });
-    expect(insideClock.status === 200 && insideClock.data.location_status === 'dalam_radius', '14c. Clock in dalam radius', `status=${insideClock.status} / ${insideClock.data?.location_status}`);
+    const outFirst = await req('/api/attendance/clock', { token: advertising, method: 'POST', body: { type: 'out', lat: -7.9666, lng: 112.6326, accuracy: 10 } });
+    expect(outFirst.status === 409 && outFirst.data?.state === 'belum_masuk', '14c. Clock Out sebelum Clock In ditolak (409)', `status=${outFirst.status}`);
 
-    const outsideNoProof = await req('/api/attendance/clock', { token: admin, method: 'POST', body: { type: 'in', lat: -7.95, lng: 112.65, accuracy: 10 } });
-    expect(outsideNoProof.status === 400, '14d. Luar radius tanpa bukti ditolak (400)', `status=${outsideNoProof.status}`);
+    const insideClock = await req('/api/attendance/clock', { token: advertising, method: 'POST', body: { type: 'in', lat: -7.9666, lng: 112.6326, accuracy: 10 } });
+    expect(insideClock.status === 200 && insideClock.data?.location_status === 'dalam_radius' && insideClock.data?.state === 'sudah_masuk' && Boolean(insideClock.data?.record?.check_in),
+      '14d. Clock In dalam radius tanpa keterangan & foto', `status=${insideClock.status} / ${insideClock.data?.state}`);
+
+    const secondIn = await req('/api/attendance/clock', { token: advertising, method: 'POST', body: { type: 'in', lat: -7.9666, lng: 112.6326, accuracy: 10 } });
+    expect(secondIn.status === 409 && secondIn.data?.state === 'sudah_masuk', '14e. Clock In kedua ditolak (409)', `status=${secondIn.status}`);
+
+    // Designer sudah punya Clock In dari seed → uji Clock Out luar radius & bukti.
+    const outsideNoProof = await req('/api/attendance/clock', { token: designer, method: 'POST', body: { type: 'out', lat: -7.95, lng: 112.65, accuracy: 10 } });
+    expect(outsideNoProof.status === 400, '14f. Luar radius tanpa bukti ditolak (400)', `status=${outsideNoProof.status}`);
 
     const outsideProof = await req('/api/attendance/clock', {
-      token: admin, method: 'POST',
+      token: designer, method: 'POST',
       form: (() => {
         const form = new FormData();
-        form.append('type', 'in');
+        form.append('type', 'out');
         form.append('lat', '-7.95');
         form.append('lng', '112.65');
         form.append('accuracy', '10');
@@ -226,24 +240,31 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
         return form;
       })(),
     });
-    expect(outsideProof.status === 200 && outsideProof.data.location_status === 'luar_radius', '14e. Luar radius dengan keterangan + foto diterima', `status=${outsideProof.status} / ${outsideProof.data?.location_status}`);
+    expect(outsideProof.status === 200 && outsideProof.data?.location_status === 'luar_radius', '14g. Clock Out luar radius dengan keterangan + foto diterima', `status=${outsideProof.status} / ${outsideProof.data?.location_status}`);
     const photoUrl = outsideProof.data?.photo_url || '';
-    expect(/^\/uploads\/attendance\//.test(photoUrl), '14f. Foto absensi tersimpan di folder privat', photoUrl);
+    expect(/^\/uploads\/attendance\//.test(photoUrl), '14h. Foto absensi tersimpan di folder privat', photoUrl);
 
     const photoNoAuth = await fetch(`${BASE}${photoUrl}`);
-    expect(photoNoAuth.status === 401, '14g. Foto absensi tanpa login ditolak (401)', `status=${photoNoAuth.status}`);
+    expect(photoNoAuth.status === 401, '14i. Foto absensi tanpa login ditolak (401)', `status=${photoNoAuth.status}`);
 
     const photoWithAuth = await fetch(`${BASE}${photoUrl}`, { headers: { Authorization: `Bearer ${admin}` } });
-    expect(photoWithAuth.status === 200, '14h. Foto absensi dapat diakses admin', `status=${photoWithAuth.status}`);
+    expect(photoWithAuth.status === 200, '14j. Foto absensi dapat diakses admin', `status=${photoWithAuth.status}`);
+
+    const insideOut = await req('/api/attendance/clock', { token: advertising, method: 'POST', body: { type: 'out', lat: -7.9666, lng: 112.6326, accuracy: 10 } });
+    expect(insideOut.status === 200 && insideOut.data?.state === 'sudah_pulang' && Boolean(insideOut.data?.record?.check_out),
+      '14k. Clock Out setelah Clock In berhasil (tanpa form)', `status=${insideOut.status}`);
+
+    const outAgain = await req('/api/attendance/clock', { token: advertising, method: 'POST', body: { type: 'out', lat: -7.9666, lng: 112.6326, accuracy: 10 } });
+    expect(outAgain.status === 409 && outAgain.data?.state === 'sudah_pulang', '14l. Clock Out kedua ditolak (409)', `status=${outAgain.status}`);
 
     const ownerClock = await req('/api/attendance/clock', { token: owner, method: 'POST', body: { type: 'in', lat: -7.9666, lng: 112.6326, accuracy: 10 } });
-    expect(ownerClock.status === 403, '14i. Owner tidak boleh clock in (403)', `status=${ownerClock.status}`);
+    expect(ownerClock.status === 403, '14m. Owner tidak boleh clock in (403)', `status=${ownerClock.status}`);
 
-    const noGpsNoProof = await req('/api/attendance/clock', { token: admin, method: 'POST', body: { type: 'out' } });
-    expect(noGpsNoProof.status === 400, '14j. Tanpa GPS & tanpa bukti ditolak (400)', `status=${noGpsNoProof.status}`);
+    const noGpsNoProof = await req('/api/attendance/clock', { token: finishing, method: 'POST', body: { type: 'out' } });
+    expect(noGpsNoProof.status === 400, '14n. Tanpa GPS & tanpa bukti ditolak (400)', `status=${noGpsNoProof.status}`);
 
     const noGpsWithProof = await req('/api/attendance/clock', {
-      token: admin, method: 'POST',
+      token: finishing, method: 'POST',
       form: (() => {
         const form = new FormData();
         form.append('type', 'out');
@@ -252,10 +273,65 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
         return form;
       })(),
     });
-    expect(noGpsWithProof.status === 200 && noGpsWithProof.data.location_status === 'tidak_diketahui', '14k. Tanpa GPS dengan keterangan + foto diterima', `status=${noGpsWithProof.status} / ${noGpsWithProof.data?.location_status}`);
+    expect(noGpsWithProof.status === 200 && noGpsWithProof.data?.location_status === 'tidak_diketahui', '14o. Tanpa GPS dengan keterangan + foto diterima', `status=${noGpsWithProof.status} / ${noGpsWithProof.data?.location_status}`);
 
-    const myAttendance = await req('/api/attendance/me', { token: admin });
-    expect(myAttendance.status === 200 && Boolean(myAttendance.data.today), '14l. Ringkasan absensi pribadi tersedia', `status=${myAttendance.status}`);
+    const myAttendance = await req('/api/attendance/me', { token: advertising });
+    expect(myAttendance.status === 200 && Boolean(myAttendance.data?.today) && Array.isArray(myAttendance.data?.recent) && myAttendance.data?.phase?.state === 'sudah_pulang',
+      '14p. Ringkasan absensi pribadi + riwayat 7 hari tersedia', `status=${myAttendance.status} phase=${myAttendance.data?.phase?.state}`);
+
+    const today = insideClock.data.date;
+    const tomorrow = addDays(today, 1);
+    const dayAfter = addDays(today, 2);
+
+    const sickNoProof = await req('/api/attendance/leave', {
+      token: designer, method: 'POST',
+      body: { type: 'sakit', date_start: tomorrow, date_end: dayAfter, note: 'Demam tinggi' },
+    });
+    expect(sickNoProof.status === 400 && sickNoProof.data?.code === 'proof_required', '14q. Sakit tanpa lampiran ditolak (400)', `status=${sickNoProof.status}`);
+
+    const sickProof = await req('/api/attendance/leave', {
+      token: designer, method: 'POST',
+      form: (() => {
+        const form = new FormData();
+        form.append('type', 'sakit');
+        form.append('date_start', tomorrow);
+        form.append('date_end', dayAfter);
+        form.append('note', 'Demam tinggi, istirahat');
+        form.append('photo', new Blob([PNG], { type: 'image/png' }), 'surat-dokter.png');
+        return form;
+      })(),
+    });
+    expect(sickProof.status === 201 && sickProof.data?.dates?.length === 2 && sickProof.data?.records?.[0]?.status === 'sakit' && Boolean(sickProof.data?.records?.[0]?.leave_proof_url),
+      '14r. Sakit multi-hari dengan lampiran tersimpan', `status=${sickProof.status} dates=${sickProof.data?.dates?.length}`);
+
+    const leaveProofNoAuth = await fetch(`${BASE}${sickProof.data?.records?.[0]?.leave_proof_url || ''}`);
+    expect(leaveProofNoAuth.status === 401, '14s. Lampiran sakit privat (401 tanpa login)', `status=${leaveProofNoAuth.status}`);
+
+    const conflictLeave = await req('/api/attendance/leave', {
+      token: designer, method: 'POST',
+      body: { type: 'izin', date_start: today, date_end: today, note: 'Keperluan keluarga' },
+    });
+    expect(conflictLeave.status === 409, '14t. Penandaan pada tanggal yang sudah ada jam absen ditolak (409)', `status=${conflictLeave.status}`);
+
+    const cutiLeave = await req('/api/attendance/leave', {
+      token: advertising, method: 'POST',
+      body: { type: 'cuti', date_start: tomorrow, date_end: tomorrow, note: 'Cuti tahunan' },
+    });
+    expect(cutiLeave.status === 201 && cutiLeave.data?.records?.[0]?.status === 'cuti', '14u. Cuti langsung tersimpan (tanpa persetujuan)', `status=${cutiLeave.status}`);
+
+    const futureSick = sickProof.data?.records?.find((row) => String(row.date).slice(0, 10) === dayAfter);
+    const cancelLeave = await req(`/api/attendance/leave/${futureSick?.id}`, { token: designer, method: 'DELETE' });
+    expect(cancelLeave.status === 200, '14v. Staf dapat membatalkan penandaan hari mendatang', `status=${cancelLeave.status}`);
+
+    const adminDivision = await req('/api/attendance/division?role=desainer', { token: admin });
+    expect(adminDivision.status === 200 && adminDivision.data?.role === 'desainer' && Array.isArray(adminDivision.data?.users) && Boolean(adminDivision.data?.summary),
+      '14w. Panel kehadiran divisi dapat dibaca admin', `status=${adminDivision.status} users=${adminDivision.data?.users?.length}`);
+
+    const designerDivision = await req('/api/attendance/division', { token: designer });
+    expect(designerDivision.status === 200 && designerDivision.data?.role === 'desainer', '14x. Staf hanya melihat kehadiran divisinya sendiri', `role=${designerDivision.data?.role}`);
+
+    const advertisingDivision = await req('/api/attendance/division?role=admin', { token: advertising });
+    expect(advertisingDivision.status === 200 && advertisingDivision.data?.role === 'advertising', '14y. Staf tidak dapat membaca divisi lain lewat query role', `role=${advertisingDivision.data?.role}`);
 
     // 15. Laporan per pelanggan (paket J)
     const allReport = await req('/api/reports/summary?from=2000-01-01&to=2100-12-31', { token: owner });

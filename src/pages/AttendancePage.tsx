@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  CalendarCheck, Camera, CheckCircle2, Clock, LogIn, LogOut, MapPin, Save, Settings, UserCheck, Users, UserX, XCircle,
+  CalendarCheck, Camera, CheckCircle2, Clock, LogIn, LogOut, MapPin, RefreshCw, Save, Settings, Trash2,
+  UserCheck, Users, UserX, XCircle,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
@@ -8,14 +9,19 @@ import { useToast } from '../context/ToastContext';
 import { api } from '../lib/api';
 import type { Attendance, AttendanceOffice, User } from '../lib/types';
 import { fmtDate, fmtTime, ROLE_LABEL, todayISO } from '../lib/format';
+import {
+  LEAVE_STATUSES, attendanceState, durationLabel, statusMeta,
+} from '../lib/attendance';
 import { LOCATION_LABEL, dataUrlToBlob, haversineMeters, mapsLink, type LocationStatus } from '../lib/geo';
 import { compressImageToDataUrl } from '../lib/imageCompressor';
+import { useRealtime } from '../lib/realtime';
 import {
-  Avatar, Badge, Button, Empty, ErrorState, Field, PageHeader, PageLoader, SearchBox, Skeleton, Thumb,
+  Avatar, Badge, Button, Empty, ErrorState, Field, Modal, PageHeader, PageLoader, SearchBox, Skeleton, Thumb,
 } from '../components/ui';
 
 const CLOCK_ROLES = ['admin', 'operator_cetak', 'desainer', 'finishing', 'advertising'];
 const MANAGE_ROLES = ['admin', 'owner', 'super_admin'];
+const LOCATION_ROLES = ['owner', 'super_admin'];
 
 interface AttendanceData {
   users: User[];
@@ -31,7 +37,9 @@ interface MyAttendance {
   date: string;
   month: string;
   today: Attendance | null;
+  phase?: { state: string; canClockIn: boolean; canClockOut: boolean; label: string };
   month_summary: Array<{ status: string; total: number }>;
+  recent: Attendance[];
   location: AttendanceOffice;
 }
 
@@ -49,6 +57,13 @@ const STATUS = [
   { key: 'sakit', label: 'Sakit', tone: 'amber' },
   { key: 'alpha', label: 'Alpha', tone: 'red' },
   { key: 'libur', label: 'Libur', tone: 'gray' },
+  { key: 'cuti', label: 'Cuti', tone: 'indigo' },
+];
+
+const LEAVE_OPTIONS: Array<{ key: 'izin' | 'sakit' | 'cuti'; label: string; hint: string }> = [
+  { key: 'izin', label: 'Izin', hint: 'Keperluan pribadi / keluarga / dinas luar' },
+  { key: 'sakit', label: 'Sakit', hint: 'Wajib lampirkan surat dokter / bukti' },
+  { key: 'cuti', label: 'Cuti', hint: 'Cuti terjadwal' },
 ];
 
 function locationBadge(status?: string | null) {
@@ -64,6 +79,7 @@ export default function AttendancePage() {
   const navigate = useNavigate();
   const canManage = MANAGE_ROLES.includes(user?.role || '');
   const canClock = CLOCK_ROLES.includes(user?.role || '');
+  const canManageLocation = LOCATION_ROLES.includes(user?.role || '');
 
   const [data, setData] = useState<AttendanceData | null>(null);
   const [mine, setMine] = useState<MyAttendance | null>(null);
@@ -78,10 +94,22 @@ export default function AttendancePage() {
   const [note, setNote] = useState('');
   const [photo, setPhoto] = useState<{ dataUrl: string; name: string } | null>(null);
   const [preparing, setPreparing] = useState(false);
+  const [pendingUpdate, setPendingUpdate] = useState(false);
+  const [lastSync, setLastSync] = useState('');
+  const [leaveOpen, setLeaveOpen] = useState(false);
+  const [leaveSaving, setLeaveSaving] = useState(false);
+  const [leaveForm, setLeaveForm] = useState<{ type: 'izin' | 'sakit' | 'cuti'; date_start: string; date_end: string; note: string }>({
+    type: 'izin', date_start: todayISO(), date_end: todayISO(), note: '',
+  });
+  const [leaveFile, setLeaveFile] = useState<File | null>(null);
   const photoInput = useRef<HTMLInputElement>(null);
+  const dirtyRef = useRef<Set<number>>(new Set());
+  const syncTimer = useRef<number | null>(null);
 
-  const office = (canManage ? data?.location : mine?.location) || null;
-  const today = canManage ? data?.records.find((row) => row.user_id === user?.id) || null : mine?.today || null;
+  const office = (canManage ? data?.location : mine?.location) || mine?.location || data?.location || null;
+  const today = mine?.today ?? (canManage ? data?.records.find((row) => row.user_id === user?.id) || null : null);
+  const phase = attendanceState(today);
+  const leaveActive = LEAVE_STATUSES.includes(phase.state) || phase.state === 'libur';
 
   const distance = useMemo(() => {
     if (gps.status !== 'ready' || !office || !office.configured) return null;
@@ -92,41 +120,146 @@ export default function AttendancePage() {
   }, [gps, office]);
 
   const radius = Number(office?.radius_m || 100);
+  const insideRadius = gps.status === 'ready' && Boolean(office?.configured) && distance !== null && distance <= radius;
   const outside = distance !== null && distance > radius;
   const noGps = gps.status !== 'ready';
-  const needsProof = noGps || outside;
+  const needsProof = !insideRadius;
   const proofReady = !needsProof || (note.trim().length >= 10 && Boolean(photo));
 
-  const load = useCallback(async () => {
-    setLoadError('');
+  const load = useCallback(async (opts: { silent?: boolean; preserveDirty?: boolean } = {}) => {
+    const { silent = false, preserveDirty = false } = opts;
+    if (!silent) {
+      setLoadError('');
+      setLoading(true);
+    }
     try {
       if (canManage) {
         const result = await api<AttendanceData>(`/api/attendance?date=${date}`);
         setData(result);
-        const next: Record<number, { check_in: string; check_out: string; status: string; note: string }> = {};
-        for (const staff of result.users) {
-          const record = result.records.find((r) => r.user_id === staff.id);
-          next[staff.id] = {
-            check_in: record?.check_in ? String(record.check_in).slice(0, 5) : '',
-            check_out: record?.check_out ? String(record.check_out).slice(0, 5) : '',
-            status: record?.status || 'hadir',
-            note: record?.note || '',
-          };
-        }
-        setDrafts(next);
+        setDrafts((prev) => {
+          const next: Record<number, { check_in: string; check_out: string; status: string; note: string }> = {};
+          for (const staff of result.users) {
+            if (preserveDirty && dirtyRef.current.has(staff.id) && prev[staff.id]) {
+              next[staff.id] = prev[staff.id];
+              continue;
+            }
+            const record = result.records.find((r) => r.user_id === staff.id);
+            next[staff.id] = {
+              check_in: record?.check_in ? String(record.check_in).slice(0, 5) : '',
+              check_out: record?.check_out ? String(record.check_out).slice(0, 5) : '',
+              status: record?.status || 'hadir',
+              note: record?.note || '',
+            };
+          }
+          return next;
+        });
       }
       if (canClock) {
         setMine(await api<MyAttendance>('/api/attendance/me'));
       }
+      setLastSync(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      if (!preserveDirty) {
+        dirtyRef.current.clear();
+        setPendingUpdate(false);
+      }
     } catch (error) {
-      setLoadError((error as Error).message);
-      toast.error('Gagal memuat absensi', (error as Error).message);
+      if (!silent) {
+        setLoadError((error as Error).message);
+        toast.error('Gagal memuat absensi', (error as Error).message);
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [canClock, canManage, date, toast]);
 
-  useEffect(() => { load(); }, [load]);
+  const loadRef = useRef(load);
+  useEffect(() => { loadRef.current = load; }, [load]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const scheduleSilentSync = useCallback(() => {
+    if (syncTimer.current) window.clearTimeout(syncTimer.current);
+    syncTimer.current = window.setTimeout(() => {
+      const preserve = dirtyRef.current.size > 0;
+      if (preserve) setPendingUpdate(true);
+      void loadRef.current({ silent: true, preserveDirty: preserve });
+    }, 250);
+  }, []);
+
+  // Realtime: patch state lokal dulu, lalu sinkron senyap (tanpa refresh halaman).
+  useRealtime((event) => {
+    if (event.type === 'attendance:updated') {
+      const rec = (event.record || null) as Attendance | null;
+      const evDate = String(event.date || '').slice(0, 10);
+      const evUserId = Number(event.userId);
+
+      setMine((prev) => {
+        if (!prev || evUserId !== Number(user?.id)) return prev;
+        if (rec) {
+          const recDate = String(rec.date).slice(0, 10);
+          const recent = [rec, ...prev.recent.filter((row) => String(row.date).slice(0, 10) !== recDate)]
+            .sort((a, b) => String(b.date).localeCompare(String(a.date)))
+            .slice(0, 7);
+          const nextToday = evDate === prev.date ? rec : prev.today;
+          return { ...prev, today: nextToday, recent, phase: attendanceState(nextToday) };
+        }
+        const recent = prev.recent.filter((row) => String(row.date).slice(0, 10) !== evDate);
+        const nextToday = evDate === prev.date ? null : prev.today;
+        return { ...prev, today: nextToday, recent, phase: attendanceState(nextToday) };
+      });
+
+      setData((prev) => {
+        if (!prev || evDate !== prev.date) return prev;
+        const records = rec
+          ? [...prev.records.filter((row) => Number(row.user_id) !== Number(rec.user_id)), rec]
+          : prev.records.filter((row) => Number(row.user_id) !== evUserId);
+        return { ...prev, records };
+      });
+
+      setDrafts((prev) => {
+        if (evDate !== date || dirtyRef.current.has(evUserId)) return prev;
+        const nextDraft = rec
+          ? {
+            check_in: rec.check_in ? String(rec.check_in).slice(0, 5) : '',
+            check_out: rec.check_out ? String(rec.check_out).slice(0, 5) : '',
+            status: rec.status || 'hadir',
+            note: rec.note || '',
+          }
+          : { check_in: '', check_out: '', status: 'hadir', note: '' };
+        return { ...prev, [evUserId]: nextDraft };
+      });
+
+      scheduleSilentSync();
+      return;
+    }
+    if (event.type === 'attendance:settings' && event.office) {
+      const incoming = event.office as AttendanceOffice;
+      const apply = (loc: AttendanceOffice): AttendanceOffice => ({
+        ...loc,
+        ...incoming,
+        configured: Boolean(event.configured),
+        accuracy_max_m: (event.accuracy_max_m as string | number | undefined) ?? loc.accuracy_max_m,
+      });
+      setMine((prev) => (prev ? { ...prev, location: apply(prev.location) } : prev));
+      setData((prev) => (prev ? { ...prev, location: apply(prev.location) } : prev));
+    }
+  }, [date, scheduleSilentSync, user?.id]);
+
+  // Fallback polling + refresh saat tab kembali aktif.
+  useEffect(() => {
+    const refreshSilent = () => {
+      if (document.visibilityState !== 'visible') return;
+      const preserve = dirtyRef.current.size > 0;
+      void loadRef.current({ silent: true, preserveDirty: preserve });
+    };
+    const timer = window.setInterval(refreshSilent, 45000);
+    document.addEventListener('visibilitychange', refreshSilent);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshSilent);
+      if (syncTimer.current) window.clearTimeout(syncTimer.current);
+    };
+  }, []);
 
   const requestLocation = useCallback(() => {
     if (!('geolocation' in navigator)) {
@@ -182,6 +315,18 @@ export default function AttendancePage() {
   };
 
   const clock = async (type: 'in' | 'out') => {
+    if (leaveActive) {
+      toast.warning('Hari ini tercatat ' + statusMeta(today?.status).label, 'Clock In/Out tidak tersedia.');
+      return;
+    }
+    if (type === 'in' && !phase.canClockIn) {
+      toast.warning('Sudah Clock In', 'Anda sudah masuk hari ini. Tekan Clock Out saat pulang.');
+      return;
+    }
+    if (type === 'out' && !phase.canClockOut) {
+      toast.warning('Belum bisa Clock Out', phase.state === 'belum_masuk' ? 'Silakan Clock In terlebih dahulu.' : 'Absensi hari ini sudah selesai.');
+      return;
+    }
     if (!proofReady) {
       toast.warning('Bukti belum lengkap', 'Isi keterangan minimal 10 karakter dan unggah foto lokasi.');
       return;
@@ -195,8 +340,10 @@ export default function AttendancePage() {
         form.append('lng', String(gps.lng));
         if (gps.accuracy !== undefined) form.append('accuracy', String(gps.accuracy));
       }
-      if (note.trim()) form.append('note', note.trim());
-      if (photo) form.append('photo', dataUrlToBlob(photo.dataUrl), photo.name || 'lokasi.jpg');
+      if (needsProof) {
+        if (note.trim()) form.append('note', note.trim());
+        if (photo) form.append('photo', dataUrlToBlob(photo.dataUrl), photo.name || 'lokasi.jpg');
+      }
       const result = await api<{ time: string; location_status: string; distance_m: number | null }>('/api/attendance/clock', {
         method: 'POST',
         body: form,
@@ -208,12 +355,80 @@ export default function AttendancePage() {
       );
       setNote('');
       setPhoto(null);
-      await load();
+      await load({ silent: true });
     } catch (error) {
       toast.error('Gagal absen', (error as Error).message);
+      await load({ silent: true });
     } finally {
       setClocking('');
     }
+  };
+
+  const openLeave = () => {
+    const todayValue = todayISO();
+    setLeaveForm({ type: 'izin', date_start: todayValue, date_end: todayValue, note: '' });
+    setLeaveFile(null);
+    setLeaveOpen(true);
+  };
+
+  const submitLeave = async () => {
+    if (!leaveForm.date_start) {
+      toast.warning('Tanggal mulai wajib diisi');
+      return;
+    }
+    const dateEnd = leaveForm.date_end || leaveForm.date_start;
+    if (dateEnd < leaveForm.date_start) {
+      toast.warning('Tanggal selesai tidak boleh sebelum tanggal mulai');
+      return;
+    }
+    if (leaveForm.note.trim().length < 3) {
+      toast.warning('Keterangan wajib diisi', 'Minimal 3 karakter.');
+      return;
+    }
+    if (leaveForm.type === 'sakit' && !leaveFile) {
+      toast.warning('Lampiran sakit wajib', 'Unggah surat dokter atau bukti sakit.');
+      return;
+    }
+    setLeaveSaving(true);
+    try {
+      const form = new FormData();
+      form.append('type', leaveForm.type);
+      form.append('date_start', leaveForm.date_start);
+      form.append('date_end', dateEnd);
+      form.append('note', leaveForm.note.trim());
+      if (leaveFile) form.append('photo', leaveFile);
+      await api('/api/attendance/leave', { method: 'POST', body: form });
+      const label = statusMeta(leaveForm.type).label;
+      toast.success(`${label} disimpan`, `${leaveForm.date_start}${dateEnd !== leaveForm.date_start ? ` s.d. ${dateEnd}` : ''}`);
+      setLeaveOpen(false);
+      setLeaveFile(null);
+      await load({ silent: true });
+    } catch (error) {
+      toast.error('Gagal menyimpan penandaan', (error as Error).message);
+    } finally {
+      setLeaveSaving(false);
+    }
+  };
+
+  const cancelLeave = async (id: number) => {
+    try {
+      await api(`/api/attendance/leave/${id}`, { method: 'DELETE' });
+      toast.success('Penandaan dibatalkan');
+      await load({ silent: true });
+    } catch (error) {
+      toast.error('Gagal membatalkan penandaan', (error as Error).message);
+    }
+  };
+
+  const updateDraft = (staffId: number, patch: Partial<{ check_in: string; check_out: string; status: string; note: string }>) => {
+    dirtyRef.current.add(staffId);
+    setDrafts((prev) => ({
+      ...prev,
+      [staffId]: {
+        ...(prev[staffId] || { check_in: '', check_out: '', status: 'hadir', note: '' }),
+        ...patch,
+      },
+    }));
   };
 
   const saveRow = async (staff: User) => {
@@ -225,15 +440,23 @@ export default function AttendancePage() {
         method: 'POST',
         body: JSON.stringify({ user_id: staff.id, date, check_in: draft.check_in || null, check_out: draft.check_out || null, status: draft.status, note: draft.note }),
       });
+      dirtyRef.current.delete(staff.id);
       toast.success('Absensi disimpan', `${staff.name} • ${draft.status}`);
-      await load();
+      await load({ silent: true });
     } catch (error) {
       toast.error('Gagal menyimpan absensi', (error as Error).message);
     } finally { setSaving(''); }
   };
 
+  const applyPending = async () => {
+    dirtyRef.current.clear();
+    setPendingUpdate(false);
+    await load({ silent: true });
+    toast.success('Pembaruan absensi diterapkan');
+  };
+
   if (loading) return <PageLoader label="Memuat absensi..." />;
-  if (loadError) return <ErrorState message={loadError} onRetry={() => { setLoading(true); void load(); }} />;
+  if (loadError) return <ErrorState message={loadError} onRetry={() => { void load(); }} />;
 
   const filtered = (() => {
     if (!data) return [];
@@ -245,8 +468,19 @@ export default function AttendancePage() {
   const monthCount = (userId: number, status: string) =>
     Number(data?.month_summary.find((row) => row.user_id === userId && row.status === status)?.total || 0);
 
-  const todayMap = Object.fromEntries(STATUS.map((s) => [s.key, Number(data?.today_summary.find((row) => row.status === s.key)?.total || 0)]));
-  const present = todayMap.hadir || 0;
+  const staffRows = (data?.users || []).map((staff) => ({
+    staff,
+    record: data?.records.find((row) => row.user_id === staff.id) || null,
+  }));
+  const present = staffRows.filter((row) => row.record?.status === 'hadir').length;
+  const workingCount = staffRows.filter((row) => row.record?.status === 'hadir' && row.record?.check_in && !row.record?.check_out).length;
+  const izinCount = staffRows.filter((row) => row.record?.status === 'izin').length;
+  const sakitCount = staffRows.filter((row) => row.record?.status === 'sakit').length;
+  const cutiCount = staffRows.filter((row) => row.record?.status === 'cuti').length;
+  const alphaCount = staffRows.filter((row) => row.record?.status === 'alpha').length;
+  const unrecordedCount = staffRows.filter((row) => !row.record).length;
+
+  const duration = durationLabel(today?.check_in, today?.check_out);
 
   return (
     <div className="stack-lg">
@@ -254,9 +488,16 @@ export default function AttendancePage() {
         eyebrow="Kehadiran"
         title="Absensi Karyawan"
         subtitle={canManage ? 'Rekap kehadiran harian dan bulanan seluruh divisi.' : 'Catat kehadiran Anda dengan lokasi GPS.'}
-        actions={canManage ? (
-          <Button variant="secondary" icon={<Settings size={16} />} onClick={() => navigate('/attendance/settings')}>Lokasi Kantor</Button>
-        ) : undefined}
+        actions={(
+          <div className="row-gap">
+            {canManageLocation && (
+              <Button variant="secondary" icon={<Settings size={16} />} onClick={() => navigate('/attendance/settings')}>Lokasi Kantor</Button>
+            )}
+            <Button variant="ghost" size="sm" icon={<RefreshCw size={15} />} onClick={() => { void load({ silent: true }); }}>
+              Muat ulang
+            </Button>
+          </div>
+        )}
       />
 
       {canClock && (
@@ -264,13 +505,31 @@ export default function AttendancePage() {
           <div className="card-head">
             <div>
               <h3><MapPin size={17} /> Absensi Saya</h3>
-              <p>{fmtDate(mine?.date || todayISO(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
+              <p>
+                {fmtDate(mine?.date || todayISO(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+                {lastSync ? ` • Diperbarui ${lastSync}` : ''}
+              </p>
             </div>
             <div className="row-gap">
               {today?.check_in && <Badge tone="green"><CheckCircle2 size={12} /> Masuk {fmtTime(today.check_in)}</Badge>}
               {today?.check_out && <Badge tone="blue"><CheckCircle2 size={12} /> Keluar {fmtTime(today.check_out)}</Badge>}
+              {duration && <Badge tone="indigo"><Clock size={12} /> Durasi {duration}</Badge>}
+              {LEAVE_STATUSES.includes(today?.status || '') && (
+                <Badge tone={statusMeta(today?.status).tone}>{statusMeta(today?.status).label}</Badge>
+              )}
             </div>
           </div>
+
+          {leaveActive && (
+            <div className="alert alert-amber">
+              <CalendarCheck size={17} />
+              <span>
+                Hari ini tercatat <b>{statusMeta(today?.status).label}</b>
+                {today?.note ? ` — ${today.note}` : ''}. Clock In/Out tidak tersedia.
+                {today?.leave_proof_url ? ' Bukti terlampir.' : ''}
+              </span>
+            </div>
+          )}
 
           <div className="attendance-self-grid">
             <div className={`attendance-gps ${gps.status === 'ready' ? 'ok' : gps.status === 'error' ? 'bad' : ''}`}>
@@ -309,61 +568,155 @@ export default function AttendancePage() {
             </div>
 
             <div className="attendance-form">
-              {needsProof && (
-                <div className="alert alert-amber">
-                  <XCircle size={16} />
+              {!leaveActive && insideRadius && (
+                <div className="alert alert-teal">
+                  <CheckCircle2 size={16} />
                   <span>
-                    {noGps ? 'GPS tidak tersedia. ' : ''}
-                    {outside ? 'Anda di luar radius kantor. ' : ''}
-                    Wajib mengisi <b>keterangan</b> (min. 10 karakter) dan <b>foto lokasi</b>.
+                    Anda berada <b>di dalam radius</b> {office?.label || 'kantor'} ({distance} m). Keterangan &amp; foto tidak diperlukan.
                   </span>
                 </div>
               )}
-              <Field label="Keterangan" hint={needsProof ? 'Wajib: jelaskan alasan/tujuan berada di luar kantor.' : 'Opsional.'}>
-                <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Contoh: kunjungan klien di Jl. Soekarno-Hatta" />
-              </Field>
-              <div className="attendance-photo-row">
-                <input
-                  ref={photoInput}
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  hidden
-                  onChange={(e) => { void pickPhoto(e.target.files); e.target.value = ''; }}
-                />
-                <Button size="sm" variant="secondary" icon={<Camera size={14} />} loading={preparing} onClick={() => photoInput.current?.click()}>
-                  {photo ? 'Ganti foto' : needsProof ? 'Ambil foto lokasi' : 'Foto (opsional)'}
-                </Button>
-                {photo && (
-                  <div className="attendance-photo-preview">
-                    <img src={photo.dataUrl} alt="Foto lokasi" />
-                    <button type="button" className="icon-btn danger" onClick={() => setPhoto(null)} aria-label="Hapus foto"><XCircle size={14} /></button>
+              {!leaveActive && needsProof && (
+                <>
+                  <div className="alert alert-amber">
+                    <XCircle size={16} />
+                    <span>
+                      {noGps ? 'GPS tidak tersedia. ' : ''}
+                      {outside ? 'Anda di luar radius kantor. ' : ''}
+                      {!office?.configured && !noGps && !outside ? 'Lokasi kantor belum diatur. ' : ''}
+                      Wajib mengisi <b>keterangan</b> (min. 10 karakter) dan <b>foto lokasi</b>.
+                    </span>
                   </div>
-                )}
-              </div>
+                  <Field label="Keterangan" hint="Wajib: jelaskan alasan/tujuan berada di luar kantor.">
+                    <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Contoh: kunjungan klien di Jl. Soekarno-Hatta" />
+                  </Field>
+                  <div className="attendance-photo-row">
+                    <input
+                      ref={photoInput}
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      hidden
+                      onChange={(e) => { void pickPhoto(e.target.files); e.target.value = ''; }}
+                    />
+                    <Button size="sm" variant="secondary" icon={<Camera size={14} />} loading={preparing} onClick={() => photoInput.current?.click()}>
+                      {photo ? 'Ganti foto' : 'Ambil foto lokasi'}
+                    </Button>
+                    {photo && (
+                      <div className="attendance-photo-preview">
+                        <img src={photo.dataUrl} alt="Foto lokasi" />
+                        <button type="button" className="icon-btn danger" onClick={() => setPhoto(null)} aria-label="Hapus foto"><XCircle size={14} /></button>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
               <div className="row-gap">
-                <Button icon={<LogIn size={16} />} loading={clocking === 'in'} disabled={!proofReady} onClick={() => clock('in')}>Clock In</Button>
-                <Button variant="secondary" icon={<LogOut size={16} />} loading={clocking === 'out'} disabled={!proofReady} onClick={() => clock('out')}>Clock Out</Button>
+                <Button
+                  icon={<LogIn size={16} />}
+                  loading={clocking === 'in'}
+                  disabled={!phase.canClockIn || leaveActive || !proofReady}
+                  onClick={() => clock('in')}
+                >
+                  Clock In
+                </Button>
+                <Button
+                  variant="secondary"
+                  icon={<LogOut size={16} />}
+                  loading={clocking === 'out'}
+                  disabled={!phase.canClockOut || leaveActive || !proofReady}
+                  onClick={() => clock('out')}
+                >
+                  Clock Out
+                </Button>
+                <Button variant="ghost" icon={<CalendarCheck size={16} />} onClick={openLeave}>
+                  Ajukan Izin / Sakit / Cuti
+                </Button>
               </div>
-              {!proofReady && needsProof && <p className="muted small">Lengkapi keterangan & foto untuk mengaktifkan tombol absen.</p>}
+              {leaveActive && (
+                <p className="muted small">Hari ini tercatat {statusMeta(today?.status).label}. Tombol Clock In/Out dinonaktifkan.</p>
+              )}
+              {!leaveActive && phase.state === 'sudah_masuk' && (
+                <p className="muted small">Anda sudah Clock In pukul {fmtTime(today?.check_in)}. Tekan Clock Out saat pulang.</p>
+              )}
+              {!leaveActive && phase.state === 'sudah_pulang' && (
+                <p className="muted small">Absensi hari ini selesai pukul {fmtTime(today?.check_out)}{duration ? ` (durasi ${duration})` : ''}.</p>
+              )}
+              {!leaveActive && needsProof && !proofReady && (
+                <p className="muted small">Lengkapi keterangan &amp; foto untuk mengaktifkan tombol absen.</p>
+              )}
             </div>
           </div>
+
+          <div className="card-head" style={{ marginTop: 16 }}>
+            <div>
+              <h3><CalendarCheck size={17} /> Riwayat 7 Hari Terakhir</h3>
+              <p>Data absensi pribadi Anda (Masuk, Keluar, Durasi, Izin/Sakit/Cuti).</p>
+            </div>
+          </div>
+          {mine?.recent?.length ? (
+            <div className="table-wrap">
+              <table className="table attendance-table">
+                <thead>
+                  <tr>
+                    <th>Tanggal</th><th>Status</th><th>Masuk</th><th>Keluar</th><th>Durasi</th><th>Keterangan</th><th>Bukti</th><th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {mine.recent.map((rec) => {
+                    const meta = statusMeta(rec.status);
+                    const dur = durationLabel(rec.check_in, rec.check_out);
+                    const recDate = String(rec.date).slice(0, 10);
+                    const canCancel = LEAVE_STATUSES.includes(rec.status) && recDate >= todayISO() && !rec.check_in && !rec.check_out;
+                    return (
+                      <tr key={rec.id}>
+                        <td>{fmtDate(recDate, { weekday: 'short', day: 'numeric', month: 'short' })}</td>
+                        <td><Badge tone={meta.tone}>{meta.label}</Badge></td>
+                        <td>{rec.check_in ? fmtTime(rec.check_in) : '-'}</td>
+                        <td>{rec.check_out ? fmtTime(rec.check_out) : '-'}</td>
+                        <td>{dur || '-'}</td>
+                        <td>{rec.note || '-'}</td>
+                        <td>{rec.leave_proof_url ? <Thumb src={rec.leave_proof_url} alt="Bukti izin/sakit" size={34} /> : '-'}</td>
+                        <td>
+                          {canCancel && (
+                            <Button size="sm" variant="ghost" icon={<Trash2 size={13} />} onClick={() => cancelLeave(rec.id)}>
+                              Batalkan
+                            </Button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="muted small" style={{ marginTop: 8 }}>Belum ada riwayat absensi 7 hari terakhir.</p>
+          )}
         </section>
       )}
 
       {canManage && data && (
         <>
           <div className="stat-grid">
-            <div className="stat-card stat-green"><div className="stat-icon"><UserCheck size={20} /></div><div className="stat-body"><span className="stat-label">Hadir hari ini</span><strong className="stat-value">{present}</strong><span className="stat-sub">Dari {data.users.length} karyawan</span></div></div>
-            <div className="stat-card stat-blue"><div className="stat-icon"><Clock size={20} /></div><div className="stat-body"><span className="stat-label">Izin / sakit</span><strong className="stat-value">{(todayMap.izin || 0) + (todayMap.sakit || 0)}</strong><span className="stat-sub">{todayMap.izin || 0} izin • {todayMap.sakit || 0} sakit</span></div></div>
-            <div className="stat-card stat-red"><div className="stat-icon"><UserX size={20} /></div><div className="stat-body"><span className="stat-label">Alpha</span><strong className="stat-value">{todayMap.alpha || 0}</strong><span className="stat-sub">Belum hadir</span></div></div>
+            <div className="stat-card stat-green"><div className="stat-icon"><UserCheck size={20} /></div><div className="stat-body"><span className="stat-label">Hadir hari ini</span><strong className="stat-value">{present}</strong><span className="stat-sub">Dari {data.users.length} karyawan • {workingCount} sedang kerja</span></div></div>
+            <div className="stat-card stat-blue"><div className="stat-icon"><Clock size={20} /></div><div className="stat-body"><span className="stat-label">Izin / sakit / cuti</span><strong className="stat-value">{izinCount + sakitCount + cutiCount}</strong><span className="stat-sub">{izinCount} izin • {sakitCount} sakit • {cutiCount} cuti</span></div></div>
+            <div className="stat-card stat-red"><div className="stat-icon"><UserX size={20} /></div><div className="stat-body"><span className="stat-label">Alpha / belum tercatat</span><strong className="stat-value">{alphaCount + unrecordedCount}</strong><span className="stat-sub">{alphaCount} alpha • {unrecordedCount} belum tercatat</span></div></div>
             <div className="stat-card stat-indigo"><div className="stat-icon"><Users size={20} /></div><div className="stat-body"><span className="stat-label">Total karyawan</span><strong className="stat-value">{data.users.length}</strong><span className="stat-sub">Aktif di sistem</span></div></div>
           </div>
 
           <section className="card">
+            {pendingUpdate && (
+              <div className="alert alert-amber" style={{ marginBottom: 12 }}>
+                <RefreshCw size={16} />
+                <span>Ada pembaruan absensi dari server. Draft baris yang sedang Anda edit tidak ditimpa.</span>
+                <Button size="sm" variant="secondary" onClick={applyPending}>Terapkan Pembaruan</Button>
+              </div>
+            )}
             <div className="filter-bar">
-              <label className="date-field"><CalendarCheck size={16} /><input type="date" value={date} max={todayISO()} onChange={(e) => setDate(e.target.value)} /></label>
+              <label className="date-field"><CalendarCheck size={16} /><input type="date" value={date} max={todayISO()} onChange={(e) => { dirtyRef.current.clear(); setPendingUpdate(false); setDate(e.target.value); }} /></label>
               <SearchBox value={search} onChange={setSearch} placeholder="Cari karyawan..." />
+              <span className="muted small">Diperbarui {lastSync || '-'} • realtime</span>
             </div>
 
             {filtered.length === 0 ? (
@@ -373,7 +726,7 @@ export default function AttendancePage() {
                 <table className="table attendance-table">
                   <thead>
                     <tr>
-                      <th>Karyawan</th><th>Masuk</th><th>Keluar</th><th>Status</th><th>Lokasi</th><th>Catatan</th>
+                      <th>Karyawan</th><th>Masuk</th><th>Keluar</th><th>Status</th><th>Lokasi / Bukti</th><th>Catatan</th>
                       <th>Rekap bulan ini</th><th />
                     </tr>
                   </thead>
@@ -382,36 +735,52 @@ export default function AttendancePage() {
                       const draft = drafts[staff.id] || { check_in: '', check_out: '', status: 'hadir', note: '' };
                       const record = data.records.find((r) => r.user_id === staff.id);
                       const photoUrl = record?.check_in_photo_url || record?.check_out_photo_url;
+                      const proofUrl = record?.leave_proof_url;
+                      const isLeaveRow = LEAVE_STATUSES.includes(record?.status || '') || record?.status === 'libur';
                       const mapHref = mapsLink(record?.check_in_lat ?? record?.check_out_lat, record?.check_in_lng ?? record?.check_out_lng);
+                      const rowDuration = durationLabel(record?.check_in, record?.check_out);
                       return (
                         <tr key={staff.id}>
                           <td>
                             <div className="customer-row">
                               <Avatar name={staff.name} size={34} />
-                              <div><strong>{staff.name}</strong><span>{ROLE_LABEL[staff.role]}</span></div>
+                              <div>
+                                <strong>{staff.name}</strong>
+                                <span>
+                                  {ROLE_LABEL[staff.role]}
+                                  {!record && <> <Badge tone="amber">Belum tercatat</Badge></>}
+                                </span>
+                              </div>
                             </div>
                           </td>
-                          <td><input className="input input-time" type="time" value={draft.check_in} onChange={(e) => setDrafts((prev) => ({ ...prev, [staff.id]: { ...draft, check_in: e.target.value } }))} /></td>
-                          <td><input className="input input-time" type="time" value={draft.check_out} onChange={(e) => setDrafts((prev) => ({ ...prev, [staff.id]: { ...draft, check_out: e.target.value } }))} /></td>
+                          <td><input className="input input-time" type="time" value={draft.check_in} onChange={(e) => updateDraft(staff.id, { check_in: e.target.value })} /></td>
                           <td>
-                            <select className="input select-sm" value={draft.status} onChange={(e) => setDrafts((prev) => ({ ...prev, [staff.id]: { ...draft, status: e.target.value } }))}>
+                            <input className="input input-time" type="time" value={draft.check_out} onChange={(e) => updateDraft(staff.id, { check_out: e.target.value })} />
+                            {rowDuration && <div className="cell-sub">Durasi {rowDuration}</div>}
+                          </td>
+                          <td>
+                            <select className="input select-sm" value={draft.status} onChange={(e) => updateDraft(staff.id, { status: e.target.value })}>
                               {STATUS.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
                             </select>
                           </td>
                           <td>
                             <div className="attendance-location-cell">
-                              {locationBadge(record?.location_status)}
+                              {isLeaveRow
+                                ? <Badge tone={statusMeta(record?.status).tone} dot>{statusMeta(record?.status).label}</Badge>
+                                : locationBadge(record?.location_status)}
                               {record?.distance_m !== null && record?.distance_m !== undefined && <small>{record.distance_m} m</small>}
                               {photoUrl && <Thumb src={photoUrl} alt="Foto absensi" size={34} />}
+                              {proofUrl && <Thumb src={proofUrl} alt="Bukti izin/sakit" size={34} />}
                               {mapHref && <a className="link-btn" href={mapHref} target="_blank" rel="noreferrer">Peta</a>}
                             </div>
                           </td>
-                          <td><input className="input input-note" value={draft.note} placeholder="Opsional" onChange={(e) => setDrafts((prev) => ({ ...prev, [staff.id]: { ...draft, note: e.target.value } }))} /></td>
+                          <td><input className="input input-note" value={draft.note} placeholder="Opsional" onChange={(e) => updateDraft(staff.id, { note: e.target.value })} /></td>
                           <td>
                             <div className="attendance-badges">
                               <Badge tone="green">{monthCount(staff.id, 'hadir')} hadir</Badge>
                               <Badge tone="blue">{monthCount(staff.id, 'izin')} izin</Badge>
                               <Badge tone="amber">{monthCount(staff.id, 'sakit')} sakit</Badge>
+                              <Badge tone="indigo">{monthCount(staff.id, 'cuti')} cuti</Badge>
                               <Badge tone="red">{monthCount(staff.id, 'alpha')} alpha</Badge>
                             </div>
                           </td>
@@ -457,6 +826,87 @@ export default function AttendancePage() {
           </div>
         </section>
       )}
+
+      <Modal
+        open={leaveOpen}
+        onClose={() => setLeaveOpen(false)}
+        title="Ajukan Izin / Sakit / Cuti"
+        subtitle="Tandai kehadiran untuk satu atau beberapa hari sekaligus."
+        size="md"
+        footer={(
+          <>
+            <Button variant="secondary" onClick={() => setLeaveOpen(false)}>Batal</Button>
+            <Button icon={<Save size={15} />} loading={leaveSaving} onClick={submitLeave}>Simpan Penandaan</Button>
+          </>
+        )}
+      >
+        <div className="stack">
+          <Field label="Jenis" required>
+            <select
+              className="input"
+              value={leaveForm.type}
+              onChange={(e) => setLeaveForm({ ...leaveForm, type: e.target.value as 'izin' | 'sakit' | 'cuti' })}
+            >
+              {LEAVE_OPTIONS.map((option) => (
+                <option key={option.key} value={option.key}>{option.label} — {option.hint}</option>
+              ))}
+            </select>
+          </Field>
+          <div className="form-grid g-2">
+            <Field label="Tanggal mulai" required>
+              <input
+                className="input"
+                type="date"
+                min={todayISO()}
+                value={leaveForm.date_start}
+                onChange={(e) => setLeaveForm({ ...leaveForm, date_start: e.target.value, date_end: leaveForm.date_end < e.target.value ? e.target.value : leaveForm.date_end })}
+              />
+            </Field>
+            <Field label="Tanggal selesai" required>
+              <input
+                className="input"
+                type="date"
+                min={leaveForm.date_start || todayISO()}
+                value={leaveForm.date_end}
+                onChange={(e) => setLeaveForm({ ...leaveForm, date_end: e.target.value })}
+              />
+            </Field>
+          </div>
+          <Field label="Keterangan" required hint="Contoh: izin keperluan keluarga, sakit demam, cuti tahunan.">
+            <textarea
+              className="input textarea"
+              rows={3}
+              value={leaveForm.note}
+              onChange={(e) => setLeaveForm({ ...leaveForm, note: e.target.value })}
+              placeholder="Tulis keterangan..."
+            />
+          </Field>
+          <Field
+            label={leaveForm.type === 'sakit' ? 'Lampiran bukti sakit (wajib)' : 'Lampiran (opsional)'}
+            hint={leaveForm.type === 'sakit' ? 'Unggah foto surat dokter / bukti sakit.' : 'Mis. surat izin atau dokumen pendukung.'}
+          >
+            <div className="attendance-photo-row">
+              <input
+                type="file"
+                accept="image/*,application/pdf"
+                onChange={(e) => setLeaveFile(e.target.files?.[0] || null)}
+              />
+              {leaveFile && (
+                <span className="small muted">
+                  {leaveFile.name}{' '}
+                  <button type="button" className="link-btn" onClick={() => setLeaveFile(null)}>Hapus</button>
+                </span>
+              )}
+            </div>
+          </Field>
+          {leaveForm.type === 'sakit' && !leaveFile && (
+            <p className="small text-danger">Penandaan Sakit wajib menyertakan lampiran bukti.</p>
+          )}
+          <p className="muted small">
+            Penandaan langsung tersimpan. Tombol Clock In/Out nonaktif pada tanggal yang ditandai. Tanggal yang sudah memiliki jam absensi perlu dikoreksi admin.
+          </p>
+        </div>
+      </Modal>
     </div>
   );
 }

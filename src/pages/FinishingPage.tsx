@@ -9,6 +9,7 @@ import { api } from '../lib/api';
 import type { FinishingCheck, Order } from '../lib/types';
 import { finishExtra, fmtDate, fmtDateTime, grossSize, itemSize } from '../lib/format';
 import { useRealtime } from '../lib/realtime';
+import DivisionAttendance from '../components/DivisionAttendance';
 import {
   Button, Empty, Field, Modal, OrderStatusBadge, PageHeader, ErrorState, PageLoader,
 } from '../components/ui';
@@ -229,6 +230,8 @@ export default function FinishingPage() {
         subtitle="Cek setiap item dan jumlah, lakukan finishing, lalu packing dengan bukti foto wajib."
         actions={<Button variant="secondary" icon={<RefreshCw size={16} />} onClick={load}>Muat ulang</Button>}
       />
+
+      <DivisionAttendance role="finishing" />
 
       <div className="stat-grid">
         <div className="stat-card stat-amber"><div className="stat-icon"><ClipboardCheck size={20} /></div><div className="stat-body"><span className="stat-label">Antrean finishing</span><strong className="stat-value">{stats.queue}</strong><span className="stat-sub">Order selesai cetak</span></div></div>

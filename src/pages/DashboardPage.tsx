@@ -15,6 +15,7 @@ import {
   BarChart, Button, Empty, OrderStatusBadge, ErrorState, PageLoader, ProgressBar, Thumb,
 } from '../components/ui';
 import { AdvStatusBadge } from './advertising/shared';
+import DivisionAttendance from '../components/DivisionAttendance';
 
 interface DashboardData {
   stats: {
@@ -260,6 +261,8 @@ export default function DashboardPage() {
           <div className="poster-foot"><Activity size={14} /> Update realtime</div>
         </div>
       </section>
+
+      <DivisionAttendance title="Kehadiran Hari Ini" />
 
       {isAdvOnly && (
         <div className="alert alert-indigo">

@@ -151,7 +151,7 @@ function uploadsGuard(req, res, next) {
     return auth(req, res, () => {
       if (['admin', 'owner', 'super_admin'].includes(req.user.role)) return next();
       const url = `/uploads${rel}`;
-      return one('SELECT id FROM attendance WHERE user_id=? AND (check_in_photo_url=? OR check_out_photo_url=?) LIMIT 1', [req.user.id, url, url])
+      return one('SELECT id FROM attendance WHERE user_id=? AND (check_in_photo_url=? OR check_out_photo_url=? OR leave_proof_url=?) LIMIT 1', [req.user.id, url, url, url])
         .then((row) => {
           if (row) return next();
           return res.status(403).json({ error: 'Foto absensi hanya dapat diakses admin/owner atau pemiliknya.' });
@@ -186,7 +186,7 @@ export const fileUrl = (file) => {
 
 const storage = multer.diskStorage({
   destination: (req, _file, cb) => {
-    const toAttendance = String(req.originalUrl || '').includes('/attendance/clock');
+    const toAttendance = /\/attendance\/(clock|leave)/.test(String(req.originalUrl || ''));
     cb(null, toAttendance ? attendanceUploadsDir : uploadsDir);
   },
   filename: (_req, file, cb) => {

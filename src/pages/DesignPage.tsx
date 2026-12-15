@@ -10,6 +10,7 @@ import { api } from '../lib/api';
 import type { Order, OrderItem } from '../lib/types';
 import { fmtDate, fmtDateTime } from '../lib/format';
 import { useRealtime } from '../lib/realtime';
+import DivisionAttendance from '../components/DivisionAttendance';
 import {
   Button, DesignStatusBadge, Empty, Field, Modal, OrderStatusBadge, PageHeader, ErrorState, PageLoader,
   SearchBox, Thumb,
@@ -262,6 +263,8 @@ export default function DesignPage() {
         subtitle="Satu preview untuk seluruh order. Unggah TIF manual atau massal, pantau revisi, dan siapkan file cetak."
         actions={<Button variant="secondary" icon={<RefreshCw size={16} />} onClick={load}>Muat ulang</Button>}
       />
+
+      <DivisionAttendance role="desainer" />
 
       {revisiBaru > 0 && (
         <div className="alert alert-amber">

@@ -839,3 +839,13 @@ tr.row-selected td { background: var(--teal-soft); }
   padding: 12px 14px;
   margin: 0;
 }
+
+/* Paket N — Kehadiran Divisi & rekap absensi realtime */
+.division-attendance .card-head { flex-wrap: wrap; gap: 10px; }
+.division-attendance-table { min-width: 680px; }
+.division-attendance .row-gap { flex-wrap: wrap; }
+.month-cell.tone-gray { --tone: var(--muted-2); --tone-soft: var(--surface-2); }
+.input[type="file"] { padding: 6px 8px; }
+@media (max-width: 720px) {
+  .division-attendance .card-head { align-items: flex-start; }
+}

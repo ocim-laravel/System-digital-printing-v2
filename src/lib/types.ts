@@ -320,7 +320,7 @@ export interface Attendance {
   date: string;
   check_in?: string | null;
   check_out?: string | null;
-  status: 'hadir' | 'izin' | 'sakit' | 'alpha' | 'libur';
+  status: 'hadir' | 'izin' | 'sakit' | 'alpha' | 'libur' | 'cuti';
   note?: string | null;
   check_in_lat?: number | string | null;
   check_in_lng?: number | string | null;
@@ -330,6 +330,7 @@ export interface Attendance {
   check_out_accuracy?: number | string | null;
   check_in_photo_url?: string | null;
   check_out_photo_url?: string | null;
+  leave_proof_url?: string | null;
   location_status?: 'dalam_radius' | 'luar_radius' | 'tidak_diketahui' | null;
   distance_m?: number | null;
 }

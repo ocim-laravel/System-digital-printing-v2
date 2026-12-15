@@ -468,7 +468,7 @@ const schema = [
     date DATE NOT NULL,
     check_in TIME NULL,
     check_out TIME NULL,
-    status ENUM('hadir','izin','sakit','alpha','libur') NOT NULL DEFAULT 'hadir',
+    status ENUM('hadir','izin','sakit','alpha','libur','cuti') NOT NULL DEFAULT 'hadir',
     note VARCHAR(255) NULL,
     created_by INT NULL,
     check_in_lat DECIMAL(10,7) NULL,
@@ -479,6 +479,7 @@ const schema = [
     check_out_accuracy DECIMAL(8,2) NULL,
     check_in_photo_url VARCHAR(255) NULL,
     check_out_photo_url VARCHAR(255) NULL,
+    leave_proof_url VARCHAR(255) NULL,
     location_status ENUM('dalam_radius','luar_radius','tidak_diketahui') NULL,
     distance_m INT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -635,7 +636,7 @@ export function getDbMode() {
 }
 
 // Migrasi berversi: kolom baru hanya diperiksa sekali per versi skema.
-export const SCHEMA_VERSION = '2026-12-14-01';
+export const SCHEMA_VERSION = '2026-12-16-01';
 
 async function migrateSchema(p) {
   await p.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -646,6 +647,8 @@ async function migrateSchema(p) {
   const [rows] = await p.query('SELECT version FROM schema_migrations WHERE version=? LIMIT 1', [SCHEMA_VERSION]);
   if (rows.length) return;
   await ensureColumns(p);
+  // Status cuti terpisah pada absensi (paket N).
+  await p.query("ALTER TABLE attendance MODIFY COLUMN status ENUM('hadir','izin','sakit','alpha','libur','cuti') NOT NULL DEFAULT 'hadir'").catch(() => {});
   // Baris lama belum punya status lokasi → tandai 'tidak_diketahui' (aman, tidak menghapus data).
   await p.query("UPDATE attendance SET location_status='tidak_diketahui' WHERE location_status IS NULL").catch(() => {});
   await p.execute('INSERT IGNORE INTO schema_migrations (version, description) VALUES (?,?)', [
@@ -684,6 +687,7 @@ async function ensureColumns(p) {
     ['attendance', 'check_out_photo_url', 'VARCHAR(255) NULL AFTER check_in_photo_url'],
     ['attendance', 'location_status', "ENUM('dalam_radius','luar_radius','tidak_diketahui') NULL AFTER check_out_photo_url"],
     ['attendance', 'distance_m', 'INT NULL AFTER location_status'],
+    ['attendance', 'leave_proof_url', 'VARCHAR(255) NULL AFTER check_out_photo_url'],
   ];
   for (const [table, column, definition] of columns) {
     const [rows] = await p.query(

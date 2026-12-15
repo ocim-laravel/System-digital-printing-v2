@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   haversineMeters, evaluateLocation, validateProof, parseCoordinate, isOfficeConfigured,
+  attendancePhase, validateClockAction, dateRange, validateLeaveRequest,
   LOCATION_STATUS,
 } from '../server/attendance.js';
 
@@ -82,4 +83,115 @@ describe('validateProof', () => {
 describe('isOfficeConfigured', () => {
   it('true bila lat & lng valid', () => expect(isOfficeConfigured(OFFICE)).toBe(true));
   it('false bila kosong', () => expect(isOfficeConfigured({})).toBe(false));
+});
+
+describe('attendancePhase', () => {
+  it('belum ada record → belum_masuk, boleh Clock In', () => {
+    const phase = attendancePhase(null);
+    expect(phase.state).toBe('belum_masuk');
+    expect(phase.canClockIn).toBe(true);
+    expect(phase.canClockOut).toBe(false);
+  });
+  it('sudah Clock In → hanya Clock Out yang boleh', () => {
+    const phase = attendancePhase({ status: 'hadir', check_in: '08:02:00', check_out: null });
+    expect(phase.state).toBe('sudah_masuk');
+    expect(phase.canClockIn).toBe(false);
+    expect(phase.canClockOut).toBe(true);
+  });
+  it('sudah Clock Out → keduanya tidak boleh', () => {
+    const phase = attendancePhase({ status: 'hadir', check_in: '08:02:00', check_out: '17:05:00' });
+    expect(phase.state).toBe('sudah_pulang');
+    expect(phase.canClockIn).toBe(false);
+    expect(phase.canClockOut).toBe(false);
+  });
+  it('izin/sakit/cuti/libur memblokir kedua tombol', () => {
+    for (const status of ['izin', 'sakit', 'cuti', 'libur']) {
+      const phase = attendancePhase({ status });
+      expect(phase.state).toBe(status);
+      expect(phase.canClockIn).toBe(false);
+      expect(phase.canClockOut).toBe(false);
+    }
+  });
+});
+
+describe('validateClockAction', () => {
+  it('Clock Out sebelum Clock In ditolak', () => {
+    const err = validateClockAction({ type: 'out', record: null });
+    expect(err.state).toBe('belum_masuk');
+    expect(err.error).toMatch(/Clock In terlebih dahulu/i);
+  });
+  it('Clock In kedua ditolak', () => {
+    const err = validateClockAction({ type: 'in', record: { status: 'hadir', check_in: '08:00:00' } });
+    expect(err.state).toBe('sudah_masuk');
+    expect(err.error).toMatch(/sudah Clock In/i);
+  });
+  it('Clock Out kedua ditolak', () => {
+    const err = validateClockAction({ type: 'out', record: { status: 'hadir', check_in: '08:00:00', check_out: '17:00:00' } });
+    expect(err.state).toBe('sudah_pulang');
+    expect(err.error).toMatch(/sudah Clock Out/i);
+  });
+  it('urutan sah tidak menghasilkan error', () => {
+    expect(validateClockAction({ type: 'in', record: null })).toBeNull();
+    expect(validateClockAction({ type: 'in', record: { status: 'hadir', check_in: null } })).toBeNull();
+    expect(validateClockAction({ type: 'out', record: { status: 'hadir', check_in: '08:00:00', check_out: null } })).toBeNull();
+  });
+  it('record izin/cuti memblokir clock', () => {
+    const err = validateClockAction({ type: 'in', record: { status: 'cuti' } });
+    expect(err.state).toBe('cuti');
+    expect(err.error).toMatch(/Cuti/i);
+  });
+  it('jenis tidak valid ditolak', () => {
+    expect(validateClockAction({ type: 'x', record: null }).error).toMatch(/tidak valid/i);
+  });
+});
+
+describe('dateRange', () => {
+  it('rentang inklusif beberapa hari', () => {
+    expect(dateRange('2026-12-15', '2026-12-17').dates).toEqual(['2026-12-15', '2026-12-16', '2026-12-17']);
+  });
+  it('satu hari', () => {
+    expect(dateRange('2026-12-15', '2026-12-15').dates).toEqual(['2026-12-15']);
+  });
+  it('selesai sebelum mulai ditolak', () => {
+    expect(dateRange('2026-12-17', '2026-12-15').error).toMatch(/setelah/i);
+  });
+  it('format tidak valid ditolak', () => {
+    expect(dateRange('2026-02-31', '2026-03-01').error).toMatch(/tidak valid/i);
+    expect(dateRange('15-12-2026', '2026-12-16').error).toMatch(/tidak valid/i);
+  });
+  it('melebihi batas 30 hari ditolak', () => {
+    expect(dateRange('2026-12-01', '2027-01-05').error).toMatch(/maksimal 30/i);
+  });
+});
+
+describe('validateLeaveRequest', () => {
+  const base = { type: 'izin', start: '2026-12-15', end: '2026-12-16', note: 'Keperluan keluarga', photoUrl: null, today: '2026-12-15' };
+  it('izin tanpa lampiran diterima', () => {
+    const result = validateLeaveRequest(base);
+    expect(result.error).toBeUndefined();
+    expect(result.dates).toEqual(['2026-12-15', '2026-12-16']);
+  });
+  it('cuti diterima', () => {
+    const result = validateLeaveRequest({ ...base, type: 'cuti', note: 'Cuti tahunan' });
+    expect(result.error).toBeUndefined();
+  });
+  it('sakit tanpa lampiran ditolak', () => {
+    const result = validateLeaveRequest({ ...base, type: 'sakit' });
+    expect(result.error).toMatch(/wajib diunggah/i);
+    expect(result.code).toBe('proof_required');
+  });
+  it('sakit dengan lampiran diterima', () => {
+    const result = validateLeaveRequest({ ...base, type: 'sakit', photoUrl: '/uploads/attendance/surat.jpg' });
+    expect(result.error).toBeUndefined();
+  });
+  it('jenis tidak dikenal ditolak', () => {
+    expect(validateLeaveRequest({ ...base, type: 'libur' }).error).toMatch(/izin, sakit, atau cuti/i);
+  });
+  it('keterangan wajib', () => {
+    expect(validateLeaveRequest({ ...base, note: ' ' }).error).toMatch(/Keterangan wajib/i);
+  });
+  it('tanggal lampau ditolak', () => {
+    const result = validateLeaveRequest({ ...base, start: '2026-12-14', end: '2026-12-14', today: '2026-12-15' });
+    expect(result.error).toMatch(/sebelum hari ini/i);
+  });
 });

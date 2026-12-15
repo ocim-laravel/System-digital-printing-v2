@@ -207,3 +207,13 @@ Teknologi: React + Vite + Express + MySQL (MariaDB), realtime SSE, tanpa socket.
 - Admin/owner dapat memilih **gaya default** serta membuat, mengubah, menonaktifkan, dan menghapus **template kustom** di tab **Template Pesan** pada WhatsApp Center (dengan chip variabel dan pratinjau).
 - Saat mengirim WhatsApp dari detail order, gaya bahasa dan template kustom juga dapat dipilih per pesan.
 - API: GET/POST /api/wa/templates, PUT/DELETE /api/wa/templates/:id, POST /api/wa/templates/preview, PUT /api/wa/template-settings (admin/owner).
+
+## Absensi Realtime, Izin/Sakit/Cuti & Kehadiran Divisi
+
+- **State machine harian**: Clock In dulu → tombol Clock In nonaktif, hanya Clock Out aktif → setelah Clock Out keduanya nonaktif. Urutan terbalik/duplikat ditolak server (409).
+- **Form bersyarat radius**: bila GPS terbaca dan berada di dalam radius kantor, keterangan & foto disembunyikan (tidak wajib); di luar radius / GPS gagal / kantor belum diatur, keterangan (min. 10 karakter) + foto wajib diisi.
+- **Realtime tanpa refresh**: clock in/out, koreksi admin, izin/sakit/cuti, dan perubahan radius kantor langsung memperbarui kartu absensi, tabel admin, dan panel **Kehadiran Divisi** via SSE.
+- **Izin / Sakit / Cuti multi-hari**: staf dapat menandai sendiri (tanpa persetujuan) untuk rentang tanggal; lampiran **wajib untuk Sakit**; staf dapat membatalkan tandaannya untuk hari ini/mendatang bila belum ada jam absen. Status **Cuti** terpisah; koreksi tanggal lampau lewat admin.
+- **Riwayat 7 hari** pribadi + durasi kerja tampil di kartu Absensi Saya; user tanpa record ditandai **Belum tercatat**.
+- **Panel Kehadiran Divisi** tampil di Dashboard, Papan Produksi, Desain, Operator Cetak, Finishing, dan Advertising (endpoint GET /api/attendance/division).
+- API baru: POST /api/attendance/leave, DELETE /api/attendance/leave/:id, GET /api/attendance/division.

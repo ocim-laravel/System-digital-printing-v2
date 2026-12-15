@@ -11,6 +11,7 @@ import { fmtDate, todayISO } from '../../lib/format';
 import {
   Badge, Button, ConfirmDialog, Empty, ErrorState, PageHeader, SearchBox, StatCard, Tabs,
 } from '../../components/ui';
+import DivisionAttendance from '../../components/DivisionAttendance';
 import {
   ADV_SERVICE_LABELS, AdvSourceBadge, AdvStatusBadge, AdvTeam,
 } from './shared';
@@ -110,6 +111,8 @@ export default function AdvertisingOrdersPage() {
           </div>
         </div>
       )}
+
+      <DivisionAttendance role="advertising" />
 
       <div className="stat-grid">
         <StatCard
