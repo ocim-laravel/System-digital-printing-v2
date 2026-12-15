@@ -27,9 +27,11 @@ const NAV: NavGroup[] = [
     title: 'Utama',
     items: [
       { to: '/', label: 'Dashboard', icon: <LayoutDashboard size={18} />, roles: ALL, end: true },
+      { to: '/command-center', label: 'Pusat Kendali Admin', icon: <Activity size={18} />, roles: ['super_admin', 'owner', 'admin'] },
       { to: '/orders', label: 'Manajemen Order', icon: <ShoppingBag size={18} />, roles: ['super_admin', 'owner', 'admin', 'operator_cetak', 'finishing'] },
       { to: '/pickup', label: 'Serah Terima', icon: <ClipboardCheck size={18} />, roles: ['admin', 'operator_cetak', 'finishing'], badge: 'pickup' },
       { to: '/customers', label: 'Pelanggan', icon: <Users size={18} />, roles: ['super_admin', 'owner', 'admin'] },
+      { to: '/cashier', label: 'Kasir & Piutang', icon: <ReceiptText size={18} />, roles: ['super_admin', 'owner', 'admin'] },
       { to: '/billing', label: 'Tagihan & Nota', icon: <ReceiptText size={18} />, roles: ['super_admin', 'owner', 'admin'] },
     ],
   },
@@ -80,6 +82,8 @@ const NAV: NavGroup[] = [
 const PAGE_TITLE: Record<string, string> = {
   '/': 'Dashboard',
   '/orders': 'Manajemen Order',
+  '/command-center': 'Pusat Kendali Admin',
+  '/cashier': 'Kasir & Piutang',
   '/orders/new': 'Buat Order Baru',
   '/pickup': 'Serah Terima',
   '/customers': 'Pelanggan',

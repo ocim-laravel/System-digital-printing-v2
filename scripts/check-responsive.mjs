@@ -17,6 +17,8 @@ const VIEWPORTS = [
 const ROUTES = [
   ['dashboard', '/'],
   ['orders', '/orders'],
+  ['command-center', '/command-center'],
+  ['cashier', '/cashier'],
   ['order-detail', '/orders/1'],
   ['order-new', '/orders/new'],
   ['design', '/design'],

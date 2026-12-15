@@ -8,7 +8,7 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { api } from '../lib/api';
 import type { Attendance, AttendanceOffice, AttendanceSession, User } from '../lib/types';
-import { fmtDate, fmtTime, ROLE_LABEL, todayISO } from '../lib/format';
+import { fmtDate, fmtDateTime, fmtTime, ROLE_LABEL, todayISO } from '../lib/format';
 import {
   LEAVE_STATUSES, attendanceState, durationLabel, formatMinutes, statusMeta,
 } from '../lib/attendance';
@@ -27,11 +27,27 @@ interface AttendanceData {
   users: User[];
   records: Attendance[];
   open_sessions?: AttendanceSession[];
+  month_holidays?: Array<{ id: number; date: string; name: string }>;
+  month_leaves?: Array<{ id: number; user_id: number; date: string; status: string; note?: string | null; leave_proof_url?: string | null; user_name: string }>;
   date: string;
   month: string;
   month_summary: Array<{ user_id: number; status: string; total: number }>;
   today_summary: Array<{ status: string; total: number }>;
   location: AttendanceOffice;
+}
+
+interface AuditSession extends AttendanceSession {
+  user_name: string;
+  role?: string;
+  flags: string[];
+  location_note?: string | null;
+}
+
+interface AuditData {
+  from: string;
+  to: string;
+  sessions: AuditSession[];
+  summary: { total: number; luar_radius: number; lintas_hari: number; uang_makan_double: number; lembur: number };
 }
 
 interface PhaseInfo {
@@ -115,6 +131,17 @@ export default function AttendancePage() {
   const [lastSync, setLastSync] = useState('');
   const [leaveOpen, setLeaveOpen] = useState(false);
   const [leaveSaving, setLeaveSaving] = useState(false);
+  const [audit, setAudit] = useState<AuditData | null>(null);
+  const [holidayForm, setHolidayForm] = useState({ date: todayISO(), name: '' });
+  const [holidaySaving, setHolidaySaving] = useState(false);
+  const [sessionAction, setSessionAction] = useState<{
+    mode: 'correct' | 'void';
+    session: AuditSession;
+    check_in_at: string;
+    check_out_at: string;
+    reason: string;
+  } | null>(null);
+  const [sessionSaving, setSessionSaving] = useState(false);
   const [leaveForm, setLeaveForm] = useState<{ type: 'izin' | 'sakit' | 'cuti'; date_start: string; date_end: string; note: string }>({
     type: 'izin', date_start: todayISO(), date_end: todayISO(), note: '',
   });
@@ -154,8 +181,13 @@ export default function AttendancePage() {
     }
     try {
       if (canManage) {
-        const result = await api<AttendanceData>(`/api/attendance?date=${date}`);
+        const monthStart = `${date.slice(0, 7)}-01`;
+        const [result, auditResult] = await Promise.all([
+          api<AttendanceData>(`/api/attendance?date=${date}`),
+          api<AuditData>(`/api/attendance/audit?from=${monthStart}&to=${date}`).catch(() => null),
+        ]);
         setData(result);
+        if (auditResult) setAudit(auditResult);
         setDrafts((prev) => {
           const next: Record<number, { check_in: string; check_out: string; status: string; note: string }> = {};
           for (const staff of result.users) {
@@ -482,6 +514,75 @@ export default function AttendancePage() {
     toast.success('Pembaruan absensi diterapkan');
   };
 
+  const saveHoliday = async () => {
+    if (!holidayForm.date || !holidayForm.name.trim()) {
+      toast.warning('Tanggal dan nama hari libur wajib diisi');
+      return;
+    }
+    setHolidaySaving(true);
+    try {
+      await api('/api/attendance/holidays', { method: 'POST', body: JSON.stringify({ date: holidayForm.date, name: holidayForm.name.trim() }) });
+      toast.success('Hari libur ditambahkan', holidayForm.name.trim());
+      setHolidayForm({ date: holidayForm.date, name: '' });
+      await load({ silent: true });
+    } catch (error) {
+      toast.error('Gagal menambah hari libur', (error as Error).message);
+    } finally { setHolidaySaving(false); }
+  };
+
+  const removeHoliday = async (id: number, name: string) => {
+    if (!window.confirm(`Hapus hari libur "${name}"?`)) return;
+    try {
+      await api(`/api/attendance/holidays/${id}`, { method: 'DELETE' });
+      toast.success('Hari libur dihapus');
+      await load({ silent: true });
+    } catch (error) {
+      toast.error('Gagal menghapus hari libur', (error as Error).message);
+    }
+  };
+
+  const openSessionAction = (mode: 'correct' | 'void', session: AuditSession) => {
+    setSessionAction({
+      mode,
+      session,
+      check_in_at: String(session.check_in_at).slice(0, 16).replace(' ', 'T'),
+      check_out_at: session.check_out_at ? String(session.check_out_at).slice(0, 16).replace(' ', 'T') : '',
+      reason: '',
+    });
+  };
+
+  const submitSessionAction = async () => {
+    if (!sessionAction) return;
+    if (sessionAction.reason.trim().length < 3) {
+      toast.warning('Alasan wajib diisi (minimal 3 karakter)');
+      return;
+    }
+    setSessionSaving(true);
+    try {
+      if (sessionAction.mode === 'correct') {
+        await api(`/api/attendance/sessions/${sessionAction.session.id}/correct`, {
+          method: 'POST',
+          body: JSON.stringify({
+            check_in_at: sessionAction.check_in_at,
+            check_out_at: sessionAction.check_out_at || null,
+            reason: sessionAction.reason.trim(),
+          }),
+        });
+        toast.success('Sesi absensi dikoreksi', sessionAction.session.user_name);
+      } else {
+        await api(`/api/attendance/sessions/${sessionAction.session.id}/void`, {
+          method: 'POST',
+          body: JSON.stringify({ reason: sessionAction.reason.trim() }),
+        });
+        toast.success('Sesi absensi dihapus', sessionAction.session.user_name);
+      }
+      setSessionAction(null);
+      await load({ silent: true });
+    } catch (error) {
+      toast.error('Gagal memproses koreksi sesi', (error as Error).message);
+    } finally { setSessionSaving(false); }
+  };
+
   if (loading) return <PageLoader label="Memuat absensi..." />;
   if (loadError) return <ErrorState message={loadError} onRetry={() => { void load(); }} />;
 
@@ -509,6 +610,24 @@ export default function AttendancePage() {
   const unrecordedCount = staffRows.filter((row) => !row.record).length;
 
   const duration = durationLabel(today?.check_in, today?.check_out);
+  const monthDays = (() => {
+    const [y, m] = date.slice(0, 7).split('-').map(Number);
+    const total = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return Array.from({ length: total }, (_, i) => `${date.slice(0, 7)}-${String(i + 1).padStart(2, '0')}`);
+  })();
+  const holidayByDate: Record<string, { id: number; name: string }> = {};
+  for (const h of data?.month_holidays || []) holidayByDate[String(h.date).slice(0, 10)] = { id: h.id, name: h.name };
+  const leavesByDate: Record<string, Array<{ id: number; user_name: string; status: string; note?: string | null }>> = {};
+  for (const l of data?.month_leaves || []) {
+    const key = String(l.date).slice(0, 10);
+    if (!leavesByDate[key]) leavesByDate[key] = [];
+    leavesByDate[key].push(l);
+  }
+  const sessionBadgeTone = (flag: string) => flag === 'luar_radius' ? 'amber' : flag === 'lintas_hari' || flag === 'aktif_lintas_hari' ? 'indigo' : flag === 'uang_makan_double' ? 'green' : 'blue';
+  const sessionFlagLabel: Record<string, string> = {
+    luar_radius: 'Luar radius', lintas_hari: 'Lintas hari', aktif_lintas_hari: 'Aktif lintas hari',
+    uang_makan_double: 'Uang makan double', lembur: 'Lembur',
+  };
 
   return (
     <div className="stack-lg">
@@ -920,6 +1039,108 @@ export default function AttendancePage() {
               })}
             </div>
           </section>
+
+          <section className="card">
+            <div className="card-head">
+              <div>
+                <h3><CalendarCheck size={17} /> Kalender Cuti &amp; Hari Libur — {fmtDate(`${data.month}-01`, { month: 'long', year: 'numeric' })}</h3>
+                <p>Hari libur dan penandaan izin/sakit/cuti karyawan pada bulan terpilih.</p>
+              </div>
+            </div>
+            <div className="calendar-month-grid">
+              {monthDays.map((day) => {
+                const holiday = holidayByDate[day];
+                const leaves = leavesByDate[day] || [];
+                const isToday = day === todayISO();
+                return (
+                  <div key={day} className={`calendar-day ${holiday ? 'holiday' : ''} ${isToday ? 'today' : ''}`}>
+                    <strong>{fmtDate(day, { weekday: 'short', day: 'numeric' })}</strong>
+                    {holiday && <Badge tone="amber">Libur: {holiday.name}</Badge>}
+                    {leaves.map((lv) => (
+                      <span key={lv.id} title={lv.note || ''} className="small">
+                        {lv.user_name} • {statusMeta(lv.status).label}
+                      </span>
+                    ))}
+                    {leaves.length === 0 && !holiday && <span className="muted small">-</span>}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="cc-grid" style={{ marginTop: 14 }}>
+              <div className="stack-tight">
+                <strong>Hari Libur Bulan Ini</strong>
+                {data.month_holidays?.length ? (
+                  <div className="holiday-list">
+                    {data.month_holidays.map((h) => (
+                      <span key={h.id} className="badge badge-amber" style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                        {fmtDate(h.date, { day: 'numeric', month: 'short' })} — {h.name}
+                        <button type="button" className="link-btn" onClick={() => removeHoliday(h.id, h.name)}>Hapus</button>
+                      </span>
+                    ))}
+                  </div>
+                ) : <span className="muted small">Belum ada hari libur pada bulan ini.</span>}
+              </div>
+              <div className="stack-tight">
+                <strong>Tambah Hari Libur</strong>
+                <div className="form-grid g-2">
+                  <Field label="Tanggal"><input className="input" type="date" value={holidayForm.date} onChange={(e) => setHolidayForm({ ...holidayForm, date: e.target.value })} /></Field>
+                  <Field label="Nama hari libur"><input className="input" value={holidayForm.name} onChange={(e) => setHolidayForm({ ...holidayForm, name: e.target.value })} placeholder="Contoh: Hari Raya / Libur Kantor" /></Field>
+                </div>
+                <div><Button size="sm" icon={<Save size={13} />} loading={holidaySaving} onClick={saveHoliday}>Tambah Hari Libur</Button></div>
+              </div>
+            </div>
+          </section>
+
+          <section className="card">
+            <div className="card-head">
+              <div>
+                <h3><Clock size={17} /> Audit &amp; Koreksi Sesi Absensi</h3>
+                <p>Sesi luar radius, lintas hari, lembur, atau uang makan double pada {fmtDate(`${date.slice(0, 7)}-01`, { month: 'long', year: 'numeric' })}. Koreksi &amp; penghapusan selalu memakai alasan dan tercatat di audit log.</p>
+              </div>
+              <div className="row-gap">
+                <Badge tone="amber">Luar radius {audit?.summary.luar_radius || 0}</Badge>
+                <Badge tone="indigo">Lintas hari {audit?.summary.lintas_hari || 0}</Badge>
+                <Badge tone="green">Uang makan 2× {audit?.summary.uang_makan_double || 0}</Badge>
+                <Badge tone="blue">Lembur {audit?.summary.lembur || 0}</Badge>
+              </div>
+            </div>
+            {!audit || audit.sessions.length === 0 ? (
+              <Empty icon={<CheckCircle2 size={28} />} title="Tidak ada sesi perlu ditinjau" message="Semua sesi absensi pada periode ini normal." />
+            ) : (
+              <div className="table-wrap">
+                <table className="table attendance-table">
+                  <thead>
+                    <tr><th>Karyawan</th><th>Masuk</th><th>Keluar</th><th>Durasi</th><th>Lembur</th><th>Makan</th><th>Catatan / Flags</th><th /></tr>
+                  </thead>
+                  <tbody>
+                    {audit.sessions.map((session) => (
+                      <tr key={session.id}>
+                        <td><strong>{session.user_name}</strong><div className="cell-sub">{ROLE_LABEL[session.role || ''] || session.role || ''}</div></td>
+                        <td>{fmtDateTime(session.check_in_at)}</td>
+                        <td>{session.check_out_at ? fmtDateTime(session.check_out_at) : <Badge tone="green" dot>Aktif</Badge>}</td>
+                        <td>{session.check_out_at ? formatMinutes(session.duration_minutes) : '-'}</td>
+                        <td>{formatMinutes(session.overtime_minutes)}</td>
+                        <td>{Number(session.meal_count || 0)}×</td>
+                        <td>
+                          <div className="attendance-badges">
+                            {session.flags.map((flag) => (
+                              <Badge key={flag} tone={sessionBadgeTone(flag)}>{sessionFlagLabel[flag] || flag}</Badge>
+                            ))}
+                          </div>
+                          {session.location_note && <div className="cell-sub">{session.location_note}</div>}
+                        </td>
+                        <td className="row-action">
+                          <Button size="sm" variant="soft" onClick={() => openSessionAction('correct', session)}>Koreksi</Button>
+                          <Button size="sm" variant="ghost" icon={<Trash2 size={13} />} onClick={() => openSessionAction('void', session)}>Hapus</Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
         </>
       )}
 
@@ -1026,6 +1247,60 @@ export default function AttendancePage() {
             Penandaan langsung tersimpan. Tombol Clock In/Out nonaktif pada tanggal yang ditandai. Tanggal yang sudah memiliki jam absensi perlu dikoreksi admin.
           </p>
         </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(sessionAction)}
+        onClose={() => setSessionAction(null)}
+        title={sessionAction?.mode === 'correct' ? 'Koreksi Sesi Absensi' : 'Hapus Sesi Absensi'}
+        subtitle={sessionAction ? `${sessionAction.session.user_name} • ${fmtDateTime(sessionAction.session.check_in_at)}` : ''}
+        size="md"
+        footer={(
+          <>
+            <Button variant="secondary" onClick={() => setSessionAction(null)}>Batal</Button>
+            <Button icon={<Save size={15} />} loading={sessionSaving} onClick={submitSessionAction}>
+              {sessionAction?.mode === 'correct' ? 'Simpan Koreksi' : 'Hapus Sesi'}
+            </Button>
+          </>
+        )}
+      >
+        {sessionAction && (
+          <div className="stack">
+            <div className="alert alert-amber">
+              <XCircle size={17} />
+              <span>Koreksi/penghapusan sesi akan menghitung ulang rekap harian, absensi, dan pratinjau payroll. Aksi tercatat di audit log dan diberitahukan ke karyawan.</span>
+            </div>
+            {sessionAction.mode === 'correct' && (
+              <div className="form-grid g-2">
+                <Field label="Waktu masuk" required>
+                  <input
+                    className="input"
+                    type="datetime-local"
+                    value={sessionAction.check_in_at}
+                    onChange={(e) => setSessionAction({ ...sessionAction, check_in_at: e.target.value })}
+                  />
+                </Field>
+                <Field label="Waktu keluar" hint="Kosongkan bila sesi masih aktif">
+                  <input
+                    className="input"
+                    type="datetime-local"
+                    value={sessionAction.check_out_at}
+                    onChange={(e) => setSessionAction({ ...sessionAction, check_out_at: e.target.value })}
+                  />
+                </Field>
+              </div>
+            )}
+            <Field label="Alasan" required hint="Contoh: lupa Clock Out, koreksi waktu lintas hari, salah klik.">
+              <textarea
+                className="input textarea"
+                rows={3}
+                value={sessionAction.reason}
+                onChange={(e) => setSessionAction({ ...sessionAction, reason: e.target.value })}
+                placeholder="Tulis alasan koreksi/penghapusan..."
+              />
+            </Field>
+          </div>
+        )}
       </Modal>
     </div>
   );

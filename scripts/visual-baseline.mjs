@@ -20,6 +20,8 @@ const TARGETS = [
   { name: 'login', path: '/login', auth: false },
   { name: 'dashboard', path: '/', auth: true, mobile: true },
   { name: 'orders', path: '/orders', auth: true, mobile: true },
+  { name: 'command-center', path: '/command-center', auth: true, mobile: true },
+  { name: 'cashier', path: '/cashier', auth: true },
   { name: 'order-new', path: '/orders/new', auth: true, mobile: true },
   { name: 'order-detail', path: '/orders/1', auth: true },
   { name: 'design', path: '/design', auth: true },

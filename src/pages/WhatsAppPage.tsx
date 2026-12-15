@@ -8,7 +8,7 @@ import {
 import { useToast } from '../context/ToastContext';
 import { api } from '../lib/api';
 import type {
-  Customer, DueReminderCandidate, DueReminderSettings, Order, WaChat, WaChatMessage, WaMessage, WaSession,
+  Customer, DueReminderCandidate, DueReminderSettings, Order, WaChat, WaChatMessage, WaMessage, WaSession, WaTemplate,
 } from '../lib/types';
 import { fmtDate, fmtDateTime, relativeTime, rp } from '../lib/format';
 import { useRealtime } from '../lib/realtime';
@@ -23,12 +23,14 @@ import {
 import HistoryTab from './whatsapp/HistoryTab';
 import AutomationTab from './whatsapp/AutomationTab';
 import TemplatesTab from './whatsapp/TemplatesTab';
+import BulkReportTab from './whatsapp/BulkReportTab';
 export default function WhatsAppPage() {
   const toast = useToast();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const [mainTab, setMainTab] = useState<'chat' | 'history' | 'automation' | 'templates'>('chat');
+  const [mainTab, setMainTab] = useState<'chat' | 'history' | 'automation' | 'templates' | 'bulk'>('chat');
+  const [waTemplates, setWaTemplates] = useState<WaTemplate[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState('');
@@ -131,7 +133,11 @@ export default function WhatsAppPage() {
   const loadAll = useCallback(async () => {
     setLoadError('');
     try {
-      await Promise.all([loadSession(), loadChats(), loadHistory(), loadDueReminders()]);
+      const [, tplRes] = await Promise.all([
+        Promise.all([loadSession(), loadChats(), loadHistory(), loadDueReminders()]),
+        api<{ templates: WaTemplate[] }>('/api/wa/templates').catch(() => ({ templates: [] as WaTemplate[] })),
+      ]);
+      setWaTemplates((tplRes.templates || []).filter((tpl) => Number(tpl.is_active)));
       if (selectedChatRef.current) {
         await loadThread(selectedChatRef.current, true);
       }
@@ -286,6 +292,20 @@ export default function WhatsAppPage() {
       toast.error('Gagal memulai chat', (error as Error).message);
     } finally {
       setBusy('');
+    }
+  };
+
+  const applyTemplateToReply = async (templateId: number) => {
+    try {
+      const orderId = attachOrderId || thread?.orders?.[0]?.id;
+      const res = await api<{ message: string }>('/api/wa/templates/render', {
+        method: 'POST',
+        body: JSON.stringify({ template_id: templateId, order_id: orderId || undefined, customer_name: thread?.customer?.name }),
+      });
+      setReplyText(res.message);
+      toast.success('Template dipilih', 'Isi pesan siap dikirim / diedit.');
+    } catch (error) {
+      toast.error('Gagal memuat template', (error as Error).message);
     }
   };
 
@@ -613,9 +633,10 @@ export default function WhatsAppPage() {
           { key: 'history', label: 'Riwayat Pengiriman', count: historyStats.total },
           { key: 'automation', label: 'Otomasi Jatuh Tempo', count: eligibleDueCount },
           { key: 'templates', label: 'Template Pesan' },
+          { key: 'bulk', label: 'Kirim Massal & Laporan' },
         ]}
         active={mainTab}
-        onChange={(k) => setMainTab(k as 'chat' | 'history' | 'automation' | 'templates')}
+        onChange={(k) => setMainTab(k as 'chat' | 'history' | 'automation' | 'templates' | 'bulk')}
       />
 
       {/* TAB 1: LIVE CHAT CRM */}
@@ -775,6 +796,21 @@ export default function WhatsAppPage() {
                       )}
                     </div>
                   )}
+                  {waTemplates.length > 0 && (
+                    <div className="wa-composer-tools">
+                      <select
+                        className="input select-sm"
+                        aria-label="Pilih template pesan"
+                        value=""
+                        onChange={(e) => { if (e.target.value) void applyTemplateToReply(Number(e.target.value)); }}
+                      >
+                        <option value="">+ Pilih template pesan untuk balasan...</option>
+                        {waTemplates.map((tpl) => (
+                          <option key={`${tpl.id}-${tpl.template_type}-${tpl.style}`} value={tpl.id}>{tpl.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                   <div className="wa-quick-replies">
                     <span className="wa-quick-label">Balasan cepat:</span>
                     {QUICK_REPLIES.map((quick) => (
@@ -914,6 +950,9 @@ export default function WhatsAppPage() {
 
       {/* TAB 4: TEMPLATE PESAN */}
       {mainTab === 'templates' && <TemplatesTab />}
+
+      {/* TAB 5: KIRIM MASSAL & LAPORAN PENGIRIMAN */}
+      {mainTab === 'bulk' && <BulkReportTab />}
 
       {/* Modal: Detail Pesan Riwayat */}
       <Modal

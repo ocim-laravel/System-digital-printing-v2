@@ -5,7 +5,7 @@ import {
 } from './helpers.js';
 import { isWaConnected, sendWaText, sendWaDocument } from './wa-client.js';
 import { generateNotaPdfBuffer } from './nota.js';
-import { buildTemplateVars, renderTemplateBody, defaultTemplateFor, normalizeStyle } from './wa-templates.js';
+import { buildTemplateVars, renderTemplateBody, defaultTemplateFor, normalizeStyle, findTemplateFor } from './wa-templates.js';
 
 let schedulerHandle = null;
 let schedulerRunning = false;
@@ -130,8 +130,58 @@ export async function handleIncomingWaMessage({ jid, phone, pushName, body, from
       type: 'info',
       link: '/whatsapp',
     });
+    // Balasan otomatis (Paket S) bila diaktifkan admin/owner.
+    try {
+      const settings = await getSettings();
+      if (String(settings.wa_auto_reply_enabled || '0') === '1') {
+        const vars = buildTemplateVars({
+          order: null,
+          customer: { name: customer?.name || pushName || cleanPhone, access_token: customer?.access_token },
+          settings,
+        });
+        let replyBody = '';
+        const templateId = settings.wa_auto_reply_template_id ? Number(settings.wa_auto_reply_template_id) : null;
+        if (templateId) {
+          const tpl = await findTemplateFor({ templateType: 'manual', style: normalizeStyle(settings.wa_auto_reply_style || 'formal'), templateId });
+          if (tpl?.body) replyBody = renderTemplateBody(tpl.body, vars);
+        }
+        if (!replyBody && String(settings.wa_auto_reply_message || '').trim()) {
+          replyBody = renderTemplateBody(settings.wa_auto_reply_message, vars);
+        }
+        if (replyBody) {
+          await sendChatReply({
+            chatId: recorded?.chat?.id || null,
+            phone: cleanPhone,
+            message: replyBody,
+            user: null,
+            orderId: null,
+          });
+        }
+      }
+    } catch { /* auto-reply tidak boleh menggagalkan pesan masuk */ }
   }
   return recorded;
+}
+
+/** Proses pesan WhatsApp terjadwal yang sudah jatuh tempo (Paket S). */
+export async function processScheduledWaMessages() {
+  const due = await query(
+    "SELECT * FROM wa_messages WHERE status='pending' AND scheduled_at IS NOT NULL AND scheduled_at <= NOW() ORDER BY scheduled_at ASC LIMIT 20",
+  );
+  let sent = 0;
+  let failed = 0;
+  for (const row of due) {
+    const result = await deliverWa(row);
+    if (result.sent) {
+      sent += 1;
+    } else if (result.error) {
+      failed += 1;
+    } else {
+      // Manual (WA belum terhubung): lepas jadwal agar menunggu dikirim manual tanpa diproses berulang.
+      await query('UPDATE wa_messages SET scheduled_at=NULL WHERE id=?', [row.id]);
+    }
+  }
+  return { checked: due.length, sent, failed };
 }
 
 export async function sendChatReply({ chatId = null, phone, message, user, orderId = null, sendPdf = false }) {
@@ -367,6 +417,9 @@ export async function runDueReminderSweep({ manual = false, userId = null } = {}
 export function startWaScheduler() {
   if (schedulerHandle) return;
   schedulerHandle = setInterval(async () => {
+    try {
+      await processScheduledWaMessages();
+    } catch { /* scheduler must never crash server */ }
     try {
       const settings = await getSettings();
       if (String(settings.wa_auto_due_enabled || '0') !== '1') return;

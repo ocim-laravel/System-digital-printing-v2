@@ -372,21 +372,25 @@ export async function createWaMessage({
   deliverNow = false,
   pdfBuffer = null,
   pdfFileName = null,
+  scheduledAt = null,
+  batchId = null,
 }) {
   const cleanPhone = normalizePhone(phone);
   const wa = waUrl(cleanPhone, message);
   const result = await query(
-    'INSERT INTO wa_messages (order_id,customer_id,phone,template,message,wa_url,status,source,created_by) VALUES (?,?,?,?,?,?,?,?,?)',
-    [orderId, customerId, cleanPhone, template, message, wa, 'pending', source, createdBy],
+    'INSERT INTO wa_messages (order_id,customer_id,phone,template,message,wa_url,status,source,created_by,scheduled_at,batch_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+    [orderId, customerId, cleanPhone, template, message, wa, 'pending', source, createdBy, scheduledAt || null, batchId || null],
   );
   const row = {
     id: result.insertId, order_id: orderId, customer_id: customerId, phone: cleanPhone,
     template, message, wa_url: wa, status: 'pending', source, created_by: createdBy,
+    scheduled_at: scheduledAt || null, batch_id: batchId || null,
     created_at: new Date().toISOString(),
   };
   for (const role of ['admin', 'owner', 'super_admin']) {
     broadcast({ type: 'wa:changed', targetRole: role, message: row });
   }
+  if (scheduledAt) return row;
   if (deliverNow) {
     const res = await deliverWa(row, { pdfBuffer, pdfFileName });
     return {
@@ -415,7 +419,7 @@ export async function createWaMessage({
 }
 
 export async function buildAndQueueWa({
-  order, customer, template, createdBy, extra, deliver, deliverNow, source = 'manual', pdfBuffer = null, pdfFileName = null, style = null, templateId = null,
+  order, customer, template, createdBy, extra, deliver, deliverNow, source = 'manual', pdfBuffer = null, pdfFileName = null, style = null, templateId = null, scheduledAt = null, batchId = null,
 }) {
   const settings = await getSettings();
   const message = await buildMessage(template, { order, customer, settings, extra, style, templateId });
@@ -431,6 +435,8 @@ export async function buildAndQueueWa({
     deliverNow,
     pdfBuffer,
     pdfFileName,
+    scheduledAt,
+    batchId,
   });
 }
 

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { Router } from 'express';
 import { query, one } from './db.js';
 import {
-  getSettings, audit, notifyRoles,
+  getSettings, audit, notifyRoles, notify,
 } from './helpers.js';
 import {
   ATTENDANCE_ROLES, DIVISION_ROLES, LEAVE_STATUSES, PAY_MODES, evaluateLocation, validateProof, isOfficeConfigured,
@@ -442,17 +442,27 @@ router.get('/attendance', auth, allow('admin', 'owner'), ah(async (req, res) => 
   const date = String(req.query.date || todayStr());
   const month = date.slice(0, 7);
   const settings = await getSettings();
-  const [users, records, monthSummary, todaySummary, openSessions] = await Promise.all([
+  const [users, records, monthSummary, todaySummary, openSessions, monthHolidays, monthLeaves] = await Promise.all([
     query("SELECT id,name,role,phone,base_salary FROM users WHERE active=1 AND role<>'owner' AND role<>'super_admin' ORDER BY FIELD(role,'admin','desainer','operator_cetak','finishing','advertising'), name"),
     query('SELECT * FROM attendance WHERE date=?', [date]),
     query("SELECT user_id,status,COUNT(*) AS total FROM attendance WHERE DATE_FORMAT(date,'%Y-%m')=? GROUP BY user_id,status", [month]),
     query('SELECT status,COUNT(*) AS total FROM attendance WHERE date=? GROUP BY status', [date]),
     query('SELECT * FROM attendance_sessions WHERE check_out_at IS NULL'),
+    query("SELECT id,date,name FROM attendance_holidays WHERE DATE_FORMAT(date,'%Y-%m')=? ORDER BY date", [month]),
+    query(
+      `SELECT a.id,a.user_id,a.date,a.status,a.note,a.leave_proof_url,u.name AS user_name
+       FROM attendance a JOIN users u ON u.id=a.user_id
+       WHERE DATE_FORMAT(a.date,'%Y-%m')=? AND a.status IN ('izin','sakit','cuti','libur')
+       ORDER BY a.date ASC, u.name ASC`,
+      [month],
+    ),
   ]);
   res.json({
     users,
     records,
     open_sessions: openSessions,
+    month_holidays: monthHolidays,
+    month_leaves: monthLeaves,
     date,
     month,
     month_summary: monthSummary,
@@ -720,6 +730,182 @@ router.post('/attendance/clock', auth, allow(...ATTENDANCE_ROLES), upload.single
     session,
     record: nextRecord || null,
   });
+}));
+
+// ── Paket R: Audit/koreksi sesi absensi, kalender cuti & hari libur ──────────
+function normalizeDbDateTime(value) {
+  const text = String(value || '').trim().replace('T', ' ');
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(text)) return `${text}:00`;
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(text)) return text;
+  return null;
+}
+
+router.get('/attendance/audit', auth, allow('admin', 'owner'), ah(async (req, res) => {
+  const today = todayStr();
+  const from = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.from || '')) ? String(req.query.from) : addDaysISO(today, -30);
+  const to = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.to || '')) ? String(req.query.to) : today;
+  const settings = await getSettings();
+  const pay = payrollPayload(settings);
+  const sessions = await query(
+    `SELECT s.*, u.name AS user_name, u.role
+     FROM attendance_sessions s JOIN users u ON u.id=s.user_id
+     WHERE s.check_in_at < ? AND (s.check_out_at IS NULL OR s.check_out_at >= ?)
+     ORDER BY s.check_in_at DESC LIMIT 300`,
+    [dayEnd(to), dayStart(from)],
+  );
+  const thresholdMinutes = Math.round(pay.meal_threshold_hours * 60);
+  const list = [];
+  for (const s of sessions) {
+    const flags = [];
+    if (s.check_in_location_status === 'luar_radius' || s.check_out_location_status === 'luar_radius') flags.push('luar_radius');
+    if (s.check_out_at && String(s.check_out_at).slice(0, 10) > String(s.check_in_at).slice(0, 10)) flags.push('lintas_hari');
+    if (!s.check_out_at && String(s.check_in_at).slice(0, 10) < today) flags.push('aktif_lintas_hari');
+    if (Number(s.duration_minutes || 0) > thresholdMinutes) flags.push('uang_makan_double');
+    if (Number(s.overtime_minutes || 0) > 0) flags.push('lembur');
+    if (req.query.flagged_only !== '0' && !flags.length) continue;
+    list.push({
+      ...s,
+      flags,
+      location_note: s.check_out_location_status === 'luar_radius' ? s.check_out_note : s.check_in_note,
+    });
+  }
+  const summary = {
+    total: list.length,
+    luar_radius: list.filter((s) => s.flags.includes('luar_radius')).length,
+    lintas_hari: list.filter((s) => s.flags.includes('lintas_hari') || s.flags.includes('aktif_lintas_hari')).length,
+    uang_makan_double: list.filter((s) => s.flags.includes('uang_makan_double')).length,
+    lembur: list.filter((s) => s.flags.includes('lembur')).length,
+  };
+  res.json({ from, to, sessions: list, summary, pay });
+}));
+
+router.post('/attendance/sessions/:id/correct', auth, allow('admin', 'owner'), ah(async (req, res) => {
+  const id = Number(req.params.id);
+  const session = await one('SELECT * FROM attendance_sessions WHERE id=?', [id]);
+  if (!session) return res.status(404).json({ error: 'Sesi absensi tidak ditemukan.' });
+  const reason = String(req.body?.reason || '').trim();
+  if (reason.length < 3) return res.status(400).json({ error: 'Alasan koreksi wajib diisi (minimal 3 karakter).' });
+  const checkIn = normalizeDbDateTime(req.body?.check_in_at);
+  if (!checkIn) return res.status(400).json({ error: 'Waktu masuk tidak valid.' });
+  const rawOut = req.body?.check_out_at;
+  const checkOut = rawOut === null || rawOut === '' || rawOut === undefined ? null : normalizeDbDateTime(rawOut);
+  if (rawOut !== undefined && rawOut !== null && rawOut !== '' && !checkOut) {
+    return res.status(400).json({ error: 'Waktu keluar tidak valid.' });
+  }
+  if (checkOut && checkOut <= checkIn) return res.status(400).json({ error: 'Waktu keluar harus setelah waktu masuk.' });
+  if (!checkOut) {
+    const otherOpen = await one(
+      'SELECT id FROM attendance_sessions WHERE user_id=? AND check_out_at IS NULL AND id<>? LIMIT 1',
+      [session.user_id, id],
+    );
+    if (otherOpen) return res.status(400).json({ error: 'Karyawan masih memiliki sesi aktif lain.' });
+  }
+  const settings = await getSettings();
+  const pay = payrollPayload(settings);
+  const stats = checkOut
+    ? calcSessionStats(checkIn, checkOut, pay)
+    : { duration_minutes: null, overtime_minutes: null, meal_count: pay.meal_per_checkin ? 1 : 0 };
+  const oldDates = [
+    String(session.check_in_at).slice(0, 10),
+    session.check_out_at ? String(session.check_out_at).slice(0, 10) : null,
+  ].filter(Boolean);
+  const newDates = [String(checkIn).slice(0, 10), checkOut ? String(checkOut).slice(0, 10) : null].filter(Boolean);
+  await query(
+    `UPDATE attendance_sessions SET check_in_at=?, check_out_at=?, duration_minutes=?, overtime_minutes=?, meal_count=? WHERE id=?`,
+    [checkIn, checkOut, stats.duration_minutes, stats.overtime_minutes, stats.meal_count, id],
+  );
+  await recalculateAttendanceDays(session.user_id, [...new Set([...oldDates, ...newDates])]);
+  const updated = await one('SELECT * FROM attendance_sessions WHERE id=?', [id]);
+  await audit(req, 'koreksi_sesi_absensi', 'attendance_sessions', id,
+    `user=${session.user_id} ${session.check_in_at} -> ${checkIn}${checkOut ? ` s.d. ${checkOut}` : ''} - ${reason.slice(0, 100)}`);
+  await notify({
+    userId: session.user_id,
+    title: 'Koreksi absensi',
+    message: `Admin mengoreksi sesi absensi Anda: ${reason.slice(0, 100)}`,
+    type: 'info',
+    link: '/attendance',
+  });
+  for (const date of new Set([...oldDates, ...newDates])) {
+    broadcastAttendance({
+      userId: session.user_id,
+      date,
+      record: await one('SELECT * FROM attendance WHERE user_id=? AND date=?', [session.user_id, date]),
+      actorId: req.user.id,
+    });
+  }
+  res.json({ ok: true, session: updated });
+}));
+
+router.post('/attendance/sessions/:id/void', auth, allow('admin', 'owner'), ah(async (req, res) => {
+  const id = Number(req.params.id);
+  const session = await one('SELECT * FROM attendance_sessions WHERE id=?', [id]);
+  if (!session) return res.status(404).json({ error: 'Sesi absensi tidak ditemukan.' });
+  const reason = String(req.body?.reason || '').trim();
+  if (reason.length < 3) return res.status(400).json({ error: 'Alasan penghapusan sesi wajib diisi (minimal 3 karakter).' });
+  const dates = [
+    String(session.check_in_at).slice(0, 10),
+    session.check_out_at ? String(session.check_out_at).slice(0, 10) : null,
+  ].filter(Boolean);
+  await query('DELETE FROM attendance_sessions WHERE id=?', [id]);
+  await recalculateAttendanceDays(session.user_id, dates);
+  await audit(req, 'hapus_sesi_absensi', 'attendance_sessions', id,
+    `user=${session.user_id} ${session.check_in_at} - ${reason.slice(0, 100)}`);
+  await notify({
+    userId: session.user_id,
+    title: 'Sesi absensi dihapus admin',
+    message: `Sesi absensi ${String(session.check_in_at).slice(0, 16)} dihapus admin. Alasan: ${reason.slice(0, 100)}`,
+    type: 'warning',
+    link: '/attendance',
+  });
+  for (const date of dates) {
+    broadcastAttendance({
+      userId: session.user_id,
+      date,
+      record: await one('SELECT * FROM attendance WHERE user_id=? AND date=?', [session.user_id, date]),
+      actorId: req.user.id,
+    });
+  }
+  res.json({ ok: true });
+}));
+
+router.get('/attendance/holidays', auth, allow(...ATTENDANCE_ROLES, 'admin', 'owner'), ah(async (req, res) => {
+  const year = String(req.query.year || todayStr().slice(0, 4));
+  const month = String(req.query.month || '');
+  if (/^\d{4}$/.test(year) && /^\d{2}$/.test(month)) {
+    const rows = await query("SELECT id,date,name FROM attendance_holidays WHERE DATE_FORMAT(date,'%Y-%m')=? ORDER BY date", [`${year}-${month}`]);
+    return res.json({ holidays: rows });
+  }
+  const rows = await query("SELECT id,date,name FROM attendance_holidays WHERE YEAR(date)=? ORDER BY date", [year]);
+  res.json({ holidays: rows });
+}));
+
+router.post('/attendance/holidays', auth, allow('admin', 'owner'), ah(async (req, res) => {
+  const date = String(req.body?.date || '').trim();
+  const name = String(req.body?.name || '').trim().slice(0, 120);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: 'Format tanggal hari libur harus YYYY-MM-DD.' });
+  if (!name) return res.status(400).json({ error: 'Nama hari libur wajib diisi.' });
+  const exists = await one('SELECT id FROM attendance_holidays WHERE date=?', [date]);
+  if (exists) return res.status(409).json({ error: 'Tanggal tersebut sudah tercatat sebagai hari libur.' });
+  const result = await query('INSERT INTO attendance_holidays (date,name,created_by) VALUES (?,?,?)', [date, name, req.user.id]);
+  await audit(req, 'tambah_hari_libur', 'attendance_holidays', result.insertId, `${date} - ${name}`);
+  await notifyRoles(ATTENDANCE_SSE_ROLES, {
+    title: 'Hari libur baru',
+    message: `${date}: ${name}`,
+    type: 'info',
+    link: '/attendance',
+  });
+  broadcast({ type: 'attendance:settings', targetRoles: ATTENDANCE_SSE_ROLES, at: new Date().toISOString() });
+  res.status(201).json({ holiday: await one('SELECT * FROM attendance_holidays WHERE id=?', [result.insertId]) });
+}));
+
+router.delete('/attendance/holidays/:id', auth, allow('admin', 'owner'), ah(async (req, res) => {
+  const id = Number(req.params.id);
+  const row = await one('SELECT * FROM attendance_holidays WHERE id=?', [id]);
+  if (!row) return res.status(404).json({ error: 'Hari libur tidak ditemukan.' });
+  await query('DELETE FROM attendance_holidays WHERE id=?', [id]);
+  await audit(req, 'hapus_hari_libur', 'attendance_holidays', id, `${String(row.date).slice(0, 10)} - ${row.name}`);
+  broadcast({ type: 'attendance:settings', targetRoles: ATTENDANCE_SSE_ROLES, at: new Date().toISOString() });
+  res.json({ ok: true });
 }));
 
 export default router;

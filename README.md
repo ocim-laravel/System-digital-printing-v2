@@ -225,3 +225,25 @@ Teknologi: React + Vite + Express + MySQL (MariaDB), realtime SSE, tanpa socket.
 - **Lembur & uang makan** (diatur owner/super admin di menu **Absensi & Payroll**): mode sessions atau overtime; lembur = kelebihan dari jam normal per sesi (default 8 jam); uang makan otomatis +1 per absen masuk +1 bila satu sesi melebihi ambang (default 10 jam); nominal per jam/lembur/uang makan dapat diisi kapan saja.
 - **Payroll**: tombol **Hitung dari Absensi** di modal Payroll menampilkan pratinjau (jumlah sesi, durasi, lembur, uang makan, saran tunjangan) dan dapat dipakai untuk mengisi tunjangan.
 - **Izin/Sakit/Cuti**: tanggal yang disentuh sesi kerja (termasuk lintas hari) diblokir; setelah absen hari ini, izin otomatis minimal mulai besok. Aturan pengaturan dapat diubah **owner & super_admin**.
+
+## Pusat Kendali Admin & Penugasan Produksi (Paket P)
+
+- Menu **Pusat Kendali Admin** (/command-center, admin/owner/super admin): kartu & daftar realtime untuk order lewat/mendekati deadline, menunggu ACC, piutang berjalan, siap diambil, stok menipis, sesi kerja aktif/luar radius/belum absen, WA pending/gagal, payroll menunggu ACC.
+- **Penugasan & Antrean Produksi**: atur prioritas (Normal/Express), deadline, desainer, operator cetak, dan finishing per order aktif; lihat beban kerja tiap staf. Perubahan tercatat timeline, notifikasi staf, dan audit.
+
+## Kasir & Piutang + Kwitansi PDF (Paket Q)
+
+- Menu **Kasir & Piutang** (/cashier, admin/owner): pembayaran harian, **verifikasi bukti pembayaran**, **unduh kwitansi PDF** per pembayaran, **closing kas harian** (kas awal + tunai vs aktual + selisih), dan daftar piutang dengan aging.
+- Modal pembayaran di Tagihan & Nota punya tombol cepat **DP 50%** dan **Lunasi (sisa)**.
+- API: PUT /api/payments/:id/verify, GET /api/payments/:id/receipt.pdf, GET/POST /api/cashier/closing, GET /api/cashier/piutang.
+
+## Audit/Koreksi Absensi + Kalender Cuti & Hari Libur (Paket R)
+
+- Halaman **Absensi** (admin/owner): seksi **Audit & Koreksi Sesi** menandai sesi luar radius, lintas hari, lembur, uang makan double; admin dapat **Koreksi** waktu sesi atau **Hapus** sesi dengan alasan (rekap & payroll dihitung ulang, audit log, notifikasi karyawan).
+- **Kalender Cuti & Hari Libur**: tampilan bulanan cuti/izin/sakit karyawan + hari libur; tambah/hapus hari libur (endpoint /api/attendance/holidays).
+
+## WA Massal, Delivery Report & Balasan Otomatis (Paket S)
+
+- Tab **Kirim Massal & Laporan** di WhatsApp Center: kirim massal berdasarkan filter order (status, pembayaran, lewat deadline, belum lunas, siap diambil) memakai template 2 gaya/kustom/pesan kustom, bisa **dijadwalkan** (maks 200 target/batch).
+- **Laporan Pengiriman**: total/terkirim/pending/terjadwal/gagal, success rate, rincian per template & sumber, daftar kegagalan.
+- **Balasan otomatis** untuk pesan masuk (teks variabel atau template) dan **pilih template di live chat** yang langsung mengisi kotak balasan.

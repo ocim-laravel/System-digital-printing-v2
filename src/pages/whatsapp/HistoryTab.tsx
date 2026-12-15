@@ -49,6 +49,7 @@ export default function HistoryTab({
                     <option value="all">Semua sumber</option>
                     <option value="nota">Halaman Nota</option>
                     <option value="chat">Live Chat</option>
+                    <option value="bulk">Kirim Massal</option>
                     <option value="auto_due">Jatuh Tempo Otomatis</option>
                     <option value="billing">Tagihan</option>
                     <option value="design">Desain</option>
@@ -74,6 +75,9 @@ export default function HistoryTab({
                           <span className="badge badge-gray">{TEMPLATE_LABEL[message.template] || message.template}</span>
                           {message.source && (
                             <span className="badge badge-indigo">{SOURCE_LABEL[message.source] || message.source}</span>
+                          )}
+                          {message.status === 'pending' && message.scheduled_at && (
+                            <Badge tone="amber">Dijadwalkan {String(message.scheduled_at).slice(0, 16)}</Badge>
                           )}
                         </div>
                         <span className="wa-phone">

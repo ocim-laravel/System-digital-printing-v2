@@ -554,6 +554,103 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     const anonTpl = await req('/api/wa/templates');
     expect(designerTpl.status === 403 && anonTpl.status === 401, '18l. Kelola template hanya admin/owner (desainer 403, anonim 401)', `des=${designerTpl.status} anon=${anonTpl.status}`);
 
+    // 19. Paket P: Pusat Kendali Admin + penugasan produksi
+    const ccRes = await req('/api/admin/command-center', { token: admin });
+    expect(ccRes.status === 200 && Boolean(ccRes.data.counts) && Array.isArray(ccRes.data.unpaid_orders),
+      '19a. Pusat Kendali Admin terbuka (admin)', `unpaid=${ccRes.data?.counts?.unpaid} sesi=${ccRes.data?.counts?.open_sessions}`);
+    const ccDesigner = await req('/api/admin/command-center', { token: designer });
+    expect(ccDesigner.status === 403, '19b. Desainer ditolak membuka pusat kendali (403)', `status=${ccDesigner.status}`);
+    const assignList = await req('/api/production/assignments', { token: admin });
+    const designerStaff = (assignList.data?.staff || []).find((s) => s.role === 'desainer');
+    const operatorStaff = (assignList.data?.staff || []).find((s) => s.role === 'operator_cetak');
+    expect(assignList.status === 200 && Boolean(designerStaff) && Boolean(operatorStaff), '19c. Daftar penugasan & staf produksi tersedia');
+    const assignSave = await req(`/api/orders/${orderId}/assignment`, {
+      token: admin, method: 'PUT',
+      body: { designer_id: designerStaff.id, operator_id: operatorStaff.id, priority: 'express', deadline: tomorrow },
+    });
+    expect(assignSave.status === 200 && assignSave.data.order?.priority === 'express' && assignSave.data.order?.designer_id === designerStaff.id,
+      '19d. Admin menyimpan penugasan order', `priority=${assignSave.data?.order?.priority}`);
+    const assignWrongRole = await req(`/api/orders/${orderId}/assignment`, { token: admin, method: 'PUT', body: { designer_id: operatorStaff.id } });
+    expect(assignWrongRole.status === 400, '19e. Staf dengan role salah ditolak (400)', `status=${assignWrongRole.status}`);
+    const assignDenied = await req(`/api/orders/${orderId}/assignment`, { token: designer, method: 'PUT', body: { priority: 'normal' } });
+    expect(assignDenied.status === 403, '19f. Desainer tidak boleh mengubah penugasan (403)', `status=${assignDenied.status}`);
+
+    // 20. Paket Q: Kasir & piutang + kwitansi PDF
+    const payToday = insideClock.data.date;
+    const payForm = new FormData();
+    payForm.append('amount', '1000');
+    payForm.append('method', 'Transfer');
+    payForm.append('date', payToday);
+    payForm.append('note', 'Uji E2E kasir');
+    const qPayment = await req(`/api/orders/${orderId}/payments`, { token: admin, method: 'POST', form: payForm });
+    const qPaymentId = qPayment.data?.payment_id;
+    expect(qPayment.status === 201 && Boolean(qPaymentId), '20a. Pembayaran baru dicatat', `id=${qPaymentId}`);
+    const qVerify = await req(`/api/payments/${qPaymentId}/verify`, { token: admin, method: 'PUT', body: { verified: true } });
+    expect(qVerify.status === 200 && Number(qVerify.data.payment?.verified) === 1, '20b. Verifikasi bukti pembayaran', `status=${qVerify.status}`);
+    const qReceipt = await fetch(`${BASE}/api/payments/${qPaymentId}/receipt.pdf`, { headers: { Authorization: `Bearer ${admin}` } });
+    const qReceiptBuf = Buffer.from(await qReceipt.arrayBuffer());
+    expect(qReceipt.status === 200 && qReceiptBuf.slice(0, 4).toString() === '%PDF' && qReceiptBuf.length > 1000, '20c. Kwitansi PDF terunduh', `${qReceiptBuf.length} bytes`);
+    const qClosingGet = await req(`/api/cashier/closing?date=${payToday}`, { token: admin });
+    expect(qClosingGet.status === 200 && Boolean(qClosingGet.data.summary?.by_method), '20d. Ringkasan kas harian tersedia');
+    const qTunai = Number(qClosingGet.data.summary.by_method.Tunai || 0);
+    const qClosing = await req('/api/cashier/closing', { token: admin, method: 'POST', body: { date: payToday, opening_cash: 50000, actual_cash: 50000 + qTunai, note: 'E2E closing' } });
+    expect(qClosing.status === 200 && Number(qClosing.data.closing?.difference) === 0, '20e. Closing kas harian tersimpan (selisih 0)', `selisih=${qClosing.data?.closing?.difference}`);
+    const qPiutang = await req('/api/cashier/piutang', { token: admin });
+    expect(qPiutang.status === 200 && Array.isArray(qPiutang.data.orders) && typeof qPiutang.data.total === 'number', '20f. Daftar piutang terbaca', `total=${qPiutang.data?.total}`);
+    const qReceiptAnon = await fetch(`${BASE}/api/payments/${qPaymentId}/receipt.pdf`);
+    expect(qReceiptAnon.status === 401, '20g. Kwitansi tanpa login ditolak (401)', `status=${qReceiptAnon.status}`);
+
+    // 21. Paket R: Audit/koreksi sesi + kalender hari libur
+    const holidayDate = '2026-12-25';
+    const holAdd = await req('/api/attendance/holidays', { token: admin, method: 'POST', body: { date: holidayDate, name: 'Hari Raya Natal' } });
+    const holAgain = await req('/api/attendance/holidays', { token: admin, method: 'POST', body: { date: holidayDate, name: 'Duplikat' } });
+    expect(holAdd.status === 201 && holAgain.status === 409, '21a. Tambah hari libur & duplikat ditolak (409)', `${holAdd.status}/${holAgain.status}`);
+    const holRead = await req('/api/attendance/holidays?year=2026&month=12', { token: designer });
+    expect(holRead.status === 200 && (holRead.data.holidays || []).some((h) => String(h.date).slice(0, 10) === holidayDate), '21b. Kalender hari libur terbaca staf');
+    const auditRes = await req('/api/attendance/audit?from=2026-12-01&to=2026-12-31', { token: admin });
+    expect(auditRes.status === 200 && Array.isArray(auditRes.data.sessions) && Boolean(auditRes.data.summary), '21c. Audit sesi absensi terbuka', `flagged=${auditRes.data?.sessions?.length}`);
+    await req('/api/attendance', { token: admin, method: 'POST', body: { user_id: advertising?.user?.id || 0, date: payToday, reset_sessions: true, status: 'hadir' } }).catch(() => {});
+    // Buat sesi baru untuk advertising via admin correction reset + clock-in (ambil user id dari daftar absensi)
+    const advUsers = await req('/api/attendance?date=' + payToday, { token: admin });
+    const advStaff = (advUsers.data?.users || []).find((u) => u.role === 'advertising');
+    if (advStaff) {
+      await req('/api/attendance', { token: admin, method: 'POST', body: { user_id: advStaff.id, date: payToday, reset_sessions: true, status: 'hadir' } });
+      const advLogin = await login('advertising@reffo.id', 'advertising123');
+      const rClock = await req('/api/attendance/clock', { token: advLogin, method: 'POST', body: { type: 'in', lat: -7.9666, lng: 112.6326, accuracy: 10 } });
+      const rSessId = rClock.data?.session?.id;
+      const rCorrect = await req(`/api/attendance/sessions/${rSessId}/correct`, {
+        token: admin, method: 'POST',
+        body: { check_in_at: String(rClock.data?.session?.check_in_at || '').slice(0, 16), check_out_at: null, reason: 'E2E koreksi admin' },
+      });
+      const rVoid = await req(`/api/attendance/sessions/${rSessId}/void`, { token: admin, method: 'POST', body: { reason: 'E2E hapus sesi' } });
+      expect(Boolean(rSessId) && rCorrect.status === 200 && rVoid.status === 200, '21d. Admin koreksi lalu hapus sesi absensi', `koreksi=${rCorrect.status} hapus=${rVoid.status}`);
+    } else {
+      expect(false, '21d. Admin koreksi lalu hapus sesi absensi', 'staf advertising tidak ditemukan');
+    }
+    const holId = holAdd.data?.holiday?.id || holRead.data?.holidays?.find((h) => String(h.date).slice(0, 10) === holidayDate)?.id;
+    const holDelete = await req(`/api/attendance/holidays/${holId}`, { token: admin, method: 'DELETE' });
+    expect(holDelete.status === 200, '21e. Hapus hari libur', `status=${holDelete.status}`);
+
+    // 22. Paket S: WA massal, jadwal, laporan pengiriman, auto-reply, template live chat
+    const autoGet = await req('/api/wa/auto-reply', { token: admin });
+    const autoPut = await req('/api/wa/auto-reply', { token: admin, method: 'PUT', body: { enabled: true, message: 'Halo {nama}, pesan Anda kami terima.', template_id: '', style: 'formal' } });
+    expect(autoGet.status === 200 && autoPut.status === 200 && autoPut.data?.enabled === true, '22a. Pengaturan balasan otomatis tersimpan');
+    const tplListRes = await req('/api/wa/templates', { token: admin });
+    const notaTplId = (tplListRes.data?.templates || []).find((t) => t.template_type === 'nota')?.id;
+    const renderTpl = await req('/api/wa/templates/render', { token: admin, method: 'POST', body: { template_id: notaTplId, order_id: orderId } });
+    expect(renderTpl.status === 200 && String(renderTpl.data?.message || '').includes(order?.no_nota || 'INV-'), '22b. Render template untuk live chat', `len=${renderTpl.data?.message?.length}`);
+    const futureDate = new Date(Date.now() + 3600 * 1000);
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const schedStr = `${futureDate.getFullYear()}-${pad2(futureDate.getMonth() + 1)}-${pad2(futureDate.getDate())}T${pad2(futureDate.getHours())}:${pad2(futureDate.getMinutes())}`;
+    const bulkRes = await req('/api/wa/bulk', { token: admin, method: 'POST', body: { template: 'reminder', style: 'formal', order_ids: [orderId], scheduled_at: schedStr } });
+    expect(bulkRes.status === 201 && bulkRes.data?.total >= 1 && Boolean(bulkRes.data?.batch_id), '22c. WA massal terjadwal dibuat', `total=${bulkRes.data?.total}`);
+    const bulkPast = await req('/api/wa/bulk', { token: admin, method: 'POST', body: { template: 'reminder', order_ids: [orderId], scheduled_at: '2020-01-01T10:00' } });
+    expect(bulkPast.status === 400, '22d. Jadwal lampau ditolak (400)', `status=${bulkPast.status}`);
+    const deliveryReport = await req(`/api/wa/delivery-report?from=${payToday}&to=${payToday}`, { token: admin });
+    expect(deliveryReport.status === 200 && deliveryReport.data.summary?.total >= 1 && deliveryReport.data.summary?.scheduled >= 1,
+      '22e. Laporan pengiriman WA (terjadwal terhitung)', `total=${deliveryReport.data?.summary?.total} scheduled=${deliveryReport.data?.summary?.scheduled}`);
+    await req('/api/wa/auto-reply', { token: admin, method: 'PUT', body: { enabled: false, message: 'Halo {nama}, pesan Anda sudah kami terima. Admin kami akan segera membalas. Terima kasih.', template_id: '', style: 'formal' } });
+
     console.log(`\n=== RINGKASAN: ${pass} OK, ${fail} GAGAL (order #${orderId} / ${order.no_nota}) ===`);
     process.exit(fail ? 1 : 0);
   } catch (err) {

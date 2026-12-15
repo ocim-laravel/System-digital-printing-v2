@@ -361,6 +361,12 @@ export default function BillingPage() {
             <Field label="Tanggal"><input className="input" type="date" value={payment.date} onChange={(e) => setPayment({ ...payment, date: e.target.value })} /></Field>
             <Field label="Bukti bayar (opsional)"><input className="input" type="file" accept="image/*" onChange={(e) => setProof(e.target.files?.[0] || null)} /></Field>
           </div>
+          {payOrder && (
+            <div className="row-gap">
+              <Button type="button" size="sm" variant="ghost" onClick={() => setPayment({ ...payment, amount: String(Math.ceil(Number(payOrder.remaining) / 2)), note: payment.note || 'Uang muka (DP 50%)' })}>DP 50%</Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => setPayment({ ...payment, amount: String(payOrder.remaining), note: payment.note || 'Pelunasan' })}>Lunasi (sisa)</Button>
+            </div>
+          )}
           <Field label="Catatan"><input className="input" value={payment.note} onChange={(e) => setPayment({ ...payment, note: e.target.value })} placeholder="DP, pelunasan, dll." /></Field>
           {payOrder && Number(payment.amount) >= Number(payOrder.remaining) && <div className="alert alert-teal"><Banknote size={17} /><p>Pembayaran ini akan melunasi nota dan mengubah status menjadi <b>lunas</b>.</p></div>}
         </div>

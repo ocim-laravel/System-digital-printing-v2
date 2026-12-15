@@ -429,6 +429,29 @@ const schema = [
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 
 
+  `CREATE TABLE IF NOT EXISTS cash_closings (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    date DATE NOT NULL UNIQUE,
+    opening_cash DECIMAL(14,2) NOT NULL DEFAULT 0,
+    cash_in DECIMAL(14,2) NOT NULL DEFAULT 0,
+    non_cash DECIMAL(14,2) NOT NULL DEFAULT 0,
+    expected_cash DECIMAL(14,2) NOT NULL DEFAULT 0,
+    actual_cash DECIMAL(14,2) NOT NULL DEFAULT 0,
+    difference DECIMAL(14,2) NOT NULL DEFAULT 0,
+    note VARCHAR(255) NULL,
+    closed_by INT NULL,
+    closed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+
+  `CREATE TABLE IF NOT EXISTS attendance_holidays (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    date DATE NOT NULL UNIQUE,
+    name VARCHAR(120) NOT NULL,
+    created_by INT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+
   `CREATE TABLE IF NOT EXISTS wa_templates (
     id INT AUTO_INCREMENT PRIMARY KEY,
     template_type VARCHAR(40) NOT NULL,
@@ -672,7 +695,7 @@ export function getDbMode() {
 }
 
 // Migrasi berversi: kolom baru hanya diperiksa sekali per versi skema.
-export const SCHEMA_VERSION = '2026-12-17-01';
+export const SCHEMA_VERSION = '2026-12-20-01';
 
 // Backfill data absensi lama menjadi sesi kerja (idempoten, aman dijalankan berulang).
 async function backfillAttendanceSessions(p) {
@@ -734,7 +757,7 @@ async function migrateSchema(p) {
   await p.query("UPDATE attendance SET location_status='tidak_diketahui' WHERE location_status IS NULL").catch(() => {});
   await p.execute('INSERT IGNORE INTO schema_migrations (version, description) VALUES (?,?)', [
     SCHEMA_VERSION,
-    'Sesi kerja (attendance_sessions), agregat harian sesi/lembur/uang makan, pengaturan payroll/lembur',
+    'Sesi kerja (attendance_sessions), verifikasi pembayaran, closing kas, kalender hari libur, jadwal/batch WA',
   ]);
 }
 
@@ -774,6 +797,11 @@ async function ensureColumns(p) {
     ['attendance', 'total_minutes', 'INT NOT NULL DEFAULT 0 AFTER session_count'],
     ['attendance', 'overtime_minutes', 'INT NOT NULL DEFAULT 0 AFTER total_minutes'],
     ['attendance', 'meal_count', 'INT NOT NULL DEFAULT 0 AFTER overtime_minutes'],
+    ['payments', 'verified', 'TINYINT NOT NULL DEFAULT 0 AFTER voided_at'],
+    ['payments', 'verified_by', 'INT NULL AFTER verified'],
+    ['payments', 'verified_at', 'DATETIME NULL AFTER verified_by'],
+    ['wa_messages', 'scheduled_at', 'DATETIME NULL AFTER sent_at'],
+    ['wa_messages', 'batch_id', 'VARCHAR(40) NULL AFTER scheduled_at'],
   ];
   for (const [table, column, definition] of columns) {
     const [rows] = await p.query(
@@ -846,6 +874,10 @@ const defaultSettings = {
   attendance_meal_allowance: '',
   attendance_meal_per_checkin: '1',
   attendance_meal_bonus_enabled: '1',
+  wa_auto_reply_enabled: '0',
+  wa_auto_reply_message: 'Halo {nama}, pesan Anda sudah kami terima. Admin kami akan segera membalas. Terima kasih.',
+  wa_auto_reply_template_id: '',
+  wa_auto_reply_style: 'formal',
   wa_auto_due_template: '',
 };
 

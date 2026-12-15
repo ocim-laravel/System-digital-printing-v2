@@ -405,6 +405,8 @@ export interface WaMessage {
   source?: string;
   error_message?: string | null;
   sent_at?: string | null;
+  scheduled_at?: string | null;
+  batch_id?: string | null;
   created_at: string;
 }
 

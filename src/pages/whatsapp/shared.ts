@@ -32,6 +32,7 @@ export const SOURCE_LABEL: Record<string, string> = {
   billing: 'Tagihan',
   design: 'Desain',
   chat: 'Live Chat',
+  bulk: 'Kirim Massal',
   manual: 'Manual',
 };
 

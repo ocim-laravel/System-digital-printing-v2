@@ -22,6 +22,8 @@ const FinishingPage = lazy(() => import('./pages/FinishingPage'));
 const ProductionPage = lazy(() => import('./pages/ProductionPage'));
 const AttendancePage = lazy(() => import('./pages/AttendancePage'));
 const AttendanceSettingsPage = lazy(() => import('./pages/AttendanceSettingsPage'));
+const CommandCenterPage = lazy(() => import('./pages/CommandCenterPage'));
+const CashierPage = lazy(() => import('./pages/CashierPage'));
 const PayrollPage = lazy(() => import('./pages/PayrollPage'));
 const StockPage = lazy(() => import('./pages/StockPage'));
 const WhatsAppPage = lazy(() => import('./pages/WhatsAppPage'));
@@ -88,6 +90,8 @@ export default function App() {
           <Route path="/" element={<Protected><AppShell /></Protected>}>
             <Route index element={<DashboardPage />} />
             <Route path="orders" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'desainer', 'operator_cetak', 'finishing']}><OrdersPage /></RoleRoute>} />
+            <Route path="command-center" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><CommandCenterPage /></RoleRoute>} />
+            <Route path="cashier" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><CashierPage /></RoleRoute>} />
             <Route path="orders/new" element={<RoleRoute roles={['super_admin', 'owner', 'admin']}><CreateOrderPage /></RoleRoute>} />
             <Route path="orders/:id" element={<RoleRoute roles={['super_admin', 'owner', 'admin', 'desainer', 'operator_cetak', 'finishing']}><OrderDetailPage /></RoleRoute>} />
             <Route path="pickup" element={<RoleRoute roles={['admin', 'operator_cetak', 'finishing']}><PickupPage /></RoleRoute>} />

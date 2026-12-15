@@ -10,6 +10,8 @@ import productionRouter from './routes-production.js';
 import waRouter from './routes-wa.js';
 import advertisingRouter from './routes-advertising.js';
 import attendanceRouter from './routes-attendance.js';
+import adminRouter from './routes-admin.js';
+import cashierRouter from './routes-cashier.js';
 import { onWaIncomingMessage, restoreWaSessionIfExists } from './wa-client.js';
 import { handleIncomingWaMessage, startWaScheduler } from './wa-crm.js';
 
@@ -19,6 +21,8 @@ app.use('/api', productionRouter);
 app.use('/api', waRouter);
 app.use('/api', attendanceRouter);
 app.use('/api', advertisingRouter);
+app.use('/api', adminRouter);
+app.use('/api', cashierRouter);
 
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Endpoint API tidak ditemukan.' }));
 

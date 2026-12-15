@@ -36,6 +36,10 @@
 | M - Template WhatsApp 2 gaya & URL otomatis | YA | YA | YA **selesai** (formal/santai, CRUD admin, app_url dari Pengaturan) |
 | N - Absensi realtime, state machine masuk/pulang & rekap | YA | YA | YA **selesai** (409 state machine, SSE realtime, form bersyarat radius, izin/sakit/cuti multi-hari, panel divisi) |
 | O - Sesi kerja, lembur, uang makan, pengaturan payroll & izin | YA | YA | YA **selesai** (sesi lintas hari, 2 mode payroll, pengaturan owner/super_admin) |
+| P - Pusat Kendali Admin & Penugasan Produksi | YA | YA | YA **selesai** (kokpit harian realtime + penugasan/prioritas/deadline) |
+| Q - Kasir & Piutang + Kwitansi PDF | YA | YA | YA **selesai** (closing kas, verifikasi bayar, kwitansi PDF, daftar piutang) |
+| R - Audit/Koreksi Absensi + Kalender Cuti & Hari Libur | YA | YA | YA **selesai** (audit sesi, koreksi/hapus beralasan, kalender libur/cuti) |
+| S - WA Massal & Delivery Report | YA | YA | YA **selesai** (kirim massal terjadwal, laporan kirim, auto-reply, template live chat) |
 
 - **Audit UI/UX UI baru (15 Des 2026)**: `/reports` (filter pelanggan aktif), `/billing` (bilah pilih nota + Nota Gabungan + peringatan lintas pelanggan) diperiksa di desktop 1440, tablet 820, mobile 390.
   - Ditemukan & diperbaiki: kontrol filter laporan (input pencarian 17px, select & tombol 29px) dan tombol bilah nota (29px) terlalu kecil untuk sentuhan di tablet — kini ≥36px (input 32px dalam kotak 40px) pada `max-width: 1024px`.
@@ -246,6 +250,28 @@ Verifikasi: `check` ✅ · unit 78/78 ✅ · E2E 75/75 ✅ · visual 24/24 ✅ �
 
 **Verifikasi:** `npm run check` ✅ · `npm test` **127/127** ✅ (+15 unit sesi/lembur/uang makan/payroll/izin) · `npm run test:e2e` **110/110** ✅ (sesi ke-2, pengaturan owner/super admin/admin 403, pratinjau payroll, izin diblokir) · `npm run build` ✅ · `check-attendance-ui.mjs` (Clock In → Clock Out → Mulai Sesi Baru, form radius, izin) ✅ · `check-attendance-realtime.mjs` ✅ · `check-attendance-roles.mjs` (termasuk pengaturan lembur owner & pratinjau payroll) ✅ · responsif 0 temuan ✅ · visual 24/24 ✅ · gelap 22/22 ✅ · alur mobile/WA/laporan/nota/template/chunk ✅.
 
+
+### P–S — Pusat Kendali Admin, Kasir & Piutang, Audit Absensi, WA Massal (SELESAI 16 Des 2026)
+
+**Paket P — Pusat Kendali Admin + Penugasan Produksi**
+- Halaman `/command-center` (admin/owner/super admin) berisi kartu klik-cepat & daftar realtime via SSE: order lewat/mendekati deadline, menunggu ACC, piutang berjalan, siap diambil, stok bahan menipis, sesi kerja aktif/luar radius/belum absen, WA pending/gagal, payroll menunggu ACC, order terbaru.
+- Penugasan produksi: tabel order aktif dengan pilihan prioritas (`normal`/`express`), deadline, desainer, operator cetak, finishing + ringkasan beban kerja per staf. API `GET /api/admin/command-center`, `GET /api/production/assignments`, `PUT /api/orders/:id/assignment` (validasi role staf, audit, timeline, notifikasi staf, SSE).
+
+**Paket Q — Kasir & Piutang + Kwitansi PDF**
+- Halaman `/cashier` (admin/owner): pembayaran harian, verifikasi bukti transfer/QRIS (`PUT /api/payments/:id/verify`), **kwitansi PDF** per pembayaran (`GET /api/payments/:id/receipt.pdf`, modul `server/receipt.js`), closing kas harian (kas awal + tunai vs aktual, selisih; tabel `cash_closings`), daftar piutang + aging (`GET /api/cashier/piutang`).
+- BillingPage: tombol cepat **DP 50%** dan **Lunasi (sisa)** di modal pembayaran. Migrasi kolom `payments.verified/verified_by/verified_at`.
+
+**Paket R — Audit/Koreksi Absensi + Kalender Cuti & Hari Libur**
+- `GET /api/attendance/audit` menandai sesi luar radius, lintas hari/aktif lintas hari, lembur, uang makan double. Admin/owner dapat **Koreksi** sesi (waktu masuk/keluar baru + alasan) atau **Hapus** sesi (alasan) via `POST /api/attendance/sessions/:id/correct|void`; rekap harian dihitung ulang, audit log + notifikasi karyawan.
+- Kalender bulanan cuti/izin/sakit + hari libur di halaman Absensi; CRUD `GET/POST/DELETE /api/attendance/holidays` (tabel `attendance_holidays`; admin/owner; tercatat audit + SSE).
+
+**Paket S — WA Massal & Delivery Report**
+- Tab **Kirim Massal & Laporan** di WhatsApp Center: kirim massal berdasarkan filter (status order, pembayaran, lewat deadline, belum lunas, siap diambil) memakai template 2 gaya/template kustom/pesan kustom, **jadwal kirim** (`scheduled_at` + scheduler memproses pesan jatuh tempo), maks 200 target per batch (`batch_id`). API `POST /api/wa/bulk`.
+- **Laporan pengiriman** (`GET /api/wa/delivery-report`): total/terkirim/pending/terjadwal/gagal + success rate, rincian per template & sumber, daftar kegagalan terbaru; badge jadwal di Riwayat Pengiriman.
+- **Balasan otomatis** (`GET/PUT /api/wa/auto-reply`) saat pesan masuk (teks `{nama}`/`{perusahaan}`/`{tanda_tangan}` atau template) dan **pilihan template di live chat** (`POST /api/wa/templates/render`) yang langsung mengisi kotak balasan.
+
+**Verifikasi:** `npm run check` ✅ · `npm test` **129/129** ✅ (termasuk 2 unit kwitansi PDF) · `npm run test:e2e` **133/133** ✅ (+23 kasus P/Q/R/S) · `npm run build` ✅ · skrip UI baru `check-pqrs-ui.mjs` (pusat kendali, kasir+unduh kwitansi, kalender libur, koreksi sesi, template live chat, tab massal/laporan) ✅ · `test:responsive` 0 temuan ✅ (menambah rute command-center & cashier) · visual terang **27/27** ✅ · tema gelap **25/25** ✅ · alur mobile/WA/laporan/nota/template/absensi/chunk ✅. Baseline visual disegarkan karena halaman baru.
+
 - **Verifikasi akhir**: `npm run check` ✅ · `npm test` **37/37** ✅ · `npm run test:e2e` **35/35** ✅ · `npm run build` ✅ (bundel utama 2.232 kB → ±77 kB) · visual terang 21/21 ✅ · visual gelap 19/19 ✅ · tab WhatsApp 3/3 ✅.
 
 > Perbarui tabel ini setiap paket berubah status. Riwayat lengkap ada di §3.
@@ -296,7 +322,15 @@ Verifikasi: `check` ✅ · unit 78/78 ✅ · E2E 75/75 ✅ · visual 24/24 ✅ �
 | 16 Des | Uji paket N: unit 112, E2E 100, skrip UI absensi (form radius/state machine/izin multi-hari) & realtime dua-konteks + role/panel divisi lulus; baseline visual disegarkan |
 | 16 Des | Paket O SELESAI: sesi kerja `attendance_sessions` (Clock In → Clock Out → Mulai Sesi Baru, lintas hari), split durasi harian, lembur >8j/sesi, uang makan per absen masuk + bonus >10j, pengaturan payroll owner & super admin, pratinjau payroll, izin diblokir pada tanggal bersesi |
 | 16 Des | Uji Paket O: unit 127, E2E 110, UI absensi/realtime/role+payroll lulus; baseline visual disegarkan |
-| 16 Des | Status: seluruh paket (Tahap 0–O) selesai kecuali D5 & F5 (dicabut); paket O **belum di-commit**; VM masih `8086df5` sampai sinkronisasi berikutnya |
+| 16 Des | Paket P dicatat: **Pusat Kendali Admin** (kokpit harian: deadline, ACC, piutang, stok, absensi, WA gagal) + **Penugasan & antrean produksi** (prioritas, penugasan desainer/operator/finisher, janji selesai) |
+| 16 Des | Paket Q dicatat: **Kasir & piutang** (closing kas harian, verifikasi bukti transfer, uang muka, **kwitansi PDF**, kirim kwitansi via WA) |
+| 16 Des | Paket R dicatat: **Audit/koreksi absensi** (tinjauan luar radius/lintas hari/uang makan, koreksi sesi + alasan, kalender cuti & hari libur) |
+| 16 Des | Paket S dicatat: **WA massal & delivery report** (kirim berdasarkan filter, pilih template di live chat, status kirim/gagal gateway, jadwal pesan, balasan otomatis) |
+| 16 Des | Paket P SELESAI: Pusat Kendali Admin realtime + penugasan/prioritas/deadline & beban kerja produksi |
+| 16 Des | Paket Q SELESAI: Kasir & piutang, verifikasi pembayaran, closing kas harian, kwitansi PDF, DP 50% cepat |
+| 16 Des | Paket R SELESAI: audit & koreksi/hapus sesi absensi beralasan + kalender cuti & hari libur |
+| 16 Des | Paket S SELESAI: WA massal terjadwal, delivery report, balasan otomatis, pilih template di live chat |
+| 16 Des | Status: seluruh paket (Tahap 0–S) selesai kecuali D5 & F5 (dicabut); paket P–S **belum di-commit**; VM masih `71803b0` sampai sinkronisasi berikutnya |
 
 | 15 Des | Keputusan pemilik untuk izin/sakit: staf menandai sendiri (tanpa approval), status **cuti** terpisah (enum + migrasi), lampiran **wajib untuk Sakit**, pengajuan **multi-hari**; staf dapat membatalkan tandanya untuk hari ini/mendatang |
 
@@ -400,6 +434,7 @@ Verifikasi tiap paket: `npm run check` → `npm test` → `npm run test:e2e` →
 | `check-new-ui-responsive.mjs` | Audit UI baru (filter laporan, bilah nota) di desktop/tablet/mobile |
 | `check-wa-templates.mjs` | Uji UI tab Template Pesan + pilihan gaya/template di modal kirim WA |
 | `check-attendance-realtime.mjs` | Uji realtime absensi tanpa refresh (tabel admin + panel divisi via SSE) |
+| `check-pqrs-ui.mjs` | Uji UI Paket P/Q/R/S (pusat kendali, kasir & kwitansi, audit/kalender, WA massal) |
 | `make-demo-assets.ps1` | Aset demo |
 
 ### Checklist deploy AWS
