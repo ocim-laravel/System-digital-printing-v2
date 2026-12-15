@@ -118,7 +118,8 @@ npm run build
 pm2 restart reffo-printing
 ```
 
-- **Backup dulu** bila update menyentuh skema/seeder: `mysqldump -u reffo -p DB-reffo_digital_printing > backup-$(date +%F).sql` dan catat hash commit lama untuk rollback.
+- **Backup dulu** sebelum update/sync: jalankan `bash deploy/backup.sh` (membackup database + seluruh `uploads/` termasuk `uploads/attendance/`, retensi 7 hari di folder `backups/`) dan catat hash commit lama (`git rev-parse HEAD`) untuk rollback.
+- Jika ingin manual: `mysqldump -u reffo -p DB-reffo_digital_printing > backup-$(date +%F).sql`.
 - `ecosystem.config.cjs` sudah mengatur `TZ=Asia/Jakarta`; setelah `pm2 restart` jam absensi/produksi mengikuti WIB.
 - Setelah update, pastikan **Pengaturan Super Admin → URL aplikasi** (`settings.app_url`) berisi alamat/domain asli, bukan `localhost`.
 - Jika tidak ada penambahan paket baru di `package.json`, langkah `npm install` boleh dilewati.
@@ -153,6 +154,15 @@ pm2 restart reffo-printing
 ---
 
 ## 8. Backup & Pemeliharaan Harian
+
+### Backup Database + Uploads (disarankan)
+```bash
+cd /var/www/System-digital-printing-v2
+bash deploy/backup.sh
+```
+- Menyimpan `backups/db-<waktu>.sql` dan `backups/uploads-<waktu>.tar.gz` (termasuk foto absensi) serta menghapus backup > 7 hari.
+- Restore uploads: `tar -xzf backups/uploads-<waktu>.tar.gz -C /var/www/System-digital-printing-v2`.
+- Restore DB: `mysql -u reffo -p DB-reffo_digital_printing < backups/db-<waktu>.sql`.
 
 ### Backup Database MySQL
 ```bash

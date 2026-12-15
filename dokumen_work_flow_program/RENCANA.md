@@ -8,8 +8,8 @@
 | Item | Nilai |
 |---|---|
 | Repo | `ocim-laravel/System-digital-printing-v2`, branch `main` |
-| Basis sinkron | commit `5798bbc` (di-push pemilik 14 Des 08:28; memuat paket Tahap 0–I) |
-| Stack | React 19 + Vite 6 + Express 4 + MariaDB 10.11; SSE; 130 endpoint; 29 tabel |
+| Basis sinkron | commit `944588b` di GitHub (paket Tahap 0–S, di-push 16 Des 2026); VM terakhir terverifikasi sinkron di `5943a28` (15 Des) → perlu sync N–S |
+| Stack | React 19 + Vite 6 + Express 4 + MariaDB 10.11; SSE; ±170 rute endpoint; 34 tabel |
 | Lokal | app `:3000`, Apache `:80`, MySQL `:3306` (XAMPP) |
 | Produksi | VM AWS via `deploy/sync-github.sh` (PM2 1 instance, fork, `NODE_ENV=production`) |
 | Aturan emas | 3 gerbang wajib; persetujuan tiap gerbang; **dilarang commit/push tanpa perintah** |
@@ -46,7 +46,7 @@
   - Skrip baru `scripts/check-new-ui-responsive.mjs`; screenshot di `.screenshots/new-ui/`. Setelah perbaikan: **0 temuan**, tanpa overflow/elemen terpotong, konsol bersih.
   - Catatan: baseline visual disegarkan (tanggal berganti 15 Des → dashboard/antrean/absensi berubah karena data hari ini, bukan regresi).
 
-**Status commit (15 Des 2026):** commit `5943a28` (di-push & VM tersinkron 15 Des 2026 02:23 WIB) memuat paket Tahap 0–M; working tree bersih. Paket **N** baru dicatat sebagai rencana, dikerjakan 16 Des 2026.
+**Status commit (16 Des 2026):** commit terbaru `944588b` (paket P–S) sudah di-push ke `origin/main`; working tree bersih. Riwayat push: `5943a28` → `8086df5` → `71803b0` → `944588b`. **VM terakhir terverifikasi sinkron di `5943a28`** (15 Des 02:23 WIB) sehingga paket N–S dan migrasi `2026-12-17-01`/`2026-12-20-01` belum aktif di produksi sampai `bash deploy/sync-github.sh -y` dijalankan.
 
 **Catatan status build — final (14 Des 2026)**
 - **D0 selesai**: harness uji visual (Playwright + pixelmatch) — `npm run test:visual:baseline|:capture|test:visual`, browser di `.cache/ms-playwright`; 21 screenshot baseline, determinisme 21/21.
@@ -84,7 +84,12 @@
     thumbnail & tautan Maps pada tabel admin; akses halaman absensi dibuka untuk 5 role clock.
   - Verifikasi: 57 unit test, E2E 47/47 (termasuk 12 kasus absensi), visual 24/24, gelap 19/19, responsif 0 temuan,
     uji UI GPS 3 skenario (`check-attendance-ui`) dan cek role (`check-attendance-roles`).
-- **Fase B (rencana tertunda — hanya dijalankan atas perintah pemilik):**
+- **Fase B — status per 16 Des 2026 (sebagian selesai; sisa verifikasi/ops):**
+  - ✅ Sudah: commit+push (B2), sinkron VM ke `5943a28` (15 Des), `TZ=Asia/Jakarta` aktif di PM2 (B6, jam WIB terverifikasi), `APP_URL`/`settings.app_url` = `https://myservernurokhim.web.id` (B5 sebagian), health `ok`/`db_mode=mysql`.
+  - ⏳ Sisa: backup rutin DB + **backup `uploads/attendance/`** (B1/B7; tersedia `deploy/backup.sh`), sync VM ke `944588b` untuk Paket N–S (B3), verifikasi certbot renew `--dry-run`/HSTS/X-Forwarded-Proto (B4/B9), uji GPS di HP asli + cookie Secure/CORS/SSE + `npm run test:e2e`/visual di produksi (B8).
+  - 📌 Konfigurasi yang sengaja menunggu pemilik: nominal per jam, nominal lembur per jam, nominal uang makan di menu **Absensi & Payroll**; sesi WhatsApp QR/gateway di VM (`wa_connected` terakhir `false`).
+
+- **Fase B — rincian teknis (rencana tertunda, hanya dijalankan atas perintah pemilik):**
   1) `mysqldump` DB produksi + catat hash commit.
   2) Commit + push (atas perintah).
   3) Di VM: cek Node 20 & `git status` bersih, lalu `bash deploy/sync-github.sh -y`.
@@ -330,7 +335,8 @@ Verifikasi: `check` ✅ · unit 78/78 ✅ · E2E 75/75 ✅ · visual 24/24 ✅ �
 | 16 Des | Paket Q SELESAI: Kasir & piutang, verifikasi pembayaran, closing kas harian, kwitansi PDF, DP 50% cepat |
 | 16 Des | Paket R SELESAI: audit & koreksi/hapus sesi absensi beralasan + kalender cuti & hari libur |
 | 16 Des | Paket S SELESAI: WA massal terjadwal, delivery report, balasan otomatis, pilih template di live chat |
-| 16 Des | Status: seluruh paket (Tahap 0–S) selesai kecuali D5 & F5 (dicabut); paket P–S **belum di-commit**; VM masih `71803b0` sampai sinkronisasi berikutnya |
+| 16 Des | Audit rencana: dokumen dirapikan (basis sinkron `944588b`, status VM, jumlah rute/tabel, Fase B sebagian) + skrip `deploy/backup.sh` (DB + uploads) |
+| 16 Des | Status: seluruh paket (Tahap 0–S) selesai kecuali D5 & F5 (dicabut); seluruh kode sudah di-push (`944588b`), working tree bersih; VM terakhir `5943a28` → perlu sync N–S + sisa Fase B (backup uploads/certbot/GPS HP asli) |
 
 | 15 Des | Keputusan pemilik untuk izin/sakit: staf menandai sendiri (tanpa approval), status **cuti** terpisah (enum + migrasi), lampiran **wajib untuk Sakit**, pengajuan **multi-hari**; staf dapat membatalkan tandanya untuk hari ini/mendatang |
 
@@ -409,16 +415,16 @@ U1 focus trap/`tabIndex` · U2 skeleton/Suspense · U3 ~38 blok `@media` dalam s
 
 ## 7. Urutan eksekusi & verifikasi
 
-`Tahap 0 Dokumentasi → P0 → B → A → E → C → D → F → G → H`
+`Tahap 0 Dokumentasi → P0 → B → A → E → C → D → F → G → H → I → J → K → L → M → N → O → P → Q → R → S`
 
-Verifikasi tiap paket: `npm run check` → `npm test` → `npm run test:e2e` → `npm run build` → `git status --porcelain` → bersihkan artefak uji. Laporan akhir: status **belum di-commit**.
+Verifikasi tiap paket: `npm run check` → `npm test` → `npm run test:e2e` → `npm run build` → `git status --porcelain` → bersihkan artefak uji. Laporan akhir: status commit sesuai perintah pemilik (default **belum di-commit** tanpa perintah).it**.
 
 ## 8. Lampiran
 
 ### Skrip bantu (`scripts/`)
 | Skrip | Fungsi |
 |---|---|
-| `e2e-order.mjs` + `run-e2e.mjs` | E2E 35 pemeriksaan pada DB uji terisolasi (`reffo_test`, port acak, auto-cleanup) |
+| `e2e-order.mjs` + `run-e2e.mjs` | E2E **133** pemeriksaan pada DB uji terisolasi (`reffo_test`, port acak, auto-cleanup) |
 | `visual-baseline.mjs` / `visual-compare.mjs` / `visual-theme-check.mjs` | Baseline, diff piksel, dan cek luminans tema gelap |
 | `check-wa-tabs.mjs` | Uji fungsional 3 tab WhatsApp Center + deteksi error konsol |
 | `split-css.mjs` | Pecah `styles.css` menjadi partial dengan urutan tetap |
@@ -438,7 +444,8 @@ Verifikasi tiap paket: `npm run check` → `npm test` → `npm run test:e2e` →
 | `make-demo-assets.ps1` | Aset demo |
 
 ### Checklist deploy AWS
-1. `mysqldump` DB produksi.
+0. `bash deploy/backup.sh` (DB + uploads/attendance; retensi 7 hari).
+1. `mysqldump` DB produksi (atau tercakup skrip backup).
 2. Cek `.env`: `JWT_SECRET`, `APP_URL`, `DB_*`, `CORS_ORIGINS` (bila ada), `SEED_DEMO_USERS` (biarkan kosong/0).
 3. `node -v` = 20.x, `git status` bersih di VM.
 4. Commit + push (atas perintah pemilik).
