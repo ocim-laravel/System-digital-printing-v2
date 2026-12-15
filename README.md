@@ -301,8 +301,8 @@ Tersedia skrip untuk mengisi database dengan data dummy (pelanggan, order + item
 # isi default (30 order, rentang 30 hari, absensi 14 hari ke belakang)
 npm run db:seed:dummy
 
-# kustom
-npm run db:seed:dummy -- --orders 60 --days 45 --attendance-days 21 --seed 123
+# kustom (termasuk 10 item untuk setiap order)
+npm run db:seed:dummy -- --orders 10 --items-per-order 10 --days 30 --attendance-days 0
 
 # tambah tanpa menghapus dummy lama
 npm run db:seed:dummy -- --append --orders 10

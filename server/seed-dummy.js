@@ -22,6 +22,7 @@ const opt = (name, fallback) => {
 if (flag('--help') || flag('-h')) {
   console.log(`Pemakaian: node server/seed-dummy.js [opsi]
   --orders N           Jumlah order dummy (default 30, maks 500)
+  --items-per-order N  Jumlah item tetap per order (1–30; default acak 1–4)
   --days N             Rentang tanggal order ke belakang dalam hari (default 30)
   --attendance-days N  Jumlah hari absensi dummy ke belakang (default 14, 0 = nonaktif)
   --seed N             Seed acak deterministik (default 20261215)
@@ -37,6 +38,7 @@ if (String(process.env.NODE_ENV || '') === 'production' && !flag('--force')) {
 }
 
 const ordersTarget = Math.max(1, Math.min(500, Number(opt('--orders', 30)) || 30));
+const itemsPerOrder = Math.max(0, Math.min(30, Number(opt('--items-per-order', 0)) || 0));
 const daysSpan = Math.max(1, Math.min(365, Number(opt('--days', 30)) || 30));
 const attendanceDays = Math.max(0, Math.min(120, Number(opt('--attendance-days', 14)) || 0));
 const randomSeed = Number(opt('--seed', 20261215)) || 20261215;
@@ -126,7 +128,7 @@ const startedAt = Date.now();
 console.log(`[seed-dummy] Menyiapkan database...`);
 const info = await initDatabase();
 const pool = getPool();
-console.log(`[seed-dummy] Database: ${info.database} • orders=${ordersTarget} • hari=${daysSpan} • absensi=${attendanceDays} hari • seed=${randomSeed}${append ? ' • append' : ''}`);
+console.log(`[seed-dummy] Database: ${info.database} • orders=${ordersTarget} • item/order=${itemsPerOrder || 'acak 1-4'} • hari=${daysSpan} • absensi=${attendanceDays} hari • seed=${randomSeed}${append ? ' • append' : ''}`);
 
 if (!append || cleanOnly) {
   const cleaned = await cleanDummy(pool);
@@ -188,7 +190,7 @@ for (let i = 0; i < ordersTarget; i += 1) {
   const yymmdd = isoDate.slice(2).replace(/-/g, '');
   const noNota = `DMY-${yymmdd}-${String(i + 1).padStart(3, '0')}${runTag ? `-${runTag.slice(-3)}` : ''}`.slice(0, 40);
 
-  const itemCount = randInt(1, 4);
+  const itemCount = itemsPerOrder > 0 ? itemsPerOrder : randInt(1, 4);
   const items = [];
   for (let k = 0; k < itemCount; k += 1) {
     const product = pick(productRows);
@@ -451,7 +453,7 @@ console.log(`[seed-dummy] Absensi dummy: ${attSessions} sesi hadir, ${attLeaves}
 
 console.log(`\n[seed-dummy] Selesai dalam ${((Date.now() - startedAt) / 1000).toFixed(1)} detik.`);
 console.log(`  Pelanggan dummy : ${customerRows.length}`);
-console.log(`  Order dummy     : ${insertedOrders.length} (no_nota berawalan DMY-)`);
+console.log(`  Order dummy     : ${insertedOrders.length} (no_nota berawalan DMY-) • ${itemsPerOrder || 'acak 1-4'} item/order`);
 console.log(`  Pesan WA dummy  : ${waCreated}`);
 console.log(`  Absensi dummy   : ${attSessions} sesi + ${attLeaves} cuti/izin`);
 console.log(`  Bersihkan nanti : npm run db:seed:dummy -- --clean-only\n`);
